@@ -5,7 +5,9 @@ description = "Every ML method as a spec you can run, prove with, compare and bu
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 license = "Apache-2.0"
-dependencies = []
+dependencies = [
+    "pydantic==2.14.1",
+]
 
 [project.scripts]
 rtp = "rtp.cli:main"

@@ -1,0 +1,416 @@
+{
+  "$defs": {
+    "Clause": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence": {
+          "enum": [
+            "paper_supported",
+            "inferred",
+            "ambiguous",
+            "unresolved",
+            "delegated"
+          ],
+          "title": "Evidence",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^rtp:[a-z0-9]+(-[a-z0-9]+)*:(c[0-9]+|p[0-9]+|v:[a-z][a-zA-Z0-9]*)$",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "definition",
+            "equation",
+            "constraint",
+            "step",
+            "hyperparameter"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "lean": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Lean"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "variants": {
+          "items": {
+            "pattern": "^rtp:[a-z0-9]+(-[a-z0-9]+)*:(c[0-9]+|p[0-9]+|v:[a-z][a-zA-Z0-9]*)$",
+            "type": "string"
+          },
+          "title": "Variants",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "text",
+        "source",
+        "evidence",
+        "lean",
+        "variants"
+      ],
+      "title": "Clause",
+      "type": "object"
+    },
+    "LeanRef": {
+      "additionalProperties": false,
+      "properties": {
+        "axioms": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Axioms",
+          "type": "array"
+        },
+        "declaration": {
+          "title": "Declaration",
+          "type": "string"
+        },
+        "module": {
+          "title": "Module",
+          "type": "string"
+        }
+      },
+      "required": [
+        "module",
+        "declaration",
+        "axioms"
+      ],
+      "title": "LeanRef",
+      "type": "object"
+    },
+    "PaperRef": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "url",
+        "version"
+      ],
+      "title": "PaperRef",
+      "type": "object"
+    },
+    "Port": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "pattern": "^[a-z][a-zA-Z0-9]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "input",
+            "parameter",
+            "output",
+            "state"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "shape": {
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ]
+          },
+          "title": "Shape",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "shape",
+        "role"
+      ],
+      "title": "Port",
+      "type": "object"
+    },
+    "Property": {
+      "additionalProperties": false,
+      "properties": {
+        "axioms": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Axioms",
+          "type": "array"
+        },
+        "id": {
+          "pattern": "^rtp:[a-z0-9]+(-[a-z0-9]+)*:(c[0-9]+|p[0-9]+|v:[a-z][a-zA-Z0-9]*)$",
+          "title": "Id",
+          "type": "string"
+        },
+        "lean": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Lean"
+        },
+        "statement": {
+          "title": "Statement",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "proved",
+            "stated",
+            "refuted"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "statement",
+        "status",
+        "axioms",
+        "lean"
+      ],
+      "title": "Property",
+      "type": "object"
+    },
+    "Signature": {
+      "additionalProperties": false,
+      "properties": {
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/Port"
+          },
+          "title": "Inputs",
+          "type": "array"
+        },
+        "outputs": {
+          "items": {
+            "$ref": "#/$defs/Port"
+          },
+          "title": "Outputs",
+          "type": "array"
+        },
+        "parameters": {
+          "items": {
+            "$ref": "#/$defs/Port"
+          },
+          "title": "Parameters",
+          "type": "array"
+        }
+      },
+      "required": [
+        "inputs",
+        "parameters",
+        "outputs"
+      ],
+      "title": "Signature",
+      "type": "object"
+    },
+    "Source": {
+      "additionalProperties": false,
+      "properties": {
+        "locator": {
+          "title": "Locator",
+          "type": "string"
+        },
+        "quoteHash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Quotehash",
+          "type": "string"
+        }
+      },
+      "required": [
+        "locator",
+        "quoteHash"
+      ],
+      "title": "Source",
+      "type": "object"
+    },
+    "Variant": {
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Default"
+        },
+        "id": {
+          "pattern": "^rtp:[a-z0-9]+(-[a-z0-9]+)*:(c[0-9]+|p[0-9]+|v:[a-z][a-zA-Z0-9]*)$",
+          "title": "Id",
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 2,
+          "title": "Options",
+          "type": "array"
+        },
+        "reason": {
+          "enum": [
+            "ambiguous",
+            "stated",
+            "implementation"
+          ],
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "options",
+        "default",
+        "reason"
+      ],
+      "title": "Variant",
+      "type": "object"
+    },
+    "Versions": {
+      "additionalProperties": false,
+      "properties": {
+        "floatlib": {
+          "title": "Floatlib",
+          "type": "string"
+        },
+        "lean": {
+          "title": "Lean",
+          "type": "string"
+        },
+        "rtp": {
+          "title": "Rtp",
+          "type": "string"
+        },
+        "torchlean": {
+          "title": "Torchlean",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lean",
+        "torchlean",
+        "floatlib",
+        "rtp"
+      ],
+      "title": "Versions",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "clauses": {
+      "items": {
+        "$ref": "#/$defs/Clause"
+      },
+      "title": "Clauses",
+      "type": "array"
+    },
+    "family": {
+      "pattern": "^[a-z][a-zA-Z0-9]*$",
+      "title": "Family",
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^rtp:[a-z0-9]+(-[a-z0-9]+)*$",
+      "title": "Id",
+      "type": "string"
+    },
+    "lean": {
+      "$ref": "#/$defs/LeanRef"
+    },
+    "papers": {
+      "items": {
+        "$ref": "#/$defs/PaperRef"
+      },
+      "title": "Papers",
+      "type": "array"
+    },
+    "properties": {
+      "items": {
+        "$ref": "#/$defs/Property"
+      },
+      "title": "Properties",
+      "type": "array"
+    },
+    "schemaVersion": {
+      "title": "Schemaversion",
+      "type": "string"
+    },
+    "signature": {
+      "$ref": "#/$defs/Signature"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "variants": {
+      "items": {
+        "$ref": "#/$defs/Variant"
+      },
+      "title": "Variants",
+      "type": "array"
+    },
+    "versions": {
+      "$ref": "#/$defs/Versions"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "id",
+    "family",
+    "title",
+    "papers",
+    "versions",
+    "signature",
+    "variants",
+    "clauses",
+    "properties",
+    "lean"
+  ],
+  "title": "Spec",
+  "type": "object"
+}

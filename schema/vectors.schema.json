@@ -1,0 +1,180 @@
+{
+  "$defs": {
+    "Case": {
+      "additionalProperties": false,
+      "properties": {
+        "inputs": {
+          "patternProperties": {
+            "^[a-z][a-zA-Z0-9]*$": {
+              "$ref": "#/$defs/Tensor"
+            }
+          },
+          "title": "Inputs",
+          "type": "object"
+        },
+        "outputs": {
+          "patternProperties": {
+            "^[a-z][a-zA-Z0-9]*$": {
+              "$ref": "#/$defs/Enclosure"
+            }
+          },
+          "title": "Outputs",
+          "type": "object"
+        }
+      },
+      "required": [
+        "inputs",
+        "outputs"
+      ],
+      "title": "Case",
+      "type": "object"
+    },
+    "Enclosure": {
+      "additionalProperties": false,
+      "properties": {
+        "hi": {
+          "items": {
+            "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+            "type": "string"
+          },
+          "title": "Hi",
+          "type": "array"
+        },
+        "lo": {
+          "items": {
+            "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+            "type": "string"
+          },
+          "title": "Lo",
+          "type": "array"
+        },
+        "shape": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Shape",
+          "type": "array"
+        }
+      },
+      "required": [
+        "shape",
+        "lo",
+        "hi"
+      ],
+      "title": "Enclosure",
+      "type": "object"
+    },
+    "Generator": {
+      "additionalProperties": false,
+      "properties": {
+        "grid": {
+          "title": "Grid",
+          "type": "string"
+        },
+        "seed": {
+          "title": "Seed",
+          "type": "integer"
+        },
+        "singular": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Singular",
+          "type": "array"
+        }
+      },
+      "required": [
+        "grid",
+        "singular",
+        "seed"
+      ],
+      "title": "Generator",
+      "type": "object"
+    },
+    "Tensor": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "items": {
+            "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+            "type": "string"
+          },
+          "title": "Data",
+          "type": "array"
+        },
+        "shape": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Shape",
+          "type": "array"
+        }
+      },
+      "required": [
+        "shape",
+        "data"
+      ],
+      "title": "Tensor",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "assignment": {
+      "patternProperties": {
+        "^rtp:[a-z0-9]+(-[a-z0-9]+)*:(c[0-9]+|p[0-9]+|v:[a-z][a-zA-Z0-9]*)$": {
+          "type": "string"
+        }
+      },
+      "title": "Assignment",
+      "type": "object"
+    },
+    "cases": {
+      "items": {
+        "$ref": "#/$defs/Case"
+      },
+      "title": "Cases",
+      "type": "array"
+    },
+    "engine": {
+      "enum": [
+        "lean_exact",
+        "lean_interval"
+      ],
+      "title": "Engine",
+      "type": "string"
+    },
+    "format": {
+      "enum": [
+        "exact",
+        "binary32",
+        "binary64"
+      ],
+      "title": "Format",
+      "type": "string"
+    },
+    "generator": {
+      "$ref": "#/$defs/Generator"
+    },
+    "schemaVersion": {
+      "title": "Schemaversion",
+      "type": "string"
+    },
+    "specHash": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Spechash",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "specHash",
+    "assignment",
+    "format",
+    "cases",
+    "generator",
+    "engine"
+  ],
+  "title": "Vectors",
+  "type": "object"
+}

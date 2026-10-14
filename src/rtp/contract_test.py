@@ -1,0 +1,213 @@
+import json
+
+import pytest
+from pydantic import ValidationError
+
+from rtp import contract
+
+H = "0" * 64
+
+
+def spec() -> contract.Spec:
+    return contract.Spec(
+        schemaVersion=contract.SCHEMA_VERSION,
+        id="rtp:grpo",
+        family="grpo",
+        title="Group relative policy optimization",
+        papers=[
+            contract.PaperRef(title="paper", url="https://arxiv.org/abs/0000.00000", version="v1")
+        ],
+        versions=contract.Versions(lean="v4.34.0", torchlean="0", floatlib="0", rtp="0.1.0"),
+        signature=contract.Signature(
+            inputs=[contract.Port(name="logp", shape=["g", "t"], role="input")],
+            parameters=[],
+            outputs=[contract.Port(name="loss", shape=[], role="output")],
+        ),
+        variants=[
+            contract.Variant(
+                id="rtp:grpo:v:lengthNorm",
+                options=["token", "none"],
+                default="token",
+                reason="ambiguous",
+            )
+        ],
+        clauses=[
+            contract.Clause(
+                id="rtp:grpo:c1",
+                kind="equation",
+                text="the loss is the token mean",
+                source=contract.Source(locator="eq 4", quoteHash=H),
+                evidence="ambiguous",
+                lean="grpoLoss",
+                variants=["rtp:grpo:v:lengthNorm"],
+            )
+        ],
+        properties=[
+            contract.Property(
+                id="rtp:grpo:p1", statement="loss is finite", status="stated", axioms=[], lean=None
+            )
+        ],
+        lean=contract.LeanRef(module="RunThePaper.Spec.GRPO", declaration="grpoLoss", axioms=[]),
+    )
+
+
+def test_spec_round_trips_through_json() -> None:
+    s = spec()
+    assert contract.Spec.model_validate_json(s.model_dump_json()) == s
+
+
+def test_floats_are_rejected_everywhere() -> None:
+    with pytest.raises(ValidationError):
+        contract.Tensor.model_validate({"shape": [1], "data": [0.5]})
+    with pytest.raises(ValidationError):
+        contract.Tensor.model_validate({"shape": [1], "data": ["0.5"]})
+    assert contract.Tensor(shape=[2], data=["1/2", "-3"]).data == ["1/2", "-3"]
+
+
+def test_tensor_data_must_fill_shape() -> None:
+    with pytest.raises(ValidationError, match="needs 6 entries"):
+        contract.Tensor(shape=[2, 3], data=["1"])
+
+
+def test_enclosure_bounds_are_ordered_rationals() -> None:
+    contract.Enclosure(shape=[1], lo=["1/3"], hi=["1/2"])
+    with pytest.raises(ValidationError, match="empty"):
+        contract.Enclosure(shape=[1], lo=["1/2"], hi=["1/3"])
+
+
+def test_part_ids_belong_to_the_spec() -> None:
+    bad = spec().model_dump()
+    bad["clauses"][0]["id"] = "rtp:other:c1"
+    with pytest.raises(ValidationError, match="does not belong"):
+        contract.Spec.model_validate(bad)
+
+
+def test_clause_variants_must_resolve() -> None:
+    bad = spec().model_dump()
+    bad["clauses"][0]["variants"] = ["rtp:grpo:v:missing"]
+    with pytest.raises(ValidationError, match="unknown variant"):
+        contract.Spec.model_validate(bad)
+
+
+def test_ambiguous_clause_names_a_variant() -> None:
+    bad = spec().model_dump()
+    bad["clauses"][0]["variants"] = []
+    with pytest.raises(ValidationError, match="names no variant"):
+        contract.Spec.model_validate(bad)
+
+
+def test_unresolved_clause_has_no_lean() -> None:
+    bad = spec().model_dump()
+    bad["clauses"][0]["evidence"] = "unresolved"
+    with pytest.raises(ValidationError, match="unresolved"):
+        contract.Spec.model_validate(bad)
+
+
+def test_variant_options_distinct_and_default_known() -> None:
+    with pytest.raises(ValidationError, match="repeat"):
+        contract.Variant(id="rtp:g:v:a", options=["x", "x"], default=None, reason="stated")
+    with pytest.raises(ValidationError, match="not an option"):
+        contract.Variant(id="rtp:g:v:a", options=["x", "y"], default="z", reason="stated")
+
+
+def test_proved_property_names_its_theorem() -> None:
+    with pytest.raises(ValidationError, match="names no lean theorem"):
+        contract.Property(id="rtp:g:p1", statement="s", status="proved", axioms=[], lean=None)
+
+
+def test_repeated_part_ids_are_rejected() -> None:
+    bad = spec().model_dump()
+    bad["properties"][0]["id"] = "rtp:grpo:c1"
+    with pytest.raises(ValidationError, match="repeat"):
+        contract.Spec.model_validate(bad)
+
+
+def test_extra_fields_are_rejected() -> None:
+    bad = spec().model_dump()
+    bad["mood"] = "fine"
+    with pytest.raises(ValidationError):
+        contract.Spec.model_validate(bad)
+
+
+def verdict(**over: object) -> dict[str, object]:
+    d: dict[str, object] = {
+        "schemaVersion": contract.SCHEMA_VERSION,
+        "specHash": H,
+        "vectorsHash": None,
+        "target": {
+            "repository": "r",
+            "commit": "c",
+            "entry": "e",
+            "framework": "torch",
+            "version": "2",
+        },
+        "mode": "white",
+        "outcome": "consistent",
+        "assignment": None,
+        "localization": None,
+        "tolerance": {"source": "enclosure", "id": "w"},
+        "inputsHash": H,
+        "captureHash": H,
+    }
+    d.update(over)
+    return d
+
+
+def test_verdict_outcome_rules() -> None:
+    contract.Verdict.model_validate(verdict())
+    with pytest.raises(ValidationError, match="localized"):
+        contract.Verdict.model_validate(verdict(outcome="structural"))
+    contract.Verdict.model_validate(
+        verdict(
+            outcome="structural",
+            localization={"node": 3, "clause": "rtp:grpo:c1", "code": "f.py:10"},
+        )
+    )
+    with pytest.raises(ValidationError, match="names the assignment"):
+        contract.Verdict.model_validate(verdict(outcome="variant"))
+    with pytest.raises(ValidationError, match="only a variant verdict"):
+        contract.Verdict.model_validate(verdict(assignment={"rtp:grpo:v:lengthNorm": "none"}))
+    with pytest.raises(ValidationError, match="no capture"):
+        contract.Verdict.model_validate(verdict(mode="black"))
+    contract.Verdict.model_validate(verdict(mode="black", captureHash=None))
+    with pytest.raises(ValidationError, match="names its capture"):
+        contract.Verdict.model_validate(verdict(captureHash=None))
+
+
+def test_card_prose_has_no_digits_and_review_binds_a_hash() -> None:
+    card: dict[str, object] = {
+        "schemaVersion": contract.SCHEMA_VERSION,
+        "specHash": H,
+        "summary": "the loss averages {clause:rtp:grpo:c1}",
+        "variantNotes": {},
+        "readingGuide": "start at {clause:rtp:grpo:c1}",
+        "proseStatus": "unreviewed",
+        "reviewHash": None,
+    }
+    contract.Card.model_validate(card)
+    with pytest.raises(ValidationError, match="literal digit"):
+        contract.Card.model_validate({**card, "summary": "divide by 2"})
+    with pytest.raises(ValidationError, match="reviewed hash"):
+        contract.Card.model_validate({**card, "proseStatus": "human-reviewed"})
+    contract.Card.model_validate({**card, "proseStatus": "human-reviewed", "reviewHash": H})
+
+
+def test_level_is_computed_from_the_engine() -> None:
+    v = contract.Vectors(
+        schemaVersion=contract.SCHEMA_VERSION,
+        specHash=H,
+        assignment={},
+        format="exact",
+        cases=[],
+        generator=contract.Generator(grid="g", singular=[], seed=1),
+        engine="lean_exact",
+    )
+    assert contract.level(v) == "certified"
+    assert contract.level(v.model_copy(update={"engine": "lean_interval"})) == "enclosed"
+
+
+def test_json_schema_is_deterministic_and_names_every_model() -> None:
+    for name in ("spec", "vectors", "verdict", "card"):
+        a = contract.json_schema(name)
+        assert a == contract.json_schema(name)
+        assert json.loads(a)["title"] == name.capitalize()

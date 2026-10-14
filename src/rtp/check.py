@@ -37,6 +37,18 @@ def tests() -> bool:
     return run(cmd)[0] == 0
 
 
+def schema_current() -> bool:
+    from rtp import contract
+
+    ok = True
+    for name in contract.MODELS:
+        path = ROOT / "schema" / f"{name}.schema.json"
+        if not path.exists() or path.read_text(encoding="utf-8") != contract.json_schema(name):
+            print(f"schema/{name}.schema.json is stale: run `uv run rtp schema`")
+            ok = False
+    return ok
+
+
 def lean_build() -> bool:
     if shutil.which("lake") is None:
         print("lake not found")
@@ -64,6 +76,7 @@ GATES: list[tuple[str, Callable[[], bool]]] = [
     ("lint", lint),
     ("types", types),
     ("tests", tests),
+    ("schema current", schema_current),
     ("lean build", lean_build),
     ("lean usage", lean_usage),
 ]

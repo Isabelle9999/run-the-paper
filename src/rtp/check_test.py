@@ -1,5 +1,6 @@
 import shutil
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -78,3 +79,16 @@ def test_lean_build_passes_a_clean_log(monkeypatch: pytest.MonkeyPatch) -> None:
         check, "run", lambda _cmd, _cwd=None: (0, "Build completed successfully.\n")
     )
     assert check.lean_build() is True
+
+
+def test_schema_current_detects_a_stale_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    assert check.schema_current() is False
+    from rtp import cli
+
+    cli.schema(tmp_path / "schema")
+    assert check.schema_current() is True
+    (tmp_path / "schema" / "spec.schema.json").write_text("{}", encoding="utf-8")
+    assert check.schema_current() is False

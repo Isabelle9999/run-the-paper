@@ -1,0 +1,55 @@
+[project]
+name = "rtp"
+version = "0.1.0"
+description = "Every ML method as a spec you can run, prove with, compare and build on."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
+dependencies = []
+
+[project.scripts]
+rtp = "rtp.cli:main"
+check = "rtp.check:main"
+
+[dependency-groups]
+dev = [
+    "mypy==2.4.0",
+    "pytest==9.1.1",
+    "pytest-cov==7.1.0",
+    "ruff==0.17.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.8.17,<1.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "rtp"
+module-root = "src"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+files = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["src"]
+python_files = ["*_test.py"]
+addopts = "-q -p no:cacheprovider"
+
+[tool.coverage.run]
+branch = true
+source = ["rtp"]
+omit = ["src/rtp/*_test.py"]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+exclude_also = ["if __name__ == .__main__.:"]

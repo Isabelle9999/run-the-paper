@@ -1,0 +1,43 @@
+"""Canonical JSON and SHA-256: the one content hash every artifact and client uses.
+
+Canonical form: object keys sorted by UTF-16 code units, no whitespace,
+strings escaped the way JSON.stringify does, integers within 2^53, and no
+floats at all. The same text comes out of every implementation that follows
+these rules, so a hash computed by a client equals the one a producer stored.
+"""
+
+import hashlib
+import json
+from typing import Any
+
+from pydantic import BaseModel
+
+LIMIT = 2**53
+
+
+def canonical(value: Any) -> str:
+    if value is None or isinstance(value, bool):
+        return json.dumps(value)
+    if isinstance(value, int):
+        if abs(value) > LIMIT:
+            raise ValueError(f"integer {value} exceeds 2^53; store it as a string")
+        return str(value)
+    if isinstance(value, float):
+        raise TypeError("floats have no canonical form; artifacts carry rationals as strings")
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, list | tuple):
+        return "[" + ",".join(canonical(v) for v in value) + "]"
+    if isinstance(value, dict):
+        keys = sorted(value, key=lambda k: str(k).encode("utf-16-be"))
+        return "{" + ",".join(canonical(k) + ":" + canonical(value[k]) for k in keys) + "}"
+    raise TypeError(f"no canonical form for {type(value).__name__}")
+
+
+def sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def hash_of(model: BaseModel) -> str:
+    """The content hash of an artifact: SHA-256 of its canonical JSON."""
+    return sha256(canonical(model.model_dump(mode="json")))

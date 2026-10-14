@@ -1,0 +1,30 @@
+{
+  "value": {
+    "schemaVersion": "1.0.0",
+    "id": "rtp:min",
+    "family": "min",
+    "title": "Minimal",
+    "papers": [],
+    "versions": {
+      "lean": "v4.34.0",
+      "torchlean": "0",
+      "floatlib": "0",
+      "rtp": "0.1.0"
+    },
+    "signature": {
+      "inputs": [],
+      "parameters": [],
+      "outputs": []
+    },
+    "variants": [],
+    "clauses": [],
+    "properties": [],
+    "lean": {
+      "module": "RunThePaper.Spec.Min",
+      "declaration": "min",
+      "axioms": []
+    }
+  },
+  "canonical": "{\"clauses\":[],\"family\":\"min\",\"id\":\"rtp:min\",\"lean\":{\"axioms\":[],\"declaration\":\"min\",\"module\":\"RunThePaper.Spec.Min\"},\"papers\":[],\"properties\":[],\"schemaVersion\":\"1.0.0\",\"signature\":{\"inputs\":[],\"outputs\":[],\"parameters\":[]},\"title\":\"Minimal\",\"variants\":[],\"versions\":{\"floatlib\":\"0\",\"lean\":\"v4.34.0\",\"rtp\":\"0.1.0\",\"torchlean\":\"0\"}}",
+  "sha256": "a0e701ee3ed50db59e0bc6fec0f21fd70520ed1b1696d156e2be55af121b6265"
+}

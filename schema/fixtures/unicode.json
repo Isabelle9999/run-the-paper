@@ -1,0 +1,22 @@
+{
+  "value": {
+    "1": "One",
+    "\u20ac": "Euro Sign",
+    "\r": "Carriage Return",
+    "\ufb33": "Hebrew Letter Dalet With Dagesh",
+    "\ud83d\ude02": "Smiley",
+    "\u0080": "Control",
+    "\u00f6": "Latin Small Letter O With Diaeresis",
+    "nested": {
+      "z": [
+        "\u2028",
+        "\u007f",
+        "a/b",
+        "<tag>"
+      ],
+      "a": null
+    }
+  },
+  "canonical": "{\"\\r\":\"Carriage Return\",\"1\":\"One\",\"nested\":{\"a\":null,\"z\":[\"\u2028\",\"\u007f\",\"a/b\",\"<tag>\"]},\"\u0080\":\"Control\",\"\u00f6\":\"Latin Small Letter O With Diaeresis\",\"\u20ac\":\"Euro Sign\",\"\ud83d\ude02\":\"Smiley\",\"\ufb33\":\"Hebrew Letter Dalet With Dagesh\"}",
+  "sha256": "bb708b96f6b91e2408d5d83ae02ada3397f483a55e47b910c61cdf47edcca63c"
+}

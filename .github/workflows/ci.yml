@@ -118,6 +118,21 @@ jobs:
       - run: bash <(curl -sSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
       - run: ./actionlint -color
 
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: ${{ env.UV_VERSION }}
+      - run: uv sync --frozen
+      - run: uv run cosmic-ray init cosmic-ray.toml .cosmic-ray.sqlite
+      - run: uv run cosmic-ray baseline cosmic-ray.toml
+      - run: uv run cosmic-ray exec cosmic-ray.toml .cosmic-ray.sqlite
+      - run: uv run cr-report .cosmic-ray.sqlite
+      - run: uv run cr-rate --fail-over 40 .cosmic-ray.sqlite
+
   check:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest

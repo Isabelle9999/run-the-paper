@@ -28,8 +28,8 @@ uv run check
 ```
 
 `uv run check` runs lint, types, tests with coverage, the Lean build with
-warnings as errors, the schema freshness check and, once enabled, the
-mutation score. It is the merge criterion.
+warnings as errors, the schema freshness check and the mutation score on
+the substrate. It is the merge criterion.
 
 ## License
 

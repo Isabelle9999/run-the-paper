@@ -15,6 +15,7 @@ check = "rtp.check:main"
 
 [dependency-groups]
 dev = [
+    "cosmic-ray==8.7.0",
     "mypy==2.4.0",
     "pytest==9.1.1",
     "pytest-cov==7.1.0",

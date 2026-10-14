@@ -92,3 +92,20 @@ def test_schema_current_detects_a_stale_file(
     assert check.schema_current() is True
     (tmp_path / "schema" / "spec.schema.json").write_text("{}", encoding="utf-8")
     assert check.schema_current() is False
+
+
+def test_mutation_runs_every_step_and_stops_at_a_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    seen: list[str] = []
+
+    def fake(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
+        seen.append(cmd[2])
+        return (1 if cmd[2] == "cr-rate" else 0), ""
+
+    monkeypatch.setattr(check, "run", fake)
+    assert check.mutation() is False
+    assert seen == ["cosmic-ray", "cosmic-ray", "cosmic-ray", "cr-report", "cr-rate"]
+    monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (0, ""))
+    assert check.mutation() is True

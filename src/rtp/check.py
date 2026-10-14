@@ -72,6 +72,22 @@ def lean_usage() -> bool:
     return ok
 
 
+MUTATION_SURVIVAL_LIMIT = "40"  # at most 40% of mutants survive: a score of 60 or more
+
+
+def mutation() -> bool:
+    db = ROOT / ".cosmic-ray.sqlite"
+    db.unlink(missing_ok=True)
+    steps = [
+        ["uv", "run", "cosmic-ray", "init", "cosmic-ray.toml", db.name],
+        ["uv", "run", "cosmic-ray", "baseline", "cosmic-ray.toml"],
+        ["uv", "run", "cosmic-ray", "exec", "cosmic-ray.toml", db.name],
+        ["uv", "run", "cr-report", db.name],
+        ["uv", "run", "cr-rate", "--fail-over", MUTATION_SURVIVAL_LIMIT, db.name],
+    ]
+    return all(run(step)[0] == 0 for step in steps)
+
+
 GATES: list[tuple[str, Callable[[], bool]]] = [
     ("lint", lint),
     ("types", types),
@@ -79,6 +95,7 @@ GATES: list[tuple[str, Callable[[], bool]]] = [
     ("schema current", schema_current),
     ("lean build", lean_build),
     ("lean usage", lean_usage),
+    ("mutation", mutation),
 ]
 
 

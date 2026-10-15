@@ -22,7 +22,8 @@ COMMANDS: dict[str, str] = {
 def schema(out: Path) -> int:
     out.mkdir(parents=True, exist_ok=True)
     for name in contract.MODELS:
-        (out / f"{name}.schema.json").write_text(contract.json_schema(name), encoding="utf-8")
+        path = out / f"{name}.schema.json"
+        path.write_text(contract.json_schema(name), encoding="utf-8", newline="\n")
         print(f"wrote {name}.schema.json")
     return 0
 

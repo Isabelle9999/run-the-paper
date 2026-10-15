@@ -64,6 +64,13 @@ def test_floats_are_rejected_everywhere() -> None:
     assert contract.Tensor(shape=[2], data=["1/2", "-3"]).data == ["1/2", "-3"]
 
 
+def test_rationals_are_in_lowest_terms() -> None:
+    assert contract.Tensor(shape=[3], data=["0", "-1/2", "7"]).data == ["0", "-1/2", "7"]
+    for bad in ["-0", "2/4", "3/1", "0/5"]:
+        with pytest.raises(ValidationError, match="lowest terms"):
+            contract.Tensor(shape=[1], data=[bad])
+
+
 def test_tensor_data_must_fill_shape() -> None:
     with pytest.raises(ValidationError, match="needs 6 entries"):
         contract.Tensor(shape=[2, 3], data=["1"])
@@ -73,6 +80,11 @@ def test_enclosure_bounds_are_ordered_rationals() -> None:
     contract.Enclosure(shape=[1], lo=["1/3"], hi=["1/2"])
     with pytest.raises(ValidationError, match="empty"):
         contract.Enclosure(shape=[1], lo=["1/2"], hi=["1/3"])
+
+
+def test_enclosure_bounds_fill_the_shape() -> None:
+    with pytest.raises(ValidationError, match="needs 2 bounds"):
+        contract.Enclosure(shape=[2], lo=["0"], hi=["0", "1"])
 
 
 def test_part_ids_belong_to_the_spec() -> None:

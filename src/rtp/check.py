@@ -4,7 +4,7 @@ Each gate prints its command and raw output, then PASS or FAIL; the last
 line is the verdict. A gate that fails stops the run.
 """
 
-import shutil
+import os
 import subprocess
 import sys
 from collections.abc import Callable
@@ -16,7 +16,21 @@ LEAN = ROOT / "lean"
 
 def run(cmd: list[str], cwd: Path = ROOT) -> tuple[int, str]:
     print("$ " + " ".join(cmd), flush=True)
-    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8")
+    env = {**os.environ, "PYTHONUTF8": "1"}  # utf-8 children
+    try:
+        p = subprocess.run(
+            cmd,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            check=False,
+        )
+    except FileNotFoundError:
+        print(f"{cmd[0]} not found")
+        return 127, ""
     out = p.stdout + p.stderr
     print(out, end="" if out.endswith("\n") or not out else "\n", flush=True)
     return p.returncode, out
@@ -50,9 +64,6 @@ def schema_current() -> bool:
 
 
 def lean_build() -> bool:
-    if shutil.which("lake") is None:
-        print("lake not found")
-        return False
     code, out = run(["lake", "build", "--wfail", "--iofail"], LEAN)
     if code != 0:
         return False
@@ -82,10 +93,18 @@ def mutation() -> bool:
         ["uv", "run", "cosmic-ray", "init", "cosmic-ray.toml", db.name],
         ["uv", "run", "cosmic-ray", "baseline", "cosmic-ray.toml"],
         ["uv", "run", "cosmic-ray", "exec", "cosmic-ray.toml", db.name],
-        ["uv", "run", "cr-report", db.name],
+        ["uv", "run", "cr-report", "--surviving-only", db.name],
         ["uv", "run", "cr-rate", "--fail-over", MUTATION_SURVIVAL_LIMIT, db.name],
     ]
-    return all(run(step)[0] == 0 for step in steps)
+    sources = {p: p.read_bytes() for p in (ROOT / "src" / "rtp").rglob("*.py")}  # mutated in place
+    try:
+        ok = all(run(step)[0] == 0 for step in steps)
+    finally:
+        left = [p for p, data in sources.items() if p.read_bytes() != data]
+        for p in left:
+            p.write_bytes(sources[p])
+            print(f"restored {p.name}: a mutant was left in place")
+    return ok and not left
 
 
 GATES: list[tuple[str, Callable[[], bool]]] = [

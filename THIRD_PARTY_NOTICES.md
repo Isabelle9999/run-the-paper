@@ -18,6 +18,7 @@ licenses. Adapted material carries its notice here as well.
 
 - pydantic and pydantic-core, MIT.
 - ruff, MIT. mypy, MIT. pytest, MIT. pytest-cov, MIT. coverage, Apache-2.0.
+- cosmic-ray, MIT.
 
 ## Data
 

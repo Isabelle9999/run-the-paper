@@ -30,6 +30,7 @@ def test_schema_writes_one_file_per_model(tmp_path: Path) -> None:
         "vectors.schema.json",
         "verdict.schema.json",
     ]
+    assert b"\r" not in (tmp_path / "spec.schema.json").read_bytes()  # lf on windows too
 
 
 def test_schema_command_runs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

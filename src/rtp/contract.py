@@ -12,11 +12,21 @@ import re
 from fractions import Fraction
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 SCHEMA_VERSION = "1.0.0"
 
-Rat = Annotated[str, Field(pattern=r"^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$")]
+
+def lowest_terms(s: str) -> str:
+    """One string per number: `1/2`, never `2/4`, `-0` or `3/1`; equal values hash alike."""
+    if str(Fraction(s)) != s:
+        raise ValueError(f"{s} is not in lowest terms; write {Fraction(s)}")
+    return s
+
+
+Rat = Annotated[
+    str, Field(pattern=r"^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$"), AfterValidator(lowest_terms)
+]
 Hex64 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 SpecId = Annotated[str, Field(pattern=r"^rtp:[a-z0-9]+(-[a-z0-9]+)*$")]
 PartId = Annotated[

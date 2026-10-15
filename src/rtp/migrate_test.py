@@ -48,6 +48,20 @@ def test_previous_major_walks_the_chain(monkeypatch: pytest.MonkeyPatch) -> None
     assert spec.schemaVersion == "1.0.0"
 
 
+def test_previous_major_skips_unrelated_steps(monkeypatch: pytest.MonkeyPatch) -> None:
+    def step(doc: dict[str, object]) -> dict[str, object]:
+        doc["title"] = "migrated"
+        return doc
+
+    def other(_doc: dict[str, object]) -> dict[str, object]:
+        raise AssertionError("ran a migration from another major")
+
+    monkeypatch.setattr(migrate, "MIGRATIONS", [(7, 8, other), (0, 1, step)])
+    doc = minimal()
+    doc["schemaVersion"] = "0.9.0"
+    assert migrate.load(json.dumps(doc), contract.Spec).title == "migrated"
+
+
 def test_bad_versions_and_non_objects_are_refused() -> None:
     with pytest.raises(ValueError, match="not a semver"):
         migrate.major("latest")

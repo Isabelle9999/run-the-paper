@@ -21,5 +21,5 @@ The repository is licensed under Apache-2.0.
 ## Consequences
 
 - `LICENSE` is the plain Apache-2.0 text; `THIRD_PARTY_NOTICES.md` lists
-  every dependency and dataset with its license.
+  every direct dependency and dataset with its license.
 - Contributions are accepted under the same license.

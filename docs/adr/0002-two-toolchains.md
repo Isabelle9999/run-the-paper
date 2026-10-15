@@ -27,5 +27,5 @@ and glues the artifacts together. No Node, no TypeScript.
 - One check command, `uv run check`, runs both toolchains' gates.
 - Lean never imports Python output as trusted: a captured graph is data
   the Lean side validates and evaluates.
-- Mutation testing on Windows needs a tool without `fork`; the choice is
-  recorded when the mutation gate lands.
+- Mutation testing runs on Windows as well as Linux, so the tool must not
+  need `fork`: cosmic-ray, whose local distributor runs on both.

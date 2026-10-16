@@ -23,7 +23,11 @@ From the first spec on:
 - pydantic and pydantic-core, MIT.
 - ruff, MIT. mypy, MIT. pytest, MIT. pytest-cov, MIT. coverage, Apache-2.0.
 - cosmic-ray, MIT. typos, MIT or Apache-2.0. hypothesis, MPL-2.0. jsonschema and
-  its type stubs, MIT and Apache-2.0.
+  its type stubs, MIT and Apache-2.0. zizmor, MIT.
+
+## CI tools
+
+- actionlint, MIT. gitleaks, MIT. pip-audit, Apache-2.0.
 
 ## Data
 

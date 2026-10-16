@@ -40,6 +40,7 @@ stops at the first failure:
 | `policy` | trailing whitespace, a missing final newline, a conflict marker, an open-question marker, a heading not written `## Title`, a file over 500 kB, anything tracked under `private/`, a dependency not pinned with `==`, a `.gitattributes` without `* text=auto eol=lf`, a commit that is not one line `area: what changed` |
 | `licenses` | a runtime dependency without an allowed SPDX license |
 | `spelling` | a typo found by typos |
+| `workflows` | a zizmor finding in `.github`: template injection, persisted credentials, excessive permissions, an action not pinned to a commit |
 | `lean-imports` | a module the library root never imports, so never builds |
 | `lean-build` | a Lean error or warning, deprecations included |
 | `lean-check` | a declaration the kernel rejects when every module, library and executables, is replayed |
@@ -49,6 +50,11 @@ stops at the first failure:
 
 `uv run check lint types` runs only the named gates; `uv run check --skip
 mutation` runs all the others.
+
+CI runs `uv run check` on Linux and Windows (mutation on Linux only) and an
+`audit` job: known vulnerabilities in the locked dependencies, secrets
+anywhere in the history, actionlint, and zizmor's online audits. Dependabot
+proposes grouped updates weekly, a week after each release.
 
 ## License
 

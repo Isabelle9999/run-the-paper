@@ -7,6 +7,7 @@ runs only the named gates; `uv run check --skip NAME ...` runs all others.
 
 import contextlib
 import importlib.metadata
+import io
 import os
 import re
 import subprocess
@@ -208,6 +209,11 @@ def spelling() -> bool:
     return run(["uv", "run", "typos"])[0] == 0
 
 
+def workflows() -> bool:
+    """Static security audit of `.github`; CI adds the audits that need the network."""
+    return run(["uv", "run", "zizmor", "--offline", ".github"])[0] == 0
+
+
 IMPORT = re.compile(r"(?:public\s+)?(?:meta\s+)?import\s+(?:all\s+)?([\w.]+)")
 
 
@@ -321,6 +327,7 @@ GATES: list[tuple[str, Callable[[], bool]]] = [
     ("policy", policy),
     ("licenses", licenses),
     ("spelling", spelling),
+    ("workflows", workflows),
     ("lean-imports", lean_imports),
     ("lean-build", lean_build),
     ("lean-check", lean_check),
@@ -331,6 +338,8 @@ GATES: list[tuple[str, Callable[[], bool]]] = [
 
 
 def main(argv: list[str] | None = None) -> int:
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="replace")  # never crash on output
     args = sys.argv[1:] if argv is None else argv
     skip = args[:1] == ["--skip"]
     names = args[1:] if skip else args

@@ -74,8 +74,8 @@ if context is missing, say so.
 
 ```
 CLAUDE.md  README.md  LICENSE  THIRD_PARTY_NOTICES.md
-.gitignore  .python-version  pyproject.toml  uv.lock  .mcp.json
-.github/workflows/ci.yml
+.gitignore  .gitattributes  .python-version  pyproject.toml  uv.lock  cosmic-ray.toml  .mcp.json
+.github/workflows/ci.yml  .github/dependabot.yml
 lean/            Lake package RunThePaper (requires TorchLean at a pinned commit)
   RunThePaper/Spec/       one method family per file: definitions over typed tensors, variants, clauses
   RunThePaper/Artifact/   clause, variant and property records, the environment extension, export

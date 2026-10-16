@@ -8,122 +8,89 @@ on:
     - cron: "17 6 * * *"
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
 
 env:
   UV_VERSION: "0.12.24"
+  UV_LOCKED: "1"
+  PYTHONUTF8: "1"
 
 jobs:
-  python:
+  check:
+    name: check (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
-        with:
-          version: ${{ env.UV_VERSION }}
-      - run: uv sync --frozen
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
-      - run: uv run mypy
-      - run: uv run pytest --cov --cov-branch --junit-xml=junit.xml
-      - run: uv run rtp schema
-      - run: git diff --exit-code -- schema
-
-  lean:
-    runs-on: ubuntu-latest
     timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: leanprover/lean-action@24581d74d674803a25a81b10b059c5c0cdd344c6 # v1.6.2
-        with:
-          lake-package-directory: lean
-          use-mathlib-cache: false
-          build-args: "--wfail --iofail"
-      - name: usage exits
-        working-directory: lean
-        run: |
-          for exe in rtp_export rtp_vectors rtp_conform; do
-            set +e; out=$(lake exe "$exe" 2>&1); code=$?; set -e
-            echo "$out"
-            test "$code" -eq 2 && grep -q "usage:" <<< "$out"
-          done
-      - name: no warnings in a clean build log
-        working-directory: lean
-        run: |
-          lake clean RunThePaper
-          lake build --wfail --iofail 2>&1 | tee build.log
-          ! grep -E "warning:|PANIC" build.log
-
-  policy:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
-        with:
-          version: ${{ env.UV_VERSION }}
-      - run: uv sync --frozen
-      - run: uv run check lock policy licenses spelling
-
-  audit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
-        with:
-          version: ${{ env.UV_VERSION }}
-      - run: uv export --frozen --all-groups --no-emit-project --no-hashes -o requirements.txt
-      - run: uvx pip-audit --strict -r requirements.txt
-
-  actionlint:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: bash <(curl -sSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
-      - run: ./actionlint -color
-
-  mutation:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
-        with:
-          version: ${{ env.UV_VERSION }}
-      - run: uv sync --frozen
-      - run: uv run cosmic-ray init cosmic-ray.toml .cosmic-ray.sqlite
-      - run: uv run cosmic-ray baseline cosmic-ray.toml
-      - run: uv run cosmic-ray exec cosmic-ray.toml .cosmic-ray.sqlite
-      - run: uv run cr-report --surviving-only .cosmic-ray.sqlite
-      - run: uv run cr-rate --fail-over 20 .cosmic-ray.sqlite
-
-  check:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          persist-credentials: false
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           version: ${{ env.UV_VERSION }}
       - uses: leanprover/lean-action@24581d74d674803a25a81b10b059c5c0cdd344c6 # v1.6.2
         with:
           lake-package-directory: lean
-          use-mathlib-cache: false
           build-args: "--wfail --iofail"
-      - run: uv sync --frozen
-      - run: uv run check
+      - run: uv sync --locked
+      - name: every gate
+        if: runner.os == 'Linux'
+        run: uv run check
+      - name: every gate but mutation, which runs on Linux
+        if: runner.os == 'Windows'
+        run: uv run check --skip mutation
+
+  audit:
+    name: audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: known vulnerabilities in the locked dependencies
+        run: |
+          uv export --all-groups --no-emit-project --no-hashes -o requirements.txt
+          uvx pip-audit@2.10.1 --strict -r requirements.txt
+      - name: secrets anywhere in the history
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        run: |
+          curl -sSfL -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum --check
+          tar -xzf gitleaks.tar.gz gitleaks
+          ./gitleaks git --no-banner --redact .
+      - name: workflow lint
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        run: |
+          curl -sSfL -o actionlint.tar.gz "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  actionlint.tar.gz" | sha256sum --check
+          tar -xzf actionlint.tar.gz actionlint
+          ./actionlint -color
+      - name: workflow security, with the online audits
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run zizmor .github

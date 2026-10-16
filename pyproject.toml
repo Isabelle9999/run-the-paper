@@ -24,6 +24,7 @@ dev = [
     "ruff==0.17.0",
     "typos==1.51.1",
     "types-jsonschema==4.26.0.20261006",
+    "zizmor==1.30.1",
 ]
 
 [build-system]
@@ -46,7 +47,7 @@ select = [
 ignore = ["PLR09", "PLR2004", "TRY003"]
 
 [tool.ruff.lint.per-file-ignores]
-"*_test.py" = ["S101", "S603", "S607"]
+"*_test.py" = ["S101", "S603", "S607", "T201"]
 "src/rtp/check.py" = ["S603", "S607", "T201"]
 "src/rtp/cli.py" = ["T201"]
 

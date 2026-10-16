@@ -1,4 +1,5 @@
 import importlib.metadata
+import io
 import subprocess
 import sys
 from pathlib import Path
@@ -56,6 +57,21 @@ def test_main_passes_when_every_gate_passes(
     assert capsys.readouterr().out.splitlines()[-1] == "VERDICT PASS"
 
 
+def test_main_survives_a_console_that_cannot_encode_the_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    console = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+    monkeypatch.setattr(sys, "stdout", console)
+    monkeypatch.setattr(check, "GATES", [("a", lambda: print("\U0001f308 done") is None)])
+    assert check.main([]) == 0
+    console.flush()
+    assert console.buffer.getvalue().decode("ascii").startswith("? done")
+    plain = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", plain)
+    assert check.main([]) == 0
+    assert plain.getvalue().startswith("\U0001f308 done")
+
+
 def test_main_runs_the_named_gates_or_skips_them(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -73,7 +89,8 @@ def test_main_runs_the_named_gates_or_skips_them(
 
 
 def test_command_gates_follow_the_exit_code(monkeypatch: pytest.MonkeyPatch) -> None:
-    simple = [check.lock, check.lint, check.types, check.tests, check.spelling, check.lean_axioms]
+    simple = [check.lock, check.lint, check.types, check.tests, check.spelling]
+    simple += [check.workflows, check.lean_axioms]
     monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (0, ""))
     assert all(gate() for gate in simple)
     monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (1, ""))

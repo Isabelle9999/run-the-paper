@@ -17,3 +17,8 @@ root = "RtpVectors"
 [[lean_exe]]
 name = "rtp_conform"
 root = "RtpConform"
+
+[[require]]
+name = "axiomAudit"
+git = "https://github.com/leanprover-community/axiom-audit"
+rev = "46024e005996495c65ef609368e11ab39c4222e3"

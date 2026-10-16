@@ -27,9 +27,28 @@ cd lean; lake build; cd ..
 uv run check
 ```
 
-`uv run check` runs lint, types, tests with coverage, the Lean build with
-warnings as errors, the schema freshness check and the mutation score on
-the substrate. It is the merge criterion.
+`uv run check` is the merge criterion. It runs these gates in order and
+stops at the first failure:
+
+| Gate | What fails it |
+|---|---|
+| `lock` | `uv.lock` out of date with `pyproject.toml` |
+| `lint` | a ruff finding or unformatted code |
+| `types` | a mypy error in strict mode |
+| `tests` | a failing test or branch coverage below 100% |
+| `schema` | a committed JSON Schema that differs from a fresh export |
+| `policy` | trailing whitespace, a missing final newline, a conflict marker, an open-question marker, a heading not written `## Title`, a file over 500 kB, anything tracked under `private/`, a dependency not pinned with `==`, a `.gitattributes` without `* text=auto eol=lf`, a commit that is not one line `area: what changed` |
+| `licenses` | a runtime dependency without an allowed SPDX license |
+| `spelling` | a typo found by typos |
+| `lean-imports` | a module the library root never imports, so never builds |
+| `lean-build` | a Lean error or warning, deprecations included |
+| `lean-check` | a declaration the kernel rejects when every module, library and executables, is replayed |
+| `lean-axioms` | a library declaration depending on an axiom other than `propext`, `Classical.choice` and `Quot.sound` |
+| `lean-usage` | an executable that does not print its usage and exit 2 |
+| `mutation` | more than 40% of the substrate's mutants surviving its tests |
+
+`uv run check lint types` runs only the named gates; `uv run check --skip
+mutation` runs all the others.
 
 ## License
 

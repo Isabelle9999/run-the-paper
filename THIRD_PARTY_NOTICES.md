@@ -8,7 +8,11 @@ licenses. Adapted material carries its notice here as well.
 - Lean 4 and Lake, Apache-2.0.
 - Python, PSF-2.0; uv, Apache-2.0 or MIT.
 
-## Lean dependencies (from the first spec)
+## Lean dependencies
+
+- axiom-audit, Apache-2.0.
+
+From the first spec on:
 
 - TorchLean, MIT. Copyright (c) 2026 TorchLean.
 - FloatLib, MIT. Copyright (c) 2026 FloatLib.
@@ -18,7 +22,7 @@ licenses. Adapted material carries its notice here as well.
 
 - pydantic and pydantic-core, MIT.
 - ruff, MIT. mypy, MIT. pytest, MIT. pytest-cov, MIT. coverage, Apache-2.0.
-- cosmic-ray, MIT.
+- cosmic-ray, MIT. typos, MIT or Apache-2.0.
 
 ## Data
 

@@ -65,5 +65,5 @@ def test_previous_major_skips_unrelated_steps(monkeypatch: pytest.MonkeyPatch) -
 def test_bad_versions_and_non_objects_are_refused() -> None:
     with pytest.raises(ValueError, match="not a semver"):
         migrate.major("latest")
-    with pytest.raises(ValueError, match="JSON object"):
+    with pytest.raises(TypeError, match="JSON object"):
         migrate.load("[]", contract.Spec)

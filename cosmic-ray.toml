@@ -2,7 +2,7 @@
 module-path = "src/rtp"
 timeout = 60.0
 excluded-modules = ["src/rtp/*_test.py", "src/rtp/cli.py", "src/rtp/check.py", "src/rtp/__init__.py"]
-test-command = "uv run pytest --no-cov -q -p no:cacheprovider src/rtp/contract_test.py src/rtp/hash_test.py src/rtp/migrate_test.py"
+test-command = "uv run pytest --no-cov -p no:hypothesispytest src/rtp/contract_test.py src/rtp/hash_test.py src/rtp/migrate_test.py"
 
 [cosmic-ray.distributor]
 name = "local"

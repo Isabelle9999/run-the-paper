@@ -290,7 +290,7 @@ def test_lean_check_stops_when_a_stale_output_is_locked(
     built.mkdir(parents=True)
     (built / "Gone.olean").write_bytes(b"stale")
 
-    def locked(_self: Path, missing_ok: bool = False) -> None:
+    def locked(_self: Path, _missing_ok: bool = False) -> None:
         raise PermissionError("in use")
 
     monkeypatch.setattr(Path, "unlink", locked)

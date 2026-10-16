@@ -108,8 +108,8 @@ jobs:
       - run: uv run cosmic-ray init cosmic-ray.toml .cosmic-ray.sqlite
       - run: uv run cosmic-ray baseline cosmic-ray.toml
       - run: uv run cosmic-ray exec cosmic-ray.toml .cosmic-ray.sqlite
-      - run: uv run cr-report .cosmic-ray.sqlite
-      - run: uv run cr-rate --fail-over 40 .cosmic-ray.sqlite
+      - run: uv run cr-report --surviving-only .cosmic-ray.sqlite
+      - run: uv run cr-rate --fail-over 20 .cosmic-ray.sqlite
 
   check:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

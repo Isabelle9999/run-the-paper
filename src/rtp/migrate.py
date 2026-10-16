@@ -48,5 +48,5 @@ def load[M: contract.Base](source: str | Path, model: type[M]) -> M:
     text = source.read_text(encoding="utf-8") if isinstance(source, Path) else source
     doc = json.loads(text)
     if not isinstance(doc, dict):
-        raise ValueError("an artifact is a JSON object")
+        raise TypeError("an artifact is a JSON object")
     return model.model_validate(migrate(doc))

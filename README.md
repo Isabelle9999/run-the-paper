@@ -35,7 +35,7 @@ stops at the first failure:
 | `lock` | `uv.lock` out of date with `pyproject.toml` |
 | `lint` | a ruff finding or unformatted code |
 | `types` | a mypy error in strict mode |
-| `tests` | a failing test or branch coverage below 100% |
+| `tests` | a failing test, a warning, or branch coverage below 100% |
 | `schema` | a committed JSON Schema that differs from a fresh export |
 | `policy` | trailing whitespace, a missing final newline, a conflict marker, an open-question marker, a heading not written `## Title`, a file over 500 kB, anything tracked under `private/`, a dependency not pinned with `==`, a `.gitattributes` without `* text=auto eol=lf`, a commit that is not one line `area: what changed` |
 | `licenses` | a runtime dependency without an allowed SPDX license |
@@ -45,7 +45,7 @@ stops at the first failure:
 | `lean-check` | a declaration the kernel rejects when every module, library and executables, is replayed |
 | `lean-axioms` | a library declaration depending on an axiom other than `propext`, `Classical.choice` and `Quot.sound` |
 | `lean-usage` | an executable that does not print its usage and exit 2 |
-| `mutation` | more than 40% of the substrate's mutants surviving its tests |
+| `mutation` | more than 20% of the substrate's mutants surviving its tests |
 
 `uv run check lint types` runs only the named gates; `uv run check --skip
 mutation` runs all the others.

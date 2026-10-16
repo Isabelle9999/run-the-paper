@@ -19,7 +19,7 @@ def test_fixture_digests_match_the_independent_oracle(path: Path) -> None:
 def test_keys_sort_by_utf16_code_units() -> None:
     # the astral smiley sorts before the hebrew letter: d83d < fb33 as code units
     keys = ["\ufb33", "\U0001f602", "\u20ac", "\r", "1", "\u0080", "\u00f6"]
-    text = hash.canonical({k: 0 for k in keys})
+    text = hash.canonical(dict.fromkeys(keys, 0))
     assert text == '{"\\r":0,"1":0,"\u0080":0,"\u00f6":0,"\u20ac":0,"\U0001f602":0,"\ufb33":0}'
 
 

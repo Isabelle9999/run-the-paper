@@ -288,7 +288,7 @@ def lean_usage() -> bool:
     return ok
 
 
-MUTATION_SURVIVAL_LIMIT = "40"  # at most 40% of mutants survive: a score of 60 or more
+MUTATION_SURVIVAL_LIMIT = "20"  # percent; a score of 80 or more
 
 
 def mutation() -> bool:

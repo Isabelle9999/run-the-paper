@@ -1,5 +1,6 @@
 import json
 
+import jsonschema
 import pytest
 from pydantic import ValidationError
 
@@ -223,3 +224,61 @@ def test_json_schema_is_deterministic_and_names_every_model() -> None:
         a = contract.json_schema(name)
         assert a == contract.json_schema(name)
         assert json.loads(a)["title"] == name.capitalize()
+
+
+def vectors(data: object = "1/2") -> dict[str, object]:
+    return {
+        "schemaVersion": contract.SCHEMA_VERSION,
+        "specHash": H,
+        "assignment": {"rtp:grpo:v:lengthNorm": "token"},
+        "format": "binary32",
+        "cases": [
+            {
+                "inputs": {"logp": {"shape": [1], "data": [data]}},
+                "outputs": {"loss": {"shape": [], "lo": ["-1/3"], "hi": ["7"]}},
+            }
+        ],
+        "generator": {"grid": "g", "singular": ["zero mask"], "seed": 7},
+        "engine": "lean_interval",
+    }
+
+
+CARD = {
+    "schemaVersion": contract.SCHEMA_VERSION,
+    "specHash": H,
+    "summary": "the loss averages {clause:rtp:grpo:c1}",
+    "variantNotes": {"rtp:grpo:v:lengthNorm": "see {variant:rtp:grpo:v:lengthNorm}"},
+    "readingGuide": "start at {clause:rtp:grpo:c1}",
+    "proseStatus": "human-reviewed",
+    "reviewHash": H,
+}
+
+
+def exported(name: str) -> jsonschema.Draft202012Validator:
+    return jsonschema.Draft202012Validator(json.loads(contract.json_schema(name)))
+
+
+def test_exported_schemas_are_valid_json_schema() -> None:
+    for name in contract.MODELS:
+        jsonschema.Draft202012Validator.check_schema(json.loads(contract.json_schema(name)))
+
+
+def test_documents_the_models_accept_pass_the_exported_schemas() -> None:
+    docs = {
+        "spec": spec().model_dump(mode="json"),
+        "vectors": vectors(),
+        "verdict": verdict(
+            outcome="variant", assignment={"rtp:grpo:v:lengthNorm": "none"}, vectorsHash=H
+        ),
+        "card": CARD,
+    }
+    for name, doc in docs.items():
+        contract.MODELS[name].model_validate(doc)
+        exported(name).validate(doc)
+
+
+def test_floats_fail_the_models_and_the_exported_schemas() -> None:
+    with pytest.raises(ValidationError):
+        contract.Vectors.model_validate(vectors(data=0.5))
+    with pytest.raises(jsonschema.ValidationError):
+        exported("vectors").validate(vectors(data=0.5))

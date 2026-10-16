@@ -16,11 +16,14 @@ check = "rtp.check:main"
 [dependency-groups]
 dev = [
     "cosmic-ray==8.7.0",
+    "hypothesis==6.169.1",
+    "jsonschema==4.26.0",
     "mypy==2.4.0",
     "pytest==9.1.1",
     "pytest-cov==7.1.0",
     "ruff==0.17.0",
     "typos==1.51.1",
+    "types-jsonschema==4.26.0.20261006",
 ]
 
 [build-system]
@@ -33,20 +36,35 @@ module-root = "src"
 
 [tool.ruff]
 line-length = 100
-target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+select = [
+    "E", "W", "F", "I", "B", "UP", "SIM", "RUF", "S", "ARG", "C4", "EXE", "FURB", "G", "ICN",
+    "ISC", "LOG", "PERF", "PGH", "PL", "PT", "PTH", "PYI", "Q", "RET", "RSE", "SLOT", "T10",
+    "T20", "TC", "TID", "TRY",
+]
+ignore = ["PLR09", "PLR2004", "TRY003"]
+
+[tool.ruff.lint.per-file-ignores]
+"*_test.py" = ["S101", "S603", "S607"]
+"src/rtp/check.py" = ["S603", "S607", "T201"]
+"src/rtp/cli.py" = ["T201"]
 
 [tool.mypy]
 strict = true
 python_version = "3.12"
 files = ["src"]
+warn_unreachable = true
+enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool", "deprecated"]
 
-[tool.pytest.ini_options]
+[tool.pytest]
+minversion = "9.0"
+strict = true
 testpaths = ["src"]
 python_files = ["*_test.py"]
-addopts = "-q -p no:cacheprovider"
+addopts = ["-ra", "-q", "-p", "no:cacheprovider"]
+filterwarnings = ["error"]
+log_level = "INFO"
 
 [tool.coverage.run]
 branch = true

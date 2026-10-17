@@ -372,6 +372,7 @@ def test_policy_spares_bots_deleted_files_and_branches_without_a_base(
     (tmp_path / "gone.txt").unlink()
     assert check.base() is None
     assert check.policy() is True
+    assert "no base branch" in capsys.readouterr().out
     git(tmp_path, "branch", "main")
     git(tmp_path, "switch", "-q", "-c", "work")
     bot = ["-c", "user.name=dependabot[bot]", "commit", "-q", "--allow-empty"]
@@ -512,6 +513,19 @@ def test_lean_build_passes_a_clean_log(monkeypatch: pytest.MonkeyPatch) -> None:
         check, "run", lambda _cmd, _cwd=None: (0, "Build completed successfully.\n")
     )
     assert check.lean_build() is True
+
+
+def test_lean_axioms_audits_every_root_and_reports_each(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[list[str]] = []
+
+    def fake(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
+        seen.append(cmd)
+        return (1 if cmd[-1] == "RtpExport" else 0), ""
+
+    monkeypatch.setattr(check, "run", fake)
+    assert check.lean_axioms() is False
+    audits = [cmd[-1] for cmd in seen if "axiom-audit" in cmd]
+    assert audits == ["RunThePaper", "RtpExport", "RtpVectors", "RtpConform"]
 
 
 def test_lean_usage_needs_exit_two(monkeypatch: pytest.MonkeyPatch) -> None:

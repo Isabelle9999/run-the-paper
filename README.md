@@ -37,7 +37,7 @@ stops at the first failure:
 | `types` | a mypy error in strict mode |
 | `tests` | a failing test, a warning, or branch coverage below 100% |
 | `schema` | a committed JSON Schema that differs from a fresh export |
-| `policy` | trailing whitespace, a missing final newline, a conflict marker, an open-question marker, a heading not written `## Title`, a file over 500 kB, anything tracked under `private/`, a dependency not pinned with `==`, a `.gitattributes` without `* text=auto eol=lf`, a commit that is not one line `area: what changed` |
+| `policy` | trailing whitespace, a missing final newline, a conflict marker, an open-question marker, a heading not written `## Title`, a file over 500 kB, anything tracked under `private/`, a dependency not pinned with `==`, a `.gitattributes` without `* text=auto eol=lf`, a commit since the base branch that is not one line `area: what changed` (not checked, with a notice, when no base branch exists) |
 | `secrets` | a credential in any commit of the history or in a file about to be committed, found by gitleaks |
 | `licenses` | a runtime dependency without an allowed SPDX license |
 | `audit` | a known vulnerability in any locked dependency, found by pip-audit |
@@ -46,7 +46,7 @@ stops at the first failure:
 | `lean-imports` | a module the library root never imports, so never builds |
 | `lean-build` | a Lean error or warning, deprecations included |
 | `lean-check` | a declaration the kernel rejects when every module, library and executables, is replayed |
-| `lean-axioms` | a library declaration depending on an axiom other than `propext`, `Classical.choice` and `Quot.sound` |
+| `lean-axioms` | a declaration of the library or an executable depending on an axiom other than `propext`, `Classical.choice` and `Quot.sound` |
 | `lean-usage` | an executable that does not print its usage and exit 2 |
 | `mutation` | more than 20% of the substrate's mutants surviving its tests |
 

@@ -145,6 +145,7 @@ def subjects() -> list[str]:
     """Every commit since the base is one line, `area: what changed`; bots excepted."""
     start = base()
     if start is None:
+        print("no base branch (main, origin/main or the pull request base): subjects not checked")
         return []
     code, log = git("log", "--no-merges", "--format=%h%x00%an%x00%B%x01", f"{start}..HEAD")
     bad = [] if code == 0 else [f"git log {start}..HEAD failed"]
@@ -389,8 +390,11 @@ def lean_check() -> bool:
 
 
 def lean_axioms() -> bool:
-    """No library declaration uses an axiom beyond propext, Classical.choice and Quot.sound."""
-    return lean_build() and run(["lake", "exe", "axiom-audit"], LEAN)[0] == 0
+    """No declaration of the library or an executable uses an axiom beyond the standard three."""
+    if not lean_build():
+        return False
+    codes = [run(["lake", "exe", "axiom-audit", "--root", root], LEAN)[0] for root in ROOTS]
+    return all(code == 0 for code in codes)
 
 
 def lean_usage() -> bool:

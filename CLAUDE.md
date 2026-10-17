@@ -214,9 +214,9 @@ sound, only less sharp.
   check as checked. `src/rtp/lean_rules_test.py` refuses them outside
   comments.
 - `uv run check` replays every module through the kernel (`leanchecker`)
-  and fails if any library declaration depends on an axiom other than
-  `propext`, `Classical.choice` and `Quot.sound` (`axiom-audit`, pinned by
-  commit).
+  and fails if any declaration of the library or an executable depends on
+  an axiom other than `propext`, `Classical.choice` and `Quot.sound`
+  (`axiom-audit`, pinned by commit, run once per module root).
 - TorchLean and FloatLib are pinned by commit in `lean/lakefile.toml` and
   upgraded only through the scheduled bump PR; the toolchain follows
   TorchLean's pin.

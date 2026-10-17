@@ -40,6 +40,16 @@ def test_strings_escape_like_json_stringify() -> None:
     assert hash.canonical('a"b\\c\n\t\u0001/<>\u2028') == '"a\\"b\\\\c\\n\\t\\u0001/<>\u2028"'
 
 
+def test_surrogate_code_points_are_refused_and_their_neighbours_kept() -> None:
+    for lone in [chr(0xD800), chr(0xDFFF), chr(0xD83D) + chr(0xDE02)]:
+        with pytest.raises(ValueError, match="surrogate code point"):
+            hash.canonical("a" + lone)
+        with pytest.raises(ValueError, match="surrogate code point"):
+            hash.canonical({lone: 0})
+    for edge in [chr(0xD7FF), chr(0xE000), json.loads(json.dumps(chr(0x1F602)))]:
+        assert hash.canonical(edge) == '"' + edge + '"'
+
+
 def test_scalars_and_nesting() -> None:
     assert hash.canonical(None) == "null"
     assert hash.canonical(True) == "true"

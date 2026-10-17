@@ -4,7 +4,7 @@
       "additionalProperties": false,
       "properties": {
         "clause": {
-          "pattern": "^rtp:[a-z0-9]+(-[a-z0-9]+)*:(c[0-9]+|p[0-9]+|v:[a-z][a-zA-Z0-9]*)$",
+          "pattern": "^rtp:[a-z0-9]+(-[a-z0-9]+)*:c[0-9]+$",
           "title": "Clause",
           "type": "string"
         },
@@ -13,6 +13,8 @@
           "type": "string"
         },
         "node": {
+          "maximum": 9007199254740992,
+          "minimum": 0,
           "title": "Node",
           "type": "integer"
         }
@@ -88,8 +90,9 @@
     "assignment": {
       "anyOf": [
         {
+          "additionalProperties": false,
           "patternProperties": {
-            "^rtp:[a-z0-9]+(-[a-z0-9]+)*:(c[0-9]+|p[0-9]+|v:[a-z][a-zA-Z0-9]*)$": {
+            "^rtp:[a-z0-9]+(-[a-z0-9]+)*:v:[a-z][a-zA-Z0-9]*$": {
               "type": "string"
             }
           },
@@ -148,6 +151,7 @@
       "type": "string"
     },
     "schemaVersion": {
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
       "title": "Schemaversion",
       "type": "string"
     },

@@ -1,6 +1,7 @@
 """Property-based tests of the hash and the contract; left out of mutation runs for time."""
 
 import json
+import unicodedata
 from fractions import Fraction
 
 import pytest
@@ -9,8 +10,12 @@ from hypothesis import strategies as st
 from pydantic import ValidationError
 
 from rtp import contract, hash
+from rtp.contract_test import CARD, vectors
 
 SCALARS = st.none() | st.booleans() | st.integers(-hash.LIMIT, hash.LIMIT) | st.text()
+SURROGATES = st.text(st.characters(categories=["Cs"]))  # st.text() never draws them
+ANY_TEXT = st.builds(lambda a, b, c: a + b + c, st.text(), SURROGATES, st.text())
+EDGE_INTS = st.integers(-hash.LIMIT - 1, hash.LIMIT + 1)
 
 
 def json_values(
@@ -59,3 +64,27 @@ def test_each_rational_has_exactly_one_spelling(f: Fraction, k: int) -> None:
     assert contract.Tensor(shape=[1], data=[str(f)]).data == [str(f)]
     with pytest.raises(ValidationError, match="lowest terms"):
         contract.Tensor(shape=[1], data=[f"{f.numerator * k}/{f.denominator * k}"])
+
+
+@given(ANY_TEXT)
+def test_a_string_hashes_exactly_when_it_has_no_surrogate(s: str) -> None:
+    if any(unicodedata.category(c) == "Cs" for c in s):
+        with pytest.raises(ValueError, match="surrogate"):
+            hash.canonical(s)
+    else:
+        assert json.loads(hash.canonical(s)) == s
+
+
+@given(ANY_TEXT, EDGE_INTS)
+def test_every_artifact_the_models_accept_hashes(text: str, n: int) -> None:
+    gen = {"grid": text, "singular": [], "seed": n}
+    docs: list[tuple[type[contract.Artifact], dict[str, object]]] = [
+        (contract.Card, {**CARD, "summary": text, "variantNotes": {"rtp:g:v:a": text}}),
+        (contract.Vectors, {**vectors(), "generator": gen}),
+    ]
+    for model, doc in docs:
+        try:
+            artifact = model.model_validate(doc)
+        except ValidationError:
+            continue
+        assert len(hash.hash_of(artifact)) == 64

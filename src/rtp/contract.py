@@ -1,18 +1,23 @@
 """The contract: Spec, Vectors, Verdict and Card, as pydantic models.
 
-Every artifact carries `schemaVersion`. Numbers are rationals written as
-strings; a float anywhere is a validation error. Ids are
-`rtp:<spec>` for a spec and `rtp:<spec>:<part>` for its clauses, variants
-and properties. Produced only by the Lean executables and the registered
-generators; every reader validates through these models.
+Every artifact carries a semver `schemaVersion` and has a canonical form, so
+it hashes. Numbers are rationals written as strings; a float anywhere is a
+validation error, and integers stay within 2^53. Ids are `rtp:<spec>` for a
+spec and `rtp:<spec>:c<k>`, `:p<k>` and `:v:<name>` for its clauses,
+properties and variants; each field takes ids of one kind. Produced only by
+the Lean executables and the registered generators; every reader validates
+through these models.
 """
 
 import json
 import re
+import unicodedata
 from fractions import Fraction
 from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+
+from rtp import hash
 
 SCHEMA_VERSION = "1.0.0"
 
@@ -28,13 +33,21 @@ Rat = Annotated[
     str, Field(pattern=r"^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$"), AfterValidator(lowest_terms)
 ]
 Hex64 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
-SpecId = Annotated[str, Field(pattern=r"^rtp:[a-z0-9]+(-[a-z0-9]+)*$")]
-PartId = Annotated[
-    str, Field(pattern=r"^rtp:[a-z0-9]+(-[a-z0-9]+)*:(c[0-9]+|p[0-9]+|v:[a-z][a-zA-Z0-9]*)$")
-]
+Nat = Annotated[int, Field(ge=0, le=hash.LIMIT)]
+Version = Annotated[str, Field(pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")]
+SPEC = r"rtp:[a-z0-9]+(-[a-z0-9]+)*"
+CLAUSE = SPEC + r":c[0-9]+"
+PROP = SPEC + r":p[0-9]+"
+VARIANT = SPEC + r":v:[a-z][a-zA-Z0-9]*"
+SpecId = Annotated[str, Field(pattern=f"^{SPEC}$")]
+ClauseId = Annotated[str, Field(pattern=f"^{CLAUSE}$")]
+PropId = Annotated[str, Field(pattern=f"^{PROP}$")]
+VariantId = Annotated[str, Field(pattern=f"^{VARIANT}$")]
 Name = Annotated[str, Field(pattern=r"^[a-z][a-zA-Z0-9]*$")]
+Closed = Field(json_schema_extra={"additionalProperties": False})  # the schema refuses other keys
+ByVariant = Annotated[dict[VariantId, str], Closed]
 
-TEMPLATE = r"\{(clause|variant|prop):[^}]*\}"
+TEMPLATE = rf"\{{(clause:{CLAUSE}|variant:{VARIANT}|prop:{PROP})\}}"
 
 Evidence = Literal["paper_supported", "inferred", "ambiguous", "unresolved", "delegated"]
 Outcome = Literal["consistent", "numerical", "structural", "variant", "unsupported"]
@@ -42,6 +55,15 @@ Outcome = Literal["consistent", "numerical", "structural", "variant", "unsupport
 
 class Base(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Artifact(Base):
+    schemaVersion: Version
+
+    @model_validator(mode="after")
+    def has_a_canonical_form(self) -> Self:
+        hash.canonical(self.model_dump(mode="json"))  # every valid artifact hashes
+        return self
 
 
 class PaperRef(Base):
@@ -52,7 +74,7 @@ class PaperRef(Base):
 
 class Port(Base):
     name: Name
-    shape: list[str | int]
+    shape: list[str | Nat]
     role: Literal["input", "parameter", "output", "state"]
 
 
@@ -63,7 +85,7 @@ class Signature(Base):
 
 
 class Variant(Base):
-    id: PartId
+    id: VariantId
     options: list[str] = Field(min_length=2)
     default: str | None
     reason: Literal["ambiguous", "stated", "implementation"]
@@ -83,13 +105,13 @@ class Source(Base):
 
 
 class Clause(Base):
-    id: PartId
+    id: ClauseId
     kind: Literal["definition", "equation", "constraint", "step", "hyperparameter"]
     text: str
     source: Source
     evidence: Evidence
     lean: str | None
-    variants: list[PartId]
+    variants: list[VariantId]
 
     @model_validator(mode="after")
     def evidence_matches_fields(self) -> Self:
@@ -101,7 +123,7 @@ class Clause(Base):
 
 
 class Property(Base):
-    id: PartId
+    id: PropId
     statement: str
     status: Literal["proved", "stated", "refuted"]
     axioms: list[str]
@@ -127,8 +149,7 @@ class LeanRef(Base):
     axioms: list[str]
 
 
-class Spec(Base):
-    schemaVersion: str
+class Spec(Artifact):
     id: SpecId
     family: Name
     title: str
@@ -161,7 +182,7 @@ class Spec(Base):
 
 
 class Tensor(Base):
-    shape: list[int]
+    shape: list[Nat]
     data: list[Rat]
 
     @model_validator(mode="after")
@@ -175,7 +196,7 @@ class Tensor(Base):
 
 
 class Enclosure(Base):
-    shape: list[int]
+    shape: list[Nat]
     lo: list[Rat]
     hi: list[Rat]
 
@@ -193,20 +214,19 @@ class Enclosure(Base):
 
 
 class Case(Base):
-    inputs: dict[Name, Tensor]
-    outputs: dict[Name, Enclosure]
+    inputs: Annotated[dict[Name, Tensor], Closed]
+    outputs: Annotated[dict[Name, Enclosure], Closed]
 
 
 class Generator(Base):
     grid: str
     singular: list[str]
-    seed: int
+    seed: Nat
 
 
-class Vectors(Base):
-    schemaVersion: str
+class Vectors(Artifact):
     specHash: Hex64
-    assignment: dict[PartId, str]
+    assignment: ByVariant
     format: Literal["exact", "binary32", "binary64"]
     cases: list[Case]
     generator: Generator
@@ -222,8 +242,8 @@ class Target(Base):
 
 
 class Localization(Base):
-    node: int
-    clause: PartId
+    node: Nat
+    clause: ClauseId
     code: str
 
 
@@ -232,14 +252,13 @@ class Tolerance(Base):
     id: str
 
 
-class Verdict(Base):
-    schemaVersion: str
+class Verdict(Artifact):
     specHash: Hex64
     vectorsHash: Hex64 | None
     target: Target
     mode: Literal["white", "black"]
     outcome: Outcome
-    assignment: dict[PartId, str] | None
+    assignment: ByVariant | None
     localization: Localization | None
     tolerance: Tolerance
     inputsHash: Hex64
@@ -260,20 +279,22 @@ class Verdict(Base):
         return self
 
 
-class Card(Base):
-    schemaVersion: str
+class Card(Artifact):
     specHash: Hex64
     summary: str
-    variantNotes: dict[PartId, str]
+    variantNotes: ByVariant
     readingGuide: str
     proseStatus: Literal["unreviewed", "human-reviewed"]
     reviewHash: Hex64 | None
 
     @model_validator(mode="after")
-    def prose_has_no_digits_and_review_has_hash(self) -> Self:
+    def prose_has_no_numbers_and_review_has_hash(self) -> Self:
         for text in [self.summary, self.readingGuide, *self.variantNotes.values()]:
-            if re.search(r"[0-9]", re.sub(TEMPLATE, "", text)):
-                raise ValueError("card prose contains a literal digit; use a template")
+            rest = re.sub(TEMPLATE, "", text)
+            if re.search(r"\{(clause|variant|prop):", rest):
+                raise ValueError("card template is malformed; a template holds one id of its kind")
+            if any(unicodedata.category(ch).startswith("N") for ch in rest):
+                raise ValueError("card prose contains a literal number; use a template")
         if (self.proseStatus == "human-reviewed") != (self.reviewHash is not None):
             raise ValueError(
                 "human-reviewed prose carries the reviewed hash, unreviewed prose none"
@@ -286,7 +307,12 @@ def level(v: Vectors) -> Literal["certified", "enclosed"]:
     return "certified" if v.engine == "lean_exact" else "enclosed"
 
 
-MODELS: dict[str, type[Base]] = {"spec": Spec, "vectors": Vectors, "verdict": Verdict, "card": Card}
+MODELS: dict[str, type[Artifact]] = {
+    "spec": Spec,
+    "vectors": Vectors,
+    "verdict": Verdict,
+    "card": Card,
+}
 
 
 def json_schema(name: str) -> str:

@@ -4,6 +4,7 @@
       "additionalProperties": false,
       "properties": {
         "inputs": {
+          "additionalProperties": false,
           "patternProperties": {
             "^[a-z][a-zA-Z0-9]*$": {
               "$ref": "#/$defs/Tensor"
@@ -13,6 +14,7 @@
           "type": "object"
         },
         "outputs": {
+          "additionalProperties": false,
           "patternProperties": {
             "^[a-z][a-zA-Z0-9]*$": {
               "$ref": "#/$defs/Enclosure"
@@ -50,6 +52,8 @@
         },
         "shape": {
           "items": {
+            "maximum": 9007199254740992,
+            "minimum": 0,
             "type": "integer"
           },
           "title": "Shape",
@@ -72,6 +76,8 @@
           "type": "string"
         },
         "seed": {
+          "maximum": 9007199254740992,
+          "minimum": 0,
           "title": "Seed",
           "type": "integer"
         },
@@ -104,6 +110,8 @@
         },
         "shape": {
           "items": {
+            "maximum": 9007199254740992,
+            "minimum": 0,
             "type": "integer"
           },
           "title": "Shape",
@@ -121,8 +129,9 @@
   "additionalProperties": false,
   "properties": {
     "assignment": {
+      "additionalProperties": false,
       "patternProperties": {
-        "^rtp:[a-z0-9]+(-[a-z0-9]+)*:(c[0-9]+|p[0-9]+|v:[a-z][a-zA-Z0-9]*)$": {
+        "^rtp:[a-z0-9]+(-[a-z0-9]+)*:v:[a-z][a-zA-Z0-9]*$": {
           "type": "string"
         }
       },
@@ -157,6 +166,7 @@
       "$ref": "#/$defs/Generator"
     },
     "schemaVersion": {
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
       "title": "Schemaversion",
       "type": "string"
     },

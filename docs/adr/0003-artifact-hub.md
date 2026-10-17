@@ -13,10 +13,11 @@ recompute the hash; none needs Lean.
 
 ## Rules
 
-- Artifacts carry `schemaVersion`; numbers are rationals as strings; floats
-  never appear. The canonical form sorts keys by UTF-16 code units, strips
-  whitespace and limits integers to 2^53, so every implementation computes
-  the same hash.
+- Artifacts carry a semver `schemaVersion`; numbers are rationals as
+  strings; floats never appear. The canonical form sorts keys by UTF-16 code
+  units, strips whitespace, limits integers to 2^53 and refuses surrogate
+  code points, which have no UTF-8 form, so every implementation computes
+  the same hash; the contract refuses any artifact without a canonical form.
 - `Spec`, `Vectors` and `Verdict` decide what a method computes and what
   a judgment says; they are produced only by the Lean executables and the
   registered runners. `Card` is prose and may be drafted by a model; it

@@ -130,9 +130,68 @@ def test_proved_property_names_its_theorem() -> None:
 
 def test_repeated_part_ids_are_rejected() -> None:
     bad = spec().model_dump()
-    bad["properties"][0]["id"] = "rtp:grpo:c1"
+    bad["clauses"].append(bad["clauses"][0])
     with pytest.raises(ValidationError, match="repeat"):
         contract.Spec.model_validate(bad)
+
+
+def test_each_id_field_takes_ids_of_its_kind() -> None:
+    clause, variant = "rtp:grpo:c1", "rtp:grpo:v:lengthNorm"
+    for part, field, value in [
+        ("properties", "id", clause),
+        ("clauses", "id", "rtp:grpo:p1"),
+        ("variants", "id", clause),
+        ("clauses", "variants", [clause]),
+    ]:
+        bad = spec().model_dump()
+        bad[part][0][field] = value
+        with pytest.raises(ValidationError, match="should match pattern"):
+            contract.Spec.model_validate(bad)
+    with pytest.raises(ValidationError, match="should match pattern"):
+        contract.Vectors.model_validate({**vectors(), "assignment": {clause: "token"}})
+    with pytest.raises(ValidationError, match="should match pattern"):
+        contract.Verdict.model_validate(verdict(outcome="variant", assignment={clause: "none"}))
+    with pytest.raises(ValidationError, match="should match pattern"):
+        contract.Card.model_validate({**CARD, "variantNotes": {clause: "see"}})
+    with pytest.raises(ValidationError, match="should match pattern"):
+        contract.Localization(node=0, clause=variant, code="f.py:1")
+
+
+def test_counts_are_natural_numbers_within_2_53() -> None:
+    contract.Port(name="x", shape=["g", 2**53], role="input")
+    contract.Tensor(shape=[0, 2], data=[])
+    for bad in [-1, 2**53 + 1]:
+        with pytest.raises(ValidationError):
+            contract.Port(name="x", shape=[bad], role="input")
+        with pytest.raises(ValidationError):
+            contract.Generator(grid="g", singular=[], seed=bad)
+        with pytest.raises(ValidationError):
+            contract.Localization(node=bad, clause="rtp:grpo:c1", code="f.py:1")
+    with pytest.raises(ValidationError, match="greater than or equal to 0"):
+        contract.Tensor(shape=[-1, -1], data=["1"])
+    with pytest.raises(ValidationError, match="greater than or equal to 0"):
+        contract.Enclosure(shape=[-1, -1], lo=["0"], hi=["1"])
+
+
+def test_schema_version_is_semver() -> None:
+    for good in ["1.0.0", "0.12.3", "10.0.0"]:
+        contract.Card.model_validate({**CARD, "schemaVersion": good})
+    for bad in ["1.zzz", "1.0", "01.0.0", "1.0.0-rc.1", "1.0.0 "]:
+        with pytest.raises(ValidationError, match="should match pattern"):
+            contract.Card.model_validate({**CARD, "schemaVersion": bad})
+
+
+def test_every_artifact_refuses_a_lone_surrogate() -> None:
+    lone = chr(0xD800)
+    docs = {
+        "spec": {**spec().model_dump(mode="json"), "title": lone},
+        "vectors": {**vectors(), "generator": {"grid": lone, "singular": [], "seed": 1}},
+        "verdict": verdict(tolerance={"source": "enclosure", "id": lone}),
+        "card": {**CARD, "summary": "a" + lone},
+    }
+    for name, doc in docs.items():
+        with pytest.raises(ValidationError, match="surrogate code point"):
+            contract.MODELS[name].model_validate(doc)
 
 
 def test_extra_fields_are_rejected() -> None:
@@ -187,7 +246,7 @@ def test_verdict_outcome_rules() -> None:
         contract.Verdict.model_validate(verdict(captureHash=None))
 
 
-def test_card_prose_has_no_digits_and_review_binds_a_hash() -> None:
+def test_card_prose_has_no_numbers_and_review_binds_a_hash() -> None:
     card: dict[str, object] = {
         "schemaVersion": contract.SCHEMA_VERSION,
         "specHash": H,
@@ -198,8 +257,13 @@ def test_card_prose_has_no_digits_and_review_binds_a_hash() -> None:
         "reviewHash": None,
     }
     contract.Card.model_validate(card)
-    with pytest.raises(ValidationError, match="literal digit"):
-        contract.Card.model_validate({**card, "summary": "divide by 2"})
+    contract.Card.model_validate({**card, "summary": "{prop:rtp:grpo:p1} {variant:rtp:g:v:a}"})
+    for number in ["2", chr(0x0663), chr(0x00BD), chr(0x00B3), chr(0x216B), chr(0xFF17)]:
+        with pytest.raises(ValidationError, match="literal number"):
+            contract.Card.model_validate({**card, "summary": "divide by " + number})
+    for bad in ["{prop:0.001}", "{prop:x}", "{clause:rtp:grpo:p1}", "{variant:rtp:grpo:c1}"]:
+        with pytest.raises(ValidationError, match="malformed"):
+            contract.Card.model_validate({**card, "readingGuide": "see " + bad})
     with pytest.raises(ValidationError, match="reviewed hash"):
         contract.Card.model_validate({**card, "proseStatus": "human-reviewed"})
     contract.Card.model_validate({**card, "proseStatus": "human-reviewed", "reviewHash": H})
@@ -282,3 +346,19 @@ def test_floats_fail_the_models_and_the_exported_schemas() -> None:
         contract.Vectors.model_validate(vectors(data=0.5))
     with pytest.raises(jsonschema.ValidationError):
         exported("vectors").validate(vectors(data=0.5))
+
+
+def test_exported_schemas_refuse_keys_the_models_refuse() -> None:
+    clause = "rtp:grpo:c1"
+    case = {"inputs": {"Logp": {"shape": [], "data": ["0"]}}, "outputs": {}}
+    docs = [
+        ("vectors", {**vectors(), "assignment": {clause: "token"}}),
+        ("vectors", {**vectors(), "cases": [case]}),
+        ("verdict", verdict(outcome="variant", assignment={clause: "none"})),
+        ("card", {**CARD, "variantNotes": {clause: "see"}}),
+    ]
+    for name, doc in docs:
+        with pytest.raises(ValidationError):
+            contract.MODELS[name].model_validate(doc)
+        with pytest.raises(jsonschema.ValidationError):
+            exported(name).validate(doc)

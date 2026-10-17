@@ -53,6 +53,8 @@ stops at the first failure:
 `uv run check lint types` runs only the named gates; `uv run check --skip
 mutation` runs all the others. gitleaks and actionlint are fetched once into
 `.tools/` at pinned versions and checked against their SHA-256 on every run.
+They are pinned for x86-64 Linux and 64-bit Windows only; on any other
+platform the `secrets` and `workflows` gates fail and name the platform.
 
 Every check CI runs is a gate, so `uv run check` on a machine runs what CI
 runs. CI runs it on Linux and Windows (mutation on Linux only); on Linux the

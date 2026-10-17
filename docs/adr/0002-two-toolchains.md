@@ -13,14 +13,15 @@ and glues the artifacts together. No Node, no TypeScript.
 ## Reasons
 
 - The spec, its enclosures and its proofs must live where the kernel can
-  check them: Lean, on the typed-tensor and verified-float libraries the
-  package depends on.
+  check them: Lean, on typed-tensor and verified-float libraries, which
+  become Lean dependencies with the first spec.
 - The code being judged is Python; capturing a graph, running a target and
   packaging a pytest plugin are Python jobs, and a third toolchain would add
   a lockfile, a linter and a failure mode for nothing.
-- Each toolchain is pinned: `lean/lean-toolchain` follows the pinned Lean
-  dependency; `.python-version`, `pyproject.toml` and `uv.lock` pin Python
-  and every package exactly.
+- Each toolchain is pinned: `lean/lean-toolchain` pins Lean, and follows
+  the typed-tensor library's pin once that library is a dependency;
+  `.python-version`, `pyproject.toml` and `uv.lock` pin Python and every
+  package exactly.
 
 ## Consequences
 

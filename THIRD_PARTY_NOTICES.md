@@ -12,11 +12,8 @@ licenses. Adapted material carries its notice here as well.
 
 - axiom-audit, Apache-2.0.
 
-From the first spec on:
-
-- TorchLean, MIT. Copyright (c) 2026 TorchLean.
-- FloatLib, MIT. Copyright (c) 2026 FloatLib.
-- Mathlib, Apache-2.0, through TorchLean.
+Each Lean dependency added later is listed here with its license and
+copyright notice as its source states them.
 
 ## Python dependencies
 

@@ -1,7 +1,15 @@
+import hashlib
+import http.client
 import importlib.metadata
 import io
+import os
+import platform
+import shutil
 import subprocess
 import sys
+import tarfile
+import urllib.request
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -90,11 +98,185 @@ def test_main_runs_the_named_gates_or_skips_them(
 
 def test_command_gates_follow_the_exit_code(monkeypatch: pytest.MonkeyPatch) -> None:
     simple = [check.lock, check.lint, check.types, check.tests, check.spelling]
-    simple += [check.workflows, check.lean_axioms]
+    simple += [check.audit, check.lean_axioms]
     monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (0, ""))
     assert all(gate() for gate in simple)
     monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (1, ""))
     assert not any(gate() for gate in simple)
+
+
+def release(member: str, zipped: bool) -> bytes:
+    """A release archive holding one binary."""
+    buf = io.BytesIO()
+    if zipped:
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr(member, "binary")
+    else:
+        with tarfile.open(fileobj=buf, mode="w:gz") as t:
+            info = tarfile.TarInfo(member)
+            info.size = len(b"binary")
+            t.addfile(info, io.BytesIO(b"binary"))
+    return buf.getvalue()
+
+
+def test_tool_fetches_a_pinned_archive_once_and_refuses_any_other(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for name in ("gitleaks", "actionlint"):
+        assert {(name, "linux", "x86_64"), (name, "win32", "AMD64")} <= set(check.TOOLS)
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    files = {
+        "z.zip": release("z.exe", zipped=True),
+        "t.tgz": release("t", zipped=False),
+        "f.zip": release("f", zipped=True),
+    }
+    fetched: list[tuple[str, int]] = []
+
+    def urlopen(url: str, timeout: int) -> io.BytesIO:
+        fetched.append((url, timeout))
+        if url.endswith("down.zip"):
+            raise OSError("offline")
+        if url.endswith("cut.zip"):
+            raise http.client.IncompleteRead(b"")
+        return io.BytesIO(files[url.rsplit("/", 1)[1]])
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    pin = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
+    tools = {
+        "z": ("https://x/z.zip", pin["z.zip"], "z.exe"),
+        "t": ("https://x/t.tgz", pin["t.tgz"], "t"),
+        "forged": ("https://x/t.tgz", pin["z.zip"], "t"),
+        "down": ("https://x/down.zip", pin["z.zip"], "d"),
+        "cut": ("https://x/cut.zip", pin["z.zip"], "c"),
+        "fresh": ("https://x/f.zip", pin["z.zip"], "f"),
+    }
+    here = (sys.platform, platform.machine())
+    monkeypatch.setattr(check, "TOOLS", {(k, *here): v for k, v in tools.items()})
+    for name, member in [("z", "z.exe"), ("t", "t")]:
+        exe = check.tool(name)
+        assert exe == tmp_path / ".tools" / name / member
+        assert exe.read_bytes() == b"binary"
+    assert fetched == [("https://x/z.zip", 60), ("https://x/t.tgz", 60)]
+    exe = tmp_path / ".tools" / "z" / "z.exe"
+    os.utime(exe, (0, 0))
+    assert check.tool("z") == exe
+    assert len(fetched) == 2
+    assert exe.stat().st_mtime == 0
+    exe.write_bytes(b"swapped")
+    assert check.tool("z") == exe
+    assert exe.read_bytes() == b"binary"
+    assert os.access(exe, os.X_OK)
+    exe.write_bytes(b"swapped")
+
+    def busy(_self: Path, _target: Path) -> Path:
+        raise OSError("busy")
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "replace", busy)
+        assert check.tool("z") is None
+    assert exe.read_bytes() == b"swapped"
+    assert check.tool("forged") is None
+    assert check.tool("down") is None
+    assert check.tool("cut") is None
+    assert check.tool("fresh") is None
+    assert not (tmp_path / ".tools" / "f.zip").exists()
+    (tmp_path / ".tools" / "z.zip").write_bytes(b"tampered")
+    assert check.tool("z") is None
+    assert check.tool("missing") is None
+    out = capsys.readouterr().out
+    assert "forged: t.tgz does not match its pinned sha-256" in out
+    assert "down: cannot fetch https://x/down.zip: offline" in out
+    assert "cut: cannot fetch https://x/cut.zip" in out
+    assert "z: cannot write" in out
+    assert "fresh: f.zip does not match its pinned sha-256" in out
+    assert "z: z.zip does not match its pinned sha-256" in out
+    assert f"missing: no pinned build for {sys.platform} {platform.machine()}" in out
+
+
+def test_audit_and_workflows_run_their_tools(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    commands: list[list[str]] = []
+    codes: list[int] = []
+
+    def record(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
+        commands.append(cmd)
+        return (codes.pop(0) if codes else 0), ""
+
+    monkeypatch.setattr(check, "run", record)
+    monkeypatch.setattr(check, "tool", Path)
+    monkeypatch.setattr(shutil, "which", lambda _name: "sc")
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    assert check.audit() is True
+    assert check.workflows() is True
+    export, pip_audit = commands[0], commands[1]
+    assert export[:6] == ["uv", "export", "-q", "--locked", "--all-groups", "--no-emit-project"]
+    assert pip_audit == ["uv", "run", "pip-audit", "--strict", "--disable-pip", "-r", export[-1]]
+    assert commands[2:] == [
+        ["actionlint", "-shellcheck=sc"],
+        ["uv", "run", "zizmor", "--offline", ".github"],
+    ]
+    assert "offline audits only" in capsys.readouterr().out
+    commands.clear()
+    monkeypatch.setenv("GH_TOKEN", "t")
+    assert check.workflows() is True
+    assert commands[-1] == ["uv", "run", "zizmor", ".github"]
+    commands.clear()
+    codes[:] = [1]
+    assert check.workflows() is False
+    assert commands == [["actionlint", "-shellcheck=sc"]]
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    commands.clear()
+    assert check.workflows() is False
+    assert commands == []
+    assert "shellcheck not found" in capsys.readouterr().out
+    monkeypatch.setattr(shutil, "which", lambda _name: "sc")
+    monkeypatch.setattr(check, "tool", lambda _name: None)
+    assert check.workflows() is False
+    assert commands == []
+
+
+def test_secrets_scans_the_history_then_the_files_git_would_commit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.setattr(check, "ROOT", repo)
+    start(repo)
+    (repo / ".gitattributes").unlink()
+    (repo / ".gitignore").write_bytes(b"private/\n")
+    for rel in ("private/key.txt", "docs/new.md"):
+        (repo / rel).parent.mkdir()
+        (repo / rel).write_bytes(b"text\n")
+    commands: list[list[str]] = []
+    scanned: list[set[str]] = []
+    codes: list[int] = []
+
+    def record(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
+        commands.append(cmd)
+        if cmd[1] == "dir":
+            top = Path(cmd[-1])
+            scanned.append({f.relative_to(top).as_posix() for f in top.rglob("*") if f.is_file()})
+        return (codes.pop(0) if codes else 0), ""
+
+    monkeypatch.setattr(check, "run", record)
+    monkeypatch.setattr(check, "tool", Path)
+    flags = ["--no-banner", "--no-color", "--redact"]
+    assert check.secrets() is True
+    assert commands[0] == ["gitleaks", "git", *flags, "."]
+    assert commands[1][:5] == ["gitleaks", "dir", *flags]
+    assert scanned == [{".gitignore", "docs/new.md", "pyproject.toml"}]
+    for failing, calls in [([1], 1), ([0, 1], 2)]:
+        commands.clear()
+        codes[:] = failing
+        assert check.secrets() is False
+        assert len(commands) == calls
+    commands.clear()
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    assert check.secrets() is False
+    assert len(commands) == 1
+    monkeypatch.setattr(check, "tool", lambda _name: None)
+    assert check.secrets() is False
 
 
 def test_schema_current_detects_a_stale_file(

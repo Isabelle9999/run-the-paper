@@ -47,50 +47,14 @@ jobs:
           lake-package-directory: lean
           build-args: "--wfail --iofail"
       - run: uv sync --locked
-      - name: every gate
+      - name: every gate but workflows
         if: runner.os == 'Linux'
-        run: uv run check
+        run: uv run check --skip workflows
+      - name: workflows, the one gate given the token, for zizmor's online audits
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run check workflows
       - name: every gate but mutation, which runs on Linux
         if: runner.os == 'Windows'
         run: uv run check --skip mutation
-
-  audit:
-    name: audit
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
-        with:
-          version: ${{ env.UV_VERSION }}
-      - name: known vulnerabilities in the locked dependencies
-        run: |
-          uv export --all-groups --no-emit-project --no-hashes -o requirements.txt
-          uvx pip-audit@2.10.1 --strict -r requirements.txt
-      - name: secrets anywhere in the history
-        env:
-          GITLEAKS_VERSION: "8.30.1"
-          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
-        run: |
-          curl -sSfL -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum --check
-          tar -xzf gitleaks.tar.gz gitleaks
-          ./gitleaks git --no-banner --redact .
-      - name: workflow lint
-        env:
-          ACTIONLINT_VERSION: "1.7.12"
-          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
-        run: |
-          curl -sSfL -o actionlint.tar.gz "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          echo "${ACTIONLINT_SHA256}  actionlint.tar.gz" | sha256sum --check
-          tar -xzf actionlint.tar.gz actionlint
-          ./actionlint -color
-      - name: workflow security, with the online audits
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: uv run zizmor .github

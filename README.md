@@ -38,9 +38,11 @@ stops at the first failure:
 | `tests` | a failing test, a warning, or branch coverage below 100% |
 | `schema` | a committed JSON Schema that differs from a fresh export |
 | `policy` | trailing whitespace, a missing final newline, a conflict marker, an open-question marker, a heading not written `## Title`, a file over 500 kB, anything tracked under `private/`, a dependency not pinned with `==`, a `.gitattributes` without `* text=auto eol=lf`, a commit that is not one line `area: what changed` |
+| `secrets` | a credential in any commit of the history or in a file about to be committed, found by gitleaks |
 | `licenses` | a runtime dependency without an allowed SPDX license |
+| `audit` | a known vulnerability in any locked dependency, found by pip-audit |
 | `spelling` | a typo found by typos |
-| `workflows` | a zizmor finding in `.github`: template injection, persisted credentials, excessive permissions, an action not pinned to a commit |
+| `workflows` | an actionlint or ShellCheck finding in `.github/workflows` (ShellCheck comes with the dev dependencies), or a zizmor finding in `.github`: template injection, persisted credentials, excessive permissions, an action not pinned to a commit; with `GH_TOKEN` set, also zizmor's online audits (known-vulnerable or impostor action commits) |
 | `lean-imports` | a module the library root never imports, so never builds |
 | `lean-build` | a Lean error or warning, deprecations included |
 | `lean-check` | a declaration the kernel rejects when every module, library and executables, is replayed |
@@ -49,12 +51,14 @@ stops at the first failure:
 | `mutation` | more than 20% of the substrate's mutants surviving its tests |
 
 `uv run check lint types` runs only the named gates; `uv run check --skip
-mutation` runs all the others.
+mutation` runs all the others. gitleaks and actionlint are fetched once into
+`.tools/` at pinned versions and checked against their SHA-256 on every run.
 
-CI runs `uv run check` on Linux and Windows (mutation on Linux only) and an
-`audit` job: known vulnerabilities in the locked dependencies, secrets
-anywhere in the history, actionlint, and zizmor's online audits. Dependabot
-proposes grouped updates weekly, a week after each release.
+Every check CI runs is a gate, so `uv run check` on a machine runs what CI
+runs. CI runs it on Linux and Windows (mutation on Linux only); on Linux the
+`workflows` gate runs in a step of its own, the only one given `GH_TOKEN`,
+for zizmor's online audits. Dependabot proposes grouped updates weekly, a
+week after each release.
 
 ## License
 

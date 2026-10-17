@@ -23,11 +23,12 @@ From the first spec on:
 - pydantic and pydantic-core, MIT.
 - ruff, MIT. mypy, MIT. pytest, MIT. pytest-cov, MIT. coverage, Apache-2.0.
 - cosmic-ray, MIT. typos, MIT or Apache-2.0. hypothesis, MPL-2.0. jsonschema and
-  its type stubs, MIT and Apache-2.0. zizmor, MIT.
+  its type stubs, MIT and Apache-2.0. zizmor, MIT. pip-audit, Apache-2.0.
+  shellcheck-py, MIT, which ships ShellCheck, GPL-3.0.
 
-## CI tools
+## Tools the check command downloads
 
-- actionlint, MIT. gitleaks, MIT. pip-audit, Apache-2.0.
+- actionlint, MIT. gitleaks, MIT.
 
 ## Data
 

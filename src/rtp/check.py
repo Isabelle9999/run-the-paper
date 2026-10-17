@@ -6,13 +6,21 @@ runs only the named gates; `uv run check --skip NAME ...` runs all others.
 """
 
 import contextlib
+import hashlib
+import http.client
 import importlib.metadata
 import io
 import os
+import platform
 import re
+import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 import tomllib
+import urllib.request
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 
@@ -184,6 +192,89 @@ def policy() -> bool:
     return not bad
 
 
+TOOLS = {  # release archives pinned by sha-256, and the binary inside
+    ("gitleaks", "linux", "x86_64"): (
+        "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz",
+        "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
+        "gitleaks",
+    ),
+    ("gitleaks", "win32", "AMD64"): (
+        "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_windows_x64.zip",
+        "d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e",
+        "gitleaks.exe",
+    ),
+    ("actionlint", "linux", "x86_64"): (
+        "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz",
+        "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8",
+        "actionlint",
+    ),
+    ("actionlint", "win32", "AMD64"): (
+        "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_windows_amd64.zip",
+        "6e7241b51e6817ea6a047693d8e6fed13b31819c9a0dd6c5a726e1592d22f6e9",
+        "actionlint.exe",
+    ),
+}
+
+
+def tool(name: str) -> Path | None:
+    """A pinned release binary in `.tools`, checked against its archive's sha-256 on every run."""
+    pin = TOOLS.get((name, sys.platform, platform.machine()))
+    if pin is None:
+        print(f"{name}: no pinned build for {sys.platform} {platform.machine()}")
+        return None
+    url, digest, member = pin
+    archive = ROOT / ".tools" / url.rsplit("/", 1)[1]
+    try:
+        if archive.exists():
+            data = archive.read_bytes()
+        else:
+            with urllib.request.urlopen(url, timeout=60) as r:  # noqa: S310
+                data = r.read()
+    except (OSError, http.client.HTTPException) as e:
+        print(f"{name}: cannot fetch {url}: {e}")
+        return None
+    if hashlib.sha256(data).hexdigest() != digest:
+        print(f"{name}: {archive.name} does not match its pinned sha-256")
+        return None
+    if url.endswith(".zip"):
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            binary = z.read(member)
+    else:
+        with tarfile.open(fileobj=io.BytesIO(data)) as t:
+            binary = t.extractfile(member).read()  # type: ignore[union-attr]
+    exe = archive.parent / name / member
+    try:
+        for path, content in ((archive, data), (exe, binary)):
+            if not path.exists() or path.read_bytes() != content:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                fd, part = tempfile.mkstemp(dir=path.parent)  # whole files only
+                with os.fdopen(fd, "wb") as f:
+                    f.write(content)
+                Path(part).chmod(0o755)
+                Path(part).replace(path)
+    except OSError as e:
+        print(f"{name}: cannot write {exe}: {e}")
+        return None
+    return exe
+
+
+def secrets() -> bool:
+    """No credential in the history, nor in a tracked or new file: gitleaks over both."""
+    exe = tool("gitleaks")
+    if exe is None:
+        return False
+    flags = ["--no-banner", "--no-color", "--redact"]
+    if run([str(exe), "git", *flags, "."])[0] != 0:
+        return False
+    code, listing = git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    with tempfile.TemporaryDirectory() as tmp:  # gitleaks dir reads ignored files too
+        for rel in filter(None, listing.split("\0")):
+            if (ROOT / rel).is_file():
+                (Path(tmp) / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / rel, Path(tmp) / rel)
+        return code == 0 and run([str(exe), "dir", *flags, tmp])[0] == 0
+
+
 LICENSES = {"Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MIT", "PSF-2.0"}
 
 
@@ -205,13 +296,31 @@ def licenses() -> bool:
     return code == 0 and not bad
 
 
+def audit() -> bool:
+    """No known vulnerability in any locked dependency, dev tools included."""
+    with tempfile.TemporaryDirectory() as tmp:
+        req = str(Path(tmp) / "requirements.txt")
+        export = ["uv", "export", "-q", "--locked", "--all-groups", "--no-emit-project", "-o", req]
+        pip_audit = ["uv", "run", "pip-audit", "--strict", "--disable-pip", "-r", req]
+        return run(export)[0] == 0 and run(pip_audit)[0] == 0
+
+
 def spelling() -> bool:
     return run(["uv", "run", "typos"])[0] == 0
 
 
 def workflows() -> bool:
-    """Static security audit of `.github`; CI adds the audits that need the network."""
-    return run(["uv", "run", "zizmor", "--offline", ".github"])[0] == 0
+    """`.github`: actionlint with ShellCheck, then zizmor; its online audits need GH_TOKEN."""
+    exe = tool("actionlint")
+    shellcheck = shutil.which("shellcheck")
+    if shellcheck is None:
+        print("shellcheck not found: run the check through uv, which puts it on the path")
+    if exe is None or shellcheck is None or run([str(exe), f"-shellcheck={shellcheck}"])[0] != 0:
+        return False
+    if not os.environ.get("GH_TOKEN"):
+        print("zizmor: offline audits only; GH_TOKEN enables the online ones")
+        return run(["uv", "run", "zizmor", "--offline", ".github"])[0] == 0
+    return run(["uv", "run", "zizmor", ".github"])[0] == 0
 
 
 IMPORT = re.compile(r"(?:public\s+)?(?:meta\s+)?import\s+(?:all\s+)?([\w.]+)")
@@ -325,7 +434,9 @@ GATES: list[tuple[str, Callable[[], bool]]] = [
     ("tests", tests),
     ("schema", schema_current),
     ("policy", policy),
+    ("secrets", secrets),
     ("licenses", licenses),
+    ("audit", audit),
     ("spelling", spelling),
     ("workflows", workflows),
     ("lean-imports", lean_imports),

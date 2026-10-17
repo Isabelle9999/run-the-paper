@@ -9,3 +9,5 @@ junit.xml
 lean/.lake/
 .claude/worktrees/
 .cosmic-ray.sqlite
+.hypothesis/
+.tools/

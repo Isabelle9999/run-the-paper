@@ -62,6 +62,16 @@ def test_previous_major_skips_unrelated_steps(monkeypatch: pytest.MonkeyPatch) -
     assert migrate.load(json.dumps(doc), contract.Spec).title == "migrated"
 
 
+def test_repeated_keys_are_refused_at_every_depth() -> None:
+    text = json.dumps(minimal())
+    top = text.replace('"title":', '"title": "x", "title":', 1)
+    nested = text.replace('"declaration":', '"declaration": "x", "declaration":', 1)
+    for doc in [top, nested]:
+        assert doc != text
+        with pytest.raises(ValueError, match="repeats a key"):
+            migrate.load(doc, contract.Spec)
+
+
 def test_bad_versions_and_non_objects_are_refused() -> None:
     with pytest.raises(ValueError, match="not a semver"):
         migrate.major("latest")

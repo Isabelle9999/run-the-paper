@@ -13,7 +13,7 @@
           "type": "string"
         },
         "node": {
-          "maximum": 9007199254740992,
+          "maximum": 9007199254740991,
           "minimum": 0,
           "title": "Node",
           "type": "integer"

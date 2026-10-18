@@ -26,14 +26,20 @@ def test_keys_sort_by_utf16_code_units() -> None:
 def test_floats_and_big_integers_are_refused() -> None:
     with pytest.raises(TypeError, match="floats"):
         hash.canonical({"x": 0.5})
-    with pytest.raises(ValueError, match="2\\^53"):
-        hash.canonical([2**53 + 1])
-    assert hash.canonical([2**53, -(2**53)]) == "[9007199254740992,-9007199254740992]"
+    for big in [2**53, -(2**53)]:
+        with pytest.raises(ValueError, match="2\\^53 - 1"):
+            hash.canonical([big])
+    assert hash.canonical([2**53 - 1, -(2**53 - 1)]) == "[9007199254740991,-9007199254740991]"
 
 
 def test_unknown_types_are_refused() -> None:
     with pytest.raises(TypeError, match="no canonical form"):
         hash.canonical({"x": object()})
+
+
+def test_object_keys_are_strings() -> None:
+    with pytest.raises(TypeError, match="keys are strings"):
+        hash.canonical({1: 0, "1": 1})
 
 
 def test_strings_escape_like_json_stringify() -> None:

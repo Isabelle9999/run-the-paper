@@ -15,13 +15,15 @@ recompute the hash; none needs Lean.
 
 - Artifacts carry a semver `schemaVersion`; numbers are rationals as
   strings; floats never appear. The canonical form sorts keys by UTF-16 code
-  units, strips whitespace, limits integers to 2^53 and refuses surrogate
-  code points, which have no UTF-8 form, so every implementation computes
-  the same hash; the contract refuses any artifact without a canonical form.
+  units, strips whitespace, keeps integers within the I-JSON safe range
+  +-(2^53 - 1), exact in a reader that parses numbers as IEEE 754 doubles,
+  and refuses surrogate code points, which have no UTF-8 form, so every
+  implementation computes the same hash; the contract refuses any artifact without a canonical form,
+  and the loader refuses an object that repeats a key.
 - `Spec`, `Vectors` and `Verdict` decide what a method computes and what
   a judgment says; they are produced only by the Lean executables and the
   registered runners. `Card` is prose and may be drafted by a model; it
-  references the spec by id and hash and never carries a number.
+  references the spec by its hash and never carries a number.
 - A tolerance is a proved bound or an enclosure width and names its source;
   it is never a setting.
 - Every clause of a spec carries its source locator and an evidence status;

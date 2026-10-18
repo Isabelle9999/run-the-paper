@@ -43,10 +43,18 @@ def migrate(doc: dict[str, Any]) -> dict[str, Any]:
     raise ValueError(f"schema major {have} is not readable by {contract.SCHEMA_VERSION}")
 
 
+def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """An object whose keys repeat has no single reading: parsers keep the first or the last."""
+    doc = dict(pairs)
+    if len(doc) != len(pairs):
+        raise ValueError("an object repeats a key")
+    return doc
+
+
 def load[M: contract.Base](source: str | Path, model: type[M]) -> M:
     """Parse one artifact from JSON text or a path, migrating a previous major first."""
     text = source.read_text(encoding="utf-8") if isinstance(source, Path) else source
-    doc = json.loads(text)
+    doc = json.loads(text, object_pairs_hook=unique)
     if not isinstance(doc, dict):
         raise TypeError("an artifact is a JSON object")
     return model.model_validate(migrate(doc))

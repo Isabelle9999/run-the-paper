@@ -15,9 +15,7 @@ def spec() -> contract.Spec:
         id="rtp:grpo",
         family="grpo",
         title="Group relative policy optimization",
-        papers=[
-            contract.PaperRef(title="paper", url="https://arxiv.org/abs/0000.00000", version="v1")
-        ],
+        papers=[contract.PaperRef(title="paper", url="https://example.org/paper", version="v1")],
         versions=contract.Versions(lean="v4.34.0", torchlean="0", floatlib="0", rtp="0.1.0"),
         signature=contract.Signature(
             inputs=[contract.Port(name="logp", shape=["g", "t"], role="input")],
@@ -73,19 +71,48 @@ def test_rationals_are_in_lowest_terms() -> None:
 
 
 def test_tensor_data_must_fill_shape() -> None:
-    with pytest.raises(ValidationError, match="needs 6 entries"):
-        contract.Tensor(shape=[2, 3], data=["1"])
+    for data in [["1"], ["1"] * 7]:
+        with pytest.raises(ValidationError, match="needs 6 entries"):
+            contract.Tensor(shape=[2, 3], data=data)
+
+
+def test_validation_is_strict() -> None:
+    for seed in [5.0, "5", True]:
+        with pytest.raises(ValidationError):
+            contract.Generator.model_validate({"grid": "g", "singular": [], "seed": seed})
+    with pytest.raises(ValidationError):
+        contract.Tensor.model_validate({"shape": ["2"], "data": ["1", "1"]})
+    with pytest.raises(ValidationError):
+        contract.PaperRef.model_validate({"title": 1, "url": "u", "version": "v"})
+
+
+def test_rationals_have_at_most_4300_digits_in_the_models_and_the_schemas() -> None:
+    longest = "1" + "0" * 4299 + "/" + "3" * 4300  # coprime
+    contract.Tensor(shape=[1], data=[longest])
+    exported("vectors").validate(vectors(data=longest))
+    for bad in ["9" * 4301, "1/" + "7" * 4301]:
+        with pytest.raises(ValidationError, match="should match pattern"):
+            contract.Tensor(shape=[1], data=[bad])
+        with pytest.raises(jsonschema.ValidationError):
+            exported("vectors").validate(vectors(data=bad))
 
 
 def test_enclosure_bounds_are_ordered_rationals() -> None:
     contract.Enclosure(shape=[1], lo=["1/3"], hi=["1/2"])
+    contract.Enclosure(shape=[1], lo=["1/3"], hi=["1/3"])  # an exact value
     with pytest.raises(ValidationError, match="empty"):
         contract.Enclosure(shape=[1], lo=["1/2"], hi=["1/3"])
 
 
 def test_enclosure_bounds_fill_the_shape() -> None:
-    with pytest.raises(ValidationError, match="needs 2 bounds"):
-        contract.Enclosure(shape=[2], lo=["0"], hi=["0", "1"])
+    for lo, hi in [
+        (["0"], ["0", "1"]),
+        (["0", "1", "2"], ["0", "1"]),
+        (["0", "1"], ["1"]),
+        (["0", "1"], ["0", "1", "2"]),
+    ]:
+        with pytest.raises(ValidationError, match="needs 2 bounds"):
+            contract.Enclosure(shape=[2], lo=lo, hi=hi)
 
 
 def test_part_ids_belong_to_the_spec() -> None:
@@ -117,6 +144,9 @@ def test_unresolved_clause_has_no_lean() -> None:
 
 
 def test_variant_options_distinct_and_default_known() -> None:
+    contract.Variant(id="rtp:g:v:a", options=["x", "y"], default=None, reason="stated")
+    with pytest.raises(ValidationError, match="at least 2 items"):
+        contract.Variant(id="rtp:g:v:a", options=["x"], default=None, reason="stated")
     with pytest.raises(ValidationError, match="repeat"):
         contract.Variant(id="rtp:g:v:a", options=["x", "x"], default=None, reason="stated")
     with pytest.raises(ValidationError, match="not an option"):
@@ -126,6 +156,46 @@ def test_variant_options_distinct_and_default_known() -> None:
 def test_proved_property_names_its_theorem() -> None:
     with pytest.raises(ValidationError, match="names no lean theorem"):
         contract.Property(id="rtp:g:p1", statement="s", status="proved", axioms=[], lean=None)
+
+
+def test_proved_claims_use_only_the_standard_axioms() -> None:
+    std = ["propext", "Classical.choice", "Quot.sound"]
+    contract.Property(id="rtp:g:p1", statement="s", status="proved", axioms=std, lean="t")
+    contract.Property(id="rtp:g:p1", statement="s", status="proved", axioms=[], lean="t")
+    contract.LeanRef(module="M", declaration="d", axioms=std)
+    for extra in ["sorryAx", "Lean.ofReduceBool", "myAxiom"]:
+        with pytest.raises(ValidationError, match="beyond the standard three"):
+            contract.Property(
+                id="rtp:g:p1", statement="s", status="proved", axioms=[*std, extra], lean="t"
+            )
+        with pytest.raises(ValidationError, match="beyond the standard three"):
+            contract.LeanRef(module="M", declaration="d", axioms=[extra])
+    contract.Property(id="rtp:g:p1", statement="s", status="stated", axioms=["sorryAx"], lean=None)
+
+
+def test_port_names_are_unique_and_roles_match_their_list() -> None:
+    def port(name: str, role: str) -> contract.Port:
+        return contract.Port.model_validate({"name": name, "shape": [], "role": role})
+
+    contract.Signature(
+        inputs=[port("x", "input"), port("m", "state")],
+        parameters=[port("lr", "parameter")],
+        outputs=[port("y", "output"), port("m", "state")],
+    )
+    for inputs, parameters, outputs in [
+        ([port("x", "input"), port("x", "input")], [], []),
+        ([port("x", "input")], [port("x", "parameter")], []),
+        ([], [], [port("y", "output"), port("y", "state")]),
+    ]:
+        with pytest.raises(ValidationError, match="port names repeat"):
+            contract.Signature(inputs=inputs, parameters=parameters, outputs=outputs)
+    for inputs, parameters, outputs in [
+        ([port("x", "output")], [], []),
+        ([], [port("x", "input")], []),
+        ([], [], [port("y", "parameter")]),
+    ]:
+        with pytest.raises(ValidationError, match="in the wrong list"):
+            contract.Signature(inputs=inputs, parameters=parameters, outputs=outputs)
 
 
 def test_repeated_part_ids_are_rejected() -> None:
@@ -158,9 +228,9 @@ def test_each_id_field_takes_ids_of_its_kind() -> None:
 
 
 def test_counts_are_natural_numbers_within_2_53() -> None:
-    contract.Port(name="x", shape=["g", 2**53], role="input")
+    contract.Port(name="x", shape=["g", 2**53 - 1], role="input")
     contract.Tensor(shape=[0, 2], data=[])
-    for bad in [-1, 2**53 + 1]:
+    for bad in [-1, 2**53]:
         with pytest.raises(ValidationError):
             contract.Port(name="x", shape=[bad], role="input")
         with pytest.raises(ValidationError):
@@ -244,6 +314,10 @@ def test_verdict_outcome_rules() -> None:
     contract.Verdict.model_validate(verdict(mode="black", captureHash=None))
     with pytest.raises(ValidationError, match="names its capture"):
         contract.Verdict.model_validate(verdict(captureHash=None))
+    where = {"node": 3, "clause": "rtp:grpo:c1", "code": "f.py:10"}
+    for outcome, over in [("consistent", {}), ("variant", {"assignment": {"rtp:grpo:v:a": "x"}})]:
+        with pytest.raises(ValidationError, match="only a structural verdict is localized"):
+            contract.Verdict.model_validate(verdict(outcome=outcome, localization=where, **over))
 
 
 def test_card_prose_has_no_numbers_and_review_binds_a_hash() -> None:
@@ -266,6 +340,8 @@ def test_card_prose_has_no_numbers_and_review_binds_a_hash() -> None:
             contract.Card.model_validate({**card, "readingGuide": "see " + bad})
     with pytest.raises(ValidationError, match="reviewed hash"):
         contract.Card.model_validate({**card, "proseStatus": "human-reviewed"})
+    with pytest.raises(ValidationError, match="reviewed hash"):
+        contract.Card.model_validate({**card, "reviewHash": H})
     contract.Card.model_validate({**card, "proseStatus": "human-reviewed", "reviewHash": H})
 
 

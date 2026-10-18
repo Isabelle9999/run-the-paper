@@ -1,12 +1,14 @@
 """The contract: Spec, Vectors, Verdict and Card, as pydantic models.
 
 Every artifact carries a semver `schemaVersion` and has a canonical form, so
-it hashes. Numbers are rationals written as strings; a float anywhere is a
-validation error, and integers stay within 2^53. Ids are `rtp:<spec>` for a
-spec and `rtp:<spec>:c<k>`, `:p<k>` and `:v:<name>` for its clauses,
-properties and variants; each field takes ids of one kind. Produced only by
-the Lean executables and the registered generators; every reader validates
-through these models.
+it hashes. Numbers are rationals written as strings, numerator and
+denominator of at most 4300 digits each (the most a string converts to an
+integer by default); a float anywhere is a validation error, and integers stay
+within +-(2^53 - 1). Validation is strict: no value is coerced to another
+type. Ids are `rtp:<spec>` for a spec and `rtp:<spec>:c<k>`, `:p<k>` and
+`:v:<name>` for its clauses, properties and variants; each field takes ids of
+one kind. Produced only by the Lean executables and the registered
+generators; every reader validates through these models.
 """
 
 import json
@@ -30,7 +32,9 @@ def lowest_terms(s: str) -> str:
 
 
 Rat = Annotated[
-    str, Field(pattern=r"^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$"), AfterValidator(lowest_terms)
+    str,
+    Field(pattern=r"^-?(0|[1-9][0-9]{0,4299})(/[1-9][0-9]{0,4299})?$"),
+    AfterValidator(lowest_terms),
 ]
 Hex64 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Nat = Annotated[int, Field(ge=0, le=hash.LIMIT)]
@@ -44,6 +48,7 @@ ClauseId = Annotated[str, Field(pattern=f"^{CLAUSE}$")]
 PropId = Annotated[str, Field(pattern=f"^{PROP}$")]
 VariantId = Annotated[str, Field(pattern=f"^{VARIANT}$")]
 Name = Annotated[str, Field(pattern=r"^[a-z][a-zA-Z0-9]*$")]
+AXIOMS = {"propext", "Classical.choice", "Quot.sound"}  # the kernel's standard three
 Closed = Field(json_schema_extra={"additionalProperties": False})  # the schema refuses other keys
 ByVariant = Annotated[dict[VariantId, str], Closed]
 
@@ -82,6 +87,22 @@ class Signature(Base):
     inputs: list[Port]
     parameters: list[Port]
     outputs: list[Port]
+
+    @model_validator(mode="after")
+    def names_unique_and_roles_match(self) -> Self:
+        for ports, roles in [
+            (self.inputs, {"input", "state"}),
+            (self.parameters, {"parameter"}),
+            (self.outputs, {"output", "state"}),
+        ]:
+            for p in ports:
+                if p.role not in roles:
+                    raise ValueError(f"port {p.name} has role {p.role} in the wrong list")
+        for ports in (self.inputs + self.parameters, self.outputs):
+            names = [p.name for p in ports]
+            if len(set(names)) != len(names):
+                raise ValueError("port names repeat")
+        return self
 
 
 class Variant(Base):
@@ -133,6 +154,10 @@ class Property(Base):
     def proved_needs_lean(self) -> Self:
         if self.status == "proved" and self.lean is None:
             raise ValueError("proved property names no lean theorem")
+        if self.status == "proved" and not set(self.axioms) <= AXIOMS:
+            raise ValueError(
+                f"proved property uses axioms beyond the standard three: {self.axioms}"
+            )
         return self
 
 
@@ -147,6 +172,12 @@ class LeanRef(Base):
     module: str
     declaration: str
     axioms: list[str]
+
+    @model_validator(mode="after")
+    def standard_axioms(self) -> Self:
+        if not set(self.axioms) <= AXIOMS:
+            raise ValueError(f"definition uses axioms beyond the standard three: {self.axioms}")
+        return self
 
 
 class Spec(Artifact):
@@ -272,6 +303,8 @@ class Verdict(Artifact):
             raise ValueError("a white-box verdict names its capture")
         if self.outcome == "structural" and self.mode == "white" and self.localization is None:
             raise ValueError("a white-box structural verdict is localized")
+        if self.outcome != "structural" and self.localization is not None:
+            raise ValueError("only a structural verdict is localized")
         if self.outcome == "variant" and not self.assignment:
             raise ValueError("a variant verdict names the assignment the code matches")
         if self.outcome != "variant" and self.assignment is not None:

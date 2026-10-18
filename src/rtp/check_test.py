@@ -105,6 +105,18 @@ def test_command_gates_follow_the_exit_code(monkeypatch: pytest.MonkeyPatch) -> 
     assert not any(gate() for gate in simple)
 
 
+def test_tests_measure_branch_coverage(monkeypatch: pytest.MonkeyPatch) -> None:
+    commands: list[list[str]] = []
+
+    def record(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
+        commands.append(cmd)
+        return 0, ""
+
+    monkeypatch.setattr(check, "run", record)
+    assert check.tests() is True
+    assert {"--cov", "--cov-branch"} <= set(commands[0])
+
+
 def release(member: str, zipped: bool) -> bytes:
     """A release archive holding one binary."""
     buf = io.BytesIO()
@@ -360,6 +372,16 @@ def test_policy_names_each_problem(
     assert "Merge without" not in out
 
 
+def test_pins_name_one_exact_version(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    for dep in ["x==1", "x[a,b]==1.0rc1", "x==2!1.0+cpu"]:
+        (tmp_path / "pyproject.toml").write_text(PYPROJECT.format(dep=dep), encoding="utf-8")
+        assert check.pins() == []
+    for dep in ["x==1.*", "x>=1", "x==1,<2", "x==1; os_name=='nt'", "x===1", "x"]:
+        (tmp_path / "pyproject.toml").write_text(PYPROJECT.format(dep=dep), encoding="utf-8")
+        assert check.pins() == [f"pyproject.toml: {dep} is not pinned with =="]
+
+
 def test_policy_spares_bots_deleted_files_and_branches_without_a_base(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -455,6 +477,20 @@ def test_lean_imports_finds_a_module_the_root_never_reaches(
     assert "lean/RunThePaper/C.lean: not imported" in capsys.readouterr().out
     (lib / "C.lean").unlink()
     assert check.lean_imports() is True
+
+
+def test_header_imports_follows_lean_comments_across_lines() -> None:
+    text = (
+        "/- outer /- inner -/ import Hidden -/\n"
+        "module -- a line comment, /- not a block\n"
+        "public meta import all A import B/- c -/import C\n"
+        "/- a -- b -/ import D\n"
+        "def x := 1\n"
+        "import E\n"
+    )
+    assert check.header_imports(text) == ["A", "B", "C", "D"]
+    assert check.header_imports("prelude\nimport Init.Core -- last") == ["Init.Core"]
+    assert check.header_imports("/- never closed\nimport A\n") == []
 
 
 def test_lean_check_drops_outputs_of_deleted_modules(

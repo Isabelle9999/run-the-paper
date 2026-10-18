@@ -5,12 +5,15 @@ import unicodedata
 from fractions import Fraction
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
 from rtp import contract, hash
 from rtp.contract_test import CARD, vectors
+
+settings.register_profile("check", deadline=None, derandomize=True, database=None)
+settings.load_profile("check")  # same draws every run
 
 SCALARS = st.none() | st.booleans() | st.integers(-hash.LIMIT, hash.LIMIT) | st.text()
 SURROGATES = st.text(st.characters(categories=["Cs"]))  # st.text() never draws them

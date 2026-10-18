@@ -104,7 +104,7 @@ SUBJECT = re.compile(r"[a-z][a-z0-9-]*: [^ ].+")
 OPEN = re.compile(r"TO[D]O|FIX[M]E")  # bracketed: passes its own rule
 HEADING = re.compile(r"#+[^# ]|#.*#\s*$")
 CONFLICT = re.compile(r"(<{7}|={7}|>{7})( |$)")
-PIN = re.compile(r"[A-Za-z0-9._-]+(\[[A-Za-z0-9,._-]+\])?==[^\s,;]+")
+PIN = re.compile(r"[A-Za-z0-9._-]+(\[[A-Za-z0-9,._-]+\])?==[A-Za-z0-9.!+_-]+")  # no wildcard
 MAX_BYTES = 500_000
 LF = "* text=auto eol=lf"
 BOTS = {"dependabot[bot]"}
@@ -324,25 +324,29 @@ def workflows() -> bool:
     return run(["uv", "run", "zizmor", ".github"])[0] == 0
 
 
-IMPORT = re.compile(r"(?:public\s+)?(?:meta\s+)?import\s+(?:all\s+)?([\w.]+)")
+HEADER = re.compile(
+    r"\s*(?:module\s+)?(?:prelude\s+)?(?:(?:public\s+)?(?:meta\s+)?import\s+(?:all\s+)?[\w.]+\s+)*"
+)
+IMPORT = re.compile(r"import\s+(?:all\s+)?([\w.]+)")
 
 
 def header_imports(text: str) -> list[str]:
     """The modules a Lean file imports; its header ends at the first other command."""
-    found: list[str] = []
-    comment = False
-    for line in text.split("\n"):
-        s = line.strip()
-        if comment:
-            comment = "-/" not in s
-        elif s.startswith("/-"):
-            comment = "-/" not in s[2:]
-        elif s and not s.startswith("--") and s not in ("module", "prelude"):
-            m = IMPORT.match(s)
-            if m is None:
-                break
-            found.append(m.group(1))
-    return found
+    plain, depth, i = [], 0, 0
+    while i < len(text):
+        if text.startswith("/-", i) or (depth and text.startswith("-/", i)):
+            depth += 1 if text[i] == "/" else -1  # block comments nest
+            plain.append(" ")
+            i += 2
+        elif not depth and text.startswith("--", i):
+            end = text.find("\n", i)
+            i = len(text) if end < 0 else end
+        else:
+            if not depth:
+                plain.append(text[i])
+            i += 1
+    header = HEADER.match("".join(plain) + "\n")
+    return IMPORT.findall(header.group() if header else "")
 
 
 def lean_imports() -> bool:

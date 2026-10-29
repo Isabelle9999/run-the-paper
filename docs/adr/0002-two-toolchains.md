@@ -21,12 +21,13 @@ and glues the artifacts together. No Node, no TypeScript.
 - Each toolchain is pinned: `lean/lean-toolchain` pins Lean, and follows
   the typed-tensor library's pin once that library is a dependency;
   `.python-version`, `pyproject.toml` and `uv.lock` pin Python and every
-  package exactly.
+  package exactly, and `pyproject.toml` pins uv itself.
 
 ## Consequences
 
 - One check command, `uv run check`, runs both toolchains' gates.
 - Lean never imports Python output as trusted: a captured graph is data
   the Lean side validates and evaluates.
-- Mutation testing runs on Windows as well as Linux, so the tool must not
-  need `fork`: cosmic-ray, whose local distributor runs on both.
+- CI runs mutation testing on Linux only; `uv run check` runs it on any
+  machine, Windows included, so the tool must not need `fork`: cosmic-ray,
+  whose local distributor runs on both.

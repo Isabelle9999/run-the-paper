@@ -21,6 +21,10 @@ spec is exported yet.
 
 ## Build and check
 
+uv 0.12.24 is required (`pyproject.toml` sets `required-version`; uv
+refuses to run the project at any other version; `uv self update 0.12.24`
+installs it).
+
 ```powershell
 uv sync --frozen
 cd lean; lake build; cd ..
@@ -59,7 +63,9 @@ platform the `secrets` and `workflows` gates fail and name the platform.
 Every check CI runs is a gate, so `uv run check` on a machine runs what CI
 runs. CI runs it on Linux and Windows (mutation on Linux only); on Linux the
 `workflows` gate runs in a step of its own, the only one given `GH_TOKEN`,
-for zizmor's online audits. Dependabot proposes grouped updates weekly, a
+for zizmor's online audits. Before the check, CI installs uv at the version
+`pyproject.toml` requires and Lean through elan at a pinned release checked
+against its SHA-256; it runs nothing but `uv run check`. Dependabot proposes grouped updates weekly, a
 week after each release.
 
 ## License

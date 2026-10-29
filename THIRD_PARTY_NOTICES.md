@@ -5,7 +5,7 @@ licenses. Adapted material carries its notice here as well.
 
 ## Toolchains
 
-- Lean 4 and Lake, Apache-2.0.
+- Lean 4 and Lake, Apache-2.0; elan, which CI installs them with, MIT or Apache-2.0.
 - Python, PSF-2.0; uv, Apache-2.0 or MIT.
 
 ## Lean dependencies

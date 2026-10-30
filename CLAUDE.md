@@ -74,8 +74,8 @@ if context is missing, say so.
 
 ```
 CLAUDE.md  README.md  LICENSE  THIRD_PARTY_NOTICES.md
-.gitignore  .python-version  pyproject.toml  uv.lock  .mcp.json
-.github/workflows/ci.yml
+.gitignore  .gitattributes  .python-version  pyproject.toml  uv.lock  cosmic-ray.toml  .mcp.json
+.github/workflows/ci.yml  .github/dependabot.yml
 lean/            Lake package RunThePaper (requires TorchLean at a pinned commit)
   RunThePaper/Spec/       one method family per file: definitions over typed tensors, variants, clauses
   RunThePaper/Artifact/   clause, variant and property records, the environment extension, export
@@ -213,6 +213,10 @@ sound, only less sharp.
   an elaborator attribute): each can pass off what the kernel did not
   check as checked. `src/rtp/lean_rules_test.py` refuses them outside
   comments.
+- `uv run check` replays every module through the kernel (`leanchecker`)
+  and fails if any declaration of the library or an executable depends on
+  an axiom other than `propext`, `Classical.choice` and `Quot.sound`
+  (`axiom-audit`, pinned by commit, run once per module root).
 - TorchLean and FloatLib are pinned by commit in `lean/lakefile.toml` and
   upgraded only through the scheduled bump PR; the toolchain follows
   TorchLean's pin.
@@ -279,7 +283,7 @@ uv run rtp gate <id>                # every gate → artifacts/<id>/verdicts/<ha
 uv run rtp card <id>                # method card (offline fixtures by default; --llm calls the model)
 uv run rtp bench                    # the frozen benchmark: every case, expected vs observed verdict
 uv run ruff check .; uv run ruff format --check .; uv run mypy; uv run pytest
-uv run check                        # lint, types, tests with coverage, lake build, every gate, mutation score
+uv run check                        # every gate (README lists them); `uv run check <gate> ...` or `--skip <gate>`
 ```
 
 There is no separate "spec" test runner: `lake build` is the definition

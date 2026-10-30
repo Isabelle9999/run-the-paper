@@ -1,0 +1,64 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "proseStatus": {
+      "enum": [
+        "unreviewed",
+        "human-reviewed"
+      ],
+      "title": "Prosestatus",
+      "type": "string"
+    },
+    "readingGuide": {
+      "title": "Readingguide",
+      "type": "string"
+    },
+    "reviewHash": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Reviewhash"
+    },
+    "schemaVersion": {
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
+      "title": "Schemaversion",
+      "type": "string"
+    },
+    "specHash": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Spechash",
+      "type": "string"
+    },
+    "summary": {
+      "title": "Summary",
+      "type": "string"
+    },
+    "variantNotes": {
+      "additionalProperties": false,
+      "patternProperties": {
+        "^rtp:[a-z0-9]+(-[a-z0-9]+)*:v:[a-z][a-zA-Z0-9]*$": {
+          "type": "string"
+        }
+      },
+      "title": "Variantnotes",
+      "type": "object"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "specHash",
+    "summary",
+    "variantNotes",
+    "readingGuide",
+    "proseStatus",
+    "reviewHash"
+  ],
+  "title": "Card",
+  "type": "object"
+}

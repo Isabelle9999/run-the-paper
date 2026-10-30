@@ -1,0 +1,624 @@
+import hashlib
+import http.client
+import importlib.metadata
+import io
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tarfile
+import urllib.request
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from rtp import check, cli
+
+
+def test_run_returns_code_and_output() -> None:
+    code, out = check.run([sys.executable, "-c", "print('hi')"])
+    assert code == 0
+    assert "hi" in out
+
+
+def test_run_gives_children_utf8_and_survives_bad_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PYTHONUTF8", raising=False)
+    assert check.run([sys.executable, "-c", "import sys; print(sys.flags.utf8_mode)"])[1] == "1\n"
+    code, out = check.run([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'\\xff')"])
+    assert code == 0
+    assert out == "\ufffd"
+
+
+def test_run_reports_a_missing_program() -> None:
+    assert check.run(["rtp-no-such-program"]) == (127, "")
+
+
+def gates(calls: list[str], failing: str = "") -> list[tuple[str, object]]:
+    def gate(name: str) -> object:
+        def g() -> bool:
+            calls.append(name)
+            return name != failing
+
+        return g
+
+    return [(name, gate(name)) for name in ("a", "b", "c")]
+
+
+def test_main_stops_at_first_failing_gate(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(check, "GATES", gates(calls, failing="b"))
+    assert check.main([]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert calls == ["a", "b"]
+    assert out[-3:] == ["PASS a", "FAIL b", "VERDICT FAIL"]
+
+
+def test_main_passes_when_every_gate_passes(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(check, "GATES", [("a", lambda: True)])
+    assert check.main([]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "VERDICT PASS"
+
+
+def test_main_survives_a_console_that_cannot_encode_the_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    console = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+    monkeypatch.setattr(sys, "stdout", console)
+    monkeypatch.setattr(check, "GATES", [("a", lambda: print("\U0001f308 done") is None)])
+    assert check.main([]) == 0
+    console.flush()
+    assert console.buffer.getvalue().decode("ascii").startswith("? done")
+    plain = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", plain)
+    assert check.main([]) == 0
+    assert plain.getvalue().startswith("\U0001f308 done")
+
+
+def test_main_runs_the_named_gates_or_skips_them(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(check, "GATES", gates(calls))
+    assert check.main(["c", "a"]) == 0
+    assert calls == ["a", "c"]
+    calls.clear()
+    assert check.main(["--skip", "b"]) == 0
+    assert calls == ["a", "c"]
+    calls.clear()
+    assert check.main(["nope"]) == check.USAGE_EXIT
+    assert calls == []
+    assert "usage: uv run check [--skip] [a|b|c]" in capsys.readouterr().out
+
+
+def test_command_gates_follow_the_exit_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    simple = [check.lock, check.lint, check.types, check.tests, check.spelling]
+    simple += [check.audit, check.lean_axioms]
+    monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (0, ""))
+    assert all(gate() for gate in simple)
+    monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (1, ""))
+    assert not any(gate() for gate in simple)
+
+
+def test_tests_measure_branch_coverage(monkeypatch: pytest.MonkeyPatch) -> None:
+    commands: list[list[str]] = []
+
+    def record(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
+        commands.append(cmd)
+        return 0, ""
+
+    monkeypatch.setattr(check, "run", record)
+    assert check.tests() is True
+    assert {"--cov", "--cov-branch"} <= set(commands[0])
+
+
+def release(member: str, zipped: bool) -> bytes:
+    """A release archive holding one binary."""
+    buf = io.BytesIO()
+    if zipped:
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr(member, "binary")
+    else:
+        with tarfile.open(fileobj=buf, mode="w:gz") as t:
+            info = tarfile.TarInfo(member)
+            info.size = len(b"binary")
+            t.addfile(info, io.BytesIO(b"binary"))
+    return buf.getvalue()
+
+
+def test_tool_fetches_a_pinned_archive_once_and_refuses_any_other(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for name in ("gitleaks", "actionlint"):
+        assert {(name, "linux", "x86_64"), (name, "win32", "AMD64")} <= set(check.TOOLS)
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    files = {
+        "z.zip": release("z.exe", zipped=True),
+        "t.tgz": release("t", zipped=False),
+        "f.zip": release("f", zipped=True),
+    }
+    fetched: list[tuple[str, int]] = []
+
+    def urlopen(url: str, timeout: int) -> io.BytesIO:
+        fetched.append((url, timeout))
+        if url.endswith("down.zip"):
+            raise OSError("offline")
+        if url.endswith("cut.zip"):
+            raise http.client.IncompleteRead(b"")
+        return io.BytesIO(files[url.rsplit("/", 1)[1]])
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    pin = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
+    tools = {
+        "z": ("https://x/z.zip", pin["z.zip"], "z.exe"),
+        "t": ("https://x/t.tgz", pin["t.tgz"], "t"),
+        "forged": ("https://x/t.tgz", pin["z.zip"], "t"),
+        "down": ("https://x/down.zip", pin["z.zip"], "d"),
+        "cut": ("https://x/cut.zip", pin["z.zip"], "c"),
+        "fresh": ("https://x/f.zip", pin["z.zip"], "f"),
+    }
+    here = (sys.platform, platform.machine())
+    monkeypatch.setattr(check, "TOOLS", {(k, *here): v for k, v in tools.items()})
+    for name, member in [("z", "z.exe"), ("t", "t")]:
+        exe = check.tool(name)
+        assert exe == tmp_path / ".tools" / name / member
+        assert exe.read_bytes() == b"binary"
+    assert fetched == [("https://x/z.zip", 60), ("https://x/t.tgz", 60)]
+    exe = tmp_path / ".tools" / "z" / "z.exe"
+    os.utime(exe, (0, 0))
+    assert check.tool("z") == exe
+    assert len(fetched) == 2
+    assert exe.stat().st_mtime == 0
+    exe.write_bytes(b"swapped")
+    assert check.tool("z") == exe
+    assert exe.read_bytes() == b"binary"
+    assert os.access(exe, os.X_OK)
+    exe.write_bytes(b"swapped")
+
+    def busy(_self: Path, _target: Path) -> Path:
+        raise OSError("busy")
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "replace", busy)
+        assert check.tool("z") is None
+    assert exe.read_bytes() == b"swapped"
+    assert check.tool("forged") is None
+    assert check.tool("down") is None
+    assert check.tool("cut") is None
+    assert check.tool("fresh") is None
+    assert not (tmp_path / ".tools" / "f.zip").exists()
+    (tmp_path / ".tools" / "z.zip").write_bytes(b"tampered")
+    assert check.tool("z") is None
+    assert check.tool("missing") is None
+    out = capsys.readouterr().out
+    assert "forged: t.tgz does not match its pinned sha-256" in out
+    assert "down: cannot fetch https://x/down.zip: offline" in out
+    assert "cut: cannot fetch https://x/cut.zip" in out
+    assert "z: cannot write" in out
+    assert "fresh: f.zip does not match its pinned sha-256" in out
+    assert "z: z.zip does not match its pinned sha-256" in out
+    assert f"missing: no pinned build for {sys.platform} {platform.machine()}" in out
+
+
+def test_audit_and_workflows_run_their_tools(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    commands: list[list[str]] = []
+    codes: list[int] = []
+
+    def record(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
+        commands.append(cmd)
+        return (codes.pop(0) if codes else 0), ""
+
+    monkeypatch.setattr(check, "run", record)
+    monkeypatch.setattr(check, "tool", Path)
+    monkeypatch.setattr(shutil, "which", lambda _name: "sc")
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    assert check.audit() is True
+    assert check.workflows() is True
+    export, pip_audit = commands[0], commands[1]
+    assert export[:6] == ["uv", "export", "-q", "--locked", "--all-groups", "--no-emit-project"]
+    assert pip_audit == ["uv", "run", "pip-audit", "--strict", "--disable-pip", "-r", export[-1]]
+    assert commands[2:] == [
+        ["actionlint", "-shellcheck=sc"],
+        ["uv", "run", "zizmor", "--offline", ".github"],
+    ]
+    assert "offline audits only" in capsys.readouterr().out
+    commands.clear()
+    monkeypatch.setenv("GH_TOKEN", "t")
+    assert check.workflows() is True
+    assert commands[-1] == ["uv", "run", "zizmor", ".github"]
+    commands.clear()
+    codes[:] = [1]
+    assert check.workflows() is False
+    assert commands == [["actionlint", "-shellcheck=sc"]]
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    commands.clear()
+    assert check.workflows() is False
+    assert commands == []
+    assert "shellcheck not found" in capsys.readouterr().out
+    monkeypatch.setattr(shutil, "which", lambda _name: "sc")
+    monkeypatch.setattr(check, "tool", lambda _name: None)
+    assert check.workflows() is False
+    assert commands == []
+
+
+def test_secrets_scans_the_history_then_the_files_git_would_commit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.setattr(check, "ROOT", repo)
+    start(repo)
+    (repo / ".gitattributes").unlink()
+    (repo / ".gitignore").write_bytes(b"private/\n")
+    for rel in ("private/key.txt", "docs/new.md"):
+        (repo / rel).parent.mkdir()
+        (repo / rel).write_bytes(b"text\n")
+    commands: list[list[str]] = []
+    scanned: list[set[str]] = []
+    codes: list[int] = []
+
+    def record(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
+        commands.append(cmd)
+        if cmd[1] == "dir":
+            top = Path(cmd[-1])
+            scanned.append({f.relative_to(top).as_posix() for f in top.rglob("*") if f.is_file()})
+        return (codes.pop(0) if codes else 0), ""
+
+    monkeypatch.setattr(check, "run", record)
+    monkeypatch.setattr(check, "tool", Path)
+    flags = ["--no-banner", "--no-color", "--redact"]
+    assert check.secrets() is True
+    assert commands[0] == ["gitleaks", "git", *flags, "."]
+    assert commands[1][:5] == ["gitleaks", "dir", *flags]
+    assert scanned == [{".gitignore", "docs/new.md", "pyproject.toml"}]
+    for failing, calls in [([1], 1), ([0, 1], 2)]:
+        commands.clear()
+        codes[:] = failing
+        assert check.secrets() is False
+        assert len(commands) == calls
+    commands.clear()
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    assert check.secrets() is False
+    assert len(commands) == 1
+    monkeypatch.setattr(check, "tool", lambda _name: None)
+    assert check.secrets() is False
+
+
+def test_schema_current_detects_a_stale_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    assert check.schema_current() is False
+    cli.schema(tmp_path / "schema")
+    assert check.schema_current() is True
+    (tmp_path / "schema" / "spec.schema.json").write_text("{}", encoding="utf-8")
+    assert check.schema_current() is False
+
+
+def git(root: Path, *args: str) -> None:
+    who = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", *who, *args], cwd=root, check=True)
+
+
+PYPROJECT = '[project]\ndependencies = ["{dep}"]\n\n[dependency-groups]\ndev = ["ruff==1.0"]\n'
+
+
+def start(root: Path, branch: str = "main", dep: str = "x==1") -> None:
+    """A repository the policy accepts: lf attribute, pinned dependencies, one commit."""
+    git(root, "init", "-q", "-b", branch)
+    (root / ".gitattributes").write_bytes(b"* text=auto eol=lf\n")
+    (root / "pyproject.toml").write_bytes(PYPROJECT.format(dep=dep).encode())
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "scaffold: start")
+
+
+def test_policy_names_each_problem(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    monkeypatch.delenv("GITHUB_BASE_REF", raising=False)
+    start(tmp_path)
+    assert check.policy() is True
+    git(tmp_path, "switch", "-q", "-c", "work")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "Bad subject")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "docs: fine\n\nbut a body")
+    git(tmp_path, "switch", "-q", "main")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "docs: on main")
+    git(tmp_path, "switch", "-q", "work")
+    git(tmp_path, "merge", "-q", "--no-ff", "-m", "Merge without a subject", "main")
+    files = {
+        "a.md": "#Title\n```\n#guard_msgs in code\n```\n",
+        "b.txt": "x \n",
+        "c.txt": "no newline",
+        "d.txt": "windows line ends are stored as lf\r\n",
+        "e.txt": "<<<<<<< HEAD\n",
+        "f.py": f"# {'ODOT'[::-1]} later\n",
+        "private/g.txt": "secret\n",
+        "n\u00e9.md": "#Quoted path\n",
+    }
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(exist_ok=True)
+        (tmp_path / rel).write_bytes(text.encode())
+    (tmp_path / "big.bin").write_bytes(b"\0" * 600_000)
+    (tmp_path / "pyproject.toml").write_bytes(PYPROJECT.format(dep="x>=1").encode())
+    (tmp_path / ".gitattributes").write_bytes(b"")
+    git(tmp_path, "add", "-f", "private/g.txt")
+    assert check.policy() is False
+    out = capsys.readouterr().out
+    for problem in [
+        "a.md:1: headings are '## Title'",
+        "b.txt:1: trailing whitespace",
+        "c.txt: must end with exactly one newline",
+        "e.txt:1: merge conflict marker",
+        "f.py:1: open question left in the tree",
+        "private/g.txt: nothing under private/ is committed",
+        "big.bin: larger than 500 kB",
+        "n\u00e9.md:1: headings are '## Title'",
+        "x>=1 is not pinned with ==",
+        ".gitattributes: needs '* text=auto eol=lf'",
+        "'Bad subject' is not one line",
+        "'docs: fine' is not one line",
+    ]:
+        assert problem in out
+    assert "a.md:3" not in out
+    assert "d.txt" not in out
+    assert "Merge without" not in out
+
+
+def test_pins_name_one_exact_version(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    for dep in ["x==1", "x[a,b]==1.0rc1", "x==2!1.0+cpu"]:
+        (tmp_path / "pyproject.toml").write_text(PYPROJECT.format(dep=dep), encoding="utf-8")
+        assert check.pins() == []
+    for dep in ["x==1.*", "x>=1", "x==1,<2", "x==1; os_name=='nt'", "x===1", "x"]:
+        (tmp_path / "pyproject.toml").write_text(PYPROJECT.format(dep=dep), encoding="utf-8")
+        assert check.pins() == [f"pyproject.toml: {dep} is not pinned with =="]
+
+
+def test_policy_spares_bots_deleted_files_and_branches_without_a_base(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    monkeypatch.setenv("GITHUB_BASE_REF", "nope")
+    start(tmp_path, branch="trunk")
+    (tmp_path / "gone.txt").write_bytes(b"x\n")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "Not checked without a base")
+    (tmp_path / "gone.txt").unlink()
+    assert check.base() is None
+    assert check.policy() is True
+    assert "no base branch" in capsys.readouterr().out
+    git(tmp_path, "branch", "main")
+    git(tmp_path, "switch", "-q", "-c", "work")
+    bot = ["-c", "user.name=dependabot[bot]", "commit", "-q", "--allow-empty"]
+    git(tmp_path, *bot, "-m", "Bump x\n\nfrom 1 to 2")
+    assert check.policy() is True
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "Bump y")
+    assert check.policy() is False
+    assert "'Bump y' is not one line" in capsys.readouterr().out
+
+
+def test_base_prefers_the_pull_request_base_then_main(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    start(tmp_path)
+    monkeypatch.setenv("GITHUB_BASE_REF", "main")
+    assert check.base() == "main"
+    git(tmp_path, "update-ref", "refs/remotes/origin/main", "HEAD")
+    assert check.base() == "origin/main"
+
+
+def test_policy_fails_outside_a_git_checkout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    (tmp_path / "pyproject.toml").write_bytes(PYPROJECT.format(dep="x==1").encode())
+    (tmp_path / "a.txt").write_bytes(b"<<<<<<< HEAD\n")
+    assert check.policy() is False
+    assert "git could not list the files" in capsys.readouterr().out
+
+
+def test_git_reports_a_missing_program(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(*_args: object, **_kwargs: object) -> object:
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(subprocess, "run", missing)
+    assert check.git("status") == (127, "")
+
+
+def test_licenses_need_an_allowed_spdx_expression(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    declared = {"good": "MIT OR Apache-2.0", "copyleft": "GPL-3.0-only", "silent": None}
+
+    def metadata(name: str) -> dict[str, str | None]:
+        if name not in declared:
+            raise importlib.metadata.PackageNotFoundError(name)
+        return {"License-Expression": declared[name]}
+
+    monkeypatch.setattr(importlib.metadata, "metadata", metadata)
+    monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (0, "good==1\n# via x\nsilent==2\n"))
+    assert check.licenses() is False
+    assert "silent: license none declared" in capsys.readouterr().out
+    monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (0, "good==1\ncopyleft==3\n"))
+    assert check.licenses() is False
+    monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (0, "Resolved 1\nabsent==4\n"))
+    assert check.licenses() is False
+    assert "absent: license unknown: not installed" in capsys.readouterr().out
+    other = "good==1\nabsent==4 ; sys_platform == 'win32'\n"
+    monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (0, other))
+    assert check.licenses() is True
+    monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (1, "good==1\n"))
+    assert check.licenses() is False
+
+
+def test_lean_imports_finds_a_module_the_root_never_reaches(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    monkeypatch.setattr(check, "LEAN", tmp_path / "lean")
+    lib = tmp_path / "lean" / "RunThePaper"
+    lib.mkdir(parents=True)
+    root = "/- header\n-/\nimport RunThePaper.A -- why\n/-\nimport RunThePaper.C\n-/\n"
+    (tmp_path / "lean" / "RunThePaper.lean").write_text(root + "def x := 1\n", encoding="utf-8")
+    a = "module\n/- one line -/\npublic import Lean\nimport RunThePaper.B\ndef y := 2\n"
+    (lib / "A.lean").write_text(a + "import RunThePaper.C\n", encoding="utf-8")
+    (lib / "B.lean").write_text("", encoding="utf-8")
+    (lib / "C.lean").write_text("", encoding="utf-8")
+    assert check.lean_imports() is False
+    assert "lean/RunThePaper/C.lean: not imported" in capsys.readouterr().out
+    (lib / "C.lean").unlink()
+    assert check.lean_imports() is True
+
+
+def test_header_imports_follows_lean_comments_across_lines() -> None:
+    text = (
+        "/- outer /- inner -/ import Hidden -/\n"
+        "module -- a line comment, /- not a block\n"
+        "public meta import all A import B/- c -/import C\n"
+        "/- a -- b -/ import D\n"
+        "def x := 1\n"
+        "import E\n"
+    )
+    assert check.header_imports(text) == ["A", "B", "C", "D"]
+    assert check.header_imports("prelude\nimport Init.Core -- last") == ["Init.Core"]
+    assert check.header_imports("/- never closed\nimport A\n") == []
+
+
+def test_lean_check_drops_outputs_of_deleted_modules(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)
+    built = tmp_path / ".lake" / "build" / "lib" / "lean"
+    (built / "RunThePaper").mkdir(parents=True)
+    (tmp_path / "RunThePaper.lean").write_text("", encoding="utf-8")
+    (built / "RunThePaper.olean").write_bytes(b"kept")
+    (built / "RunThePaper" / "Gone.olean").write_bytes(b"stale")
+    commands: list[list[str]] = []
+
+    def record(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
+        commands.append(cmd)
+        return 0, ""
+
+    monkeypatch.setattr(check, "run", record)
+    assert check.lean_check() is True
+    assert (built / "RunThePaper.olean").exists()
+    assert not (built / "RunThePaper" / "Gone.olean").exists()
+    assert commands[0][:2] == ["lake", "build"]
+    assert commands[1] == ["lake", "env", "leanchecker", *check.ROOTS]
+    monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (1, ""))
+    assert check.lean_check() is False
+
+
+def test_lean_check_stops_when_a_stale_output_is_locked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)
+    built = tmp_path / ".lake" / "build" / "lib" / "lean"
+    built.mkdir(parents=True)
+    (built / "Gone.olean").write_bytes(b"stale")
+
+    def locked(_self: Path, _missing_ok: bool = False) -> None:
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    assert check.lean_check() is False
+    assert "cannot remove Gone.olean" in capsys.readouterr().out
+
+
+def test_lean_build_rejects_warnings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (0, "x.lean:1:0: warning: unused\n"))
+    assert check.lean_build() is False
+
+
+def test_lean_build_fails_on_a_nonzero_exit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (1, "error: build failed\n"))
+    assert check.lean_build() is False
+
+
+def test_lean_build_passes_a_clean_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        check, "run", lambda _cmd, _cwd=None: (0, "Build completed successfully.\n")
+    )
+    assert check.lean_build() is True
+
+
+def test_lean_axioms_audits_every_root_and_reports_each(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[list[str]] = []
+
+    def fake(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
+        seen.append(cmd)
+        return (1 if cmd[-1] == "RtpExport" else 0), ""
+
+    monkeypatch.setattr(check, "run", fake)
+    assert check.lean_axioms() is False
+    audits = [cmd[-1] for cmd in seen if "axiom-audit" in cmd]
+    assert audits == ["RunThePaper", "RtpExport", "RtpVectors", "RtpConform"]
+
+
+def test_lean_usage_needs_exit_two(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (0, "usage: x\n"))
+    assert check.lean_usage() is False
+    monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (2, "usage: x\n"))
+    assert check.lean_usage() is True
+
+
+def test_mutation_runs_every_step_and_stops_at_a_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    (tmp_path / "src" / "rtp").mkdir(parents=True)
+    seen: list[str] = []
+
+    def fake(fail: str) -> object:
+        def run(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
+            step = cmd[3] if cmd[2] == "cosmic-ray" else cmd[2]
+            seen.append(step)
+            return (1 if step == fail else 0), ""
+
+        return run
+
+    monkeypatch.setattr(check, "run", fake("baseline"))
+    assert check.mutation() is False
+    assert seen == ["init", "baseline"]
+    seen.clear()
+    monkeypatch.setattr(check, "run", fake("none"))
+    assert check.mutation() is True
+    assert seen == ["init", "baseline", "exec", "cr-report", "cr-rate"]
+
+
+def test_mutation_restores_a_mutant_left_in_place(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    module = tmp_path / "src" / "rtp" / "gates" / "schema.py"
+    module.parent.mkdir(parents=True)
+    module.write_bytes(b"x = 1\n")
+
+    def mutant_left(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
+        if cmd[3:4] == ["exec"]:
+            module.write_bytes(b"x = 2\n")
+        return 0, ""
+
+    monkeypatch.setattr(check, "run", mutant_left)
+    assert check.mutation() is False
+    assert module.read_bytes() == b"x = 1\n"
+
+    def interrupted(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
+        if cmd[3:4] == ["exec"]:
+            module.write_bytes(b"x = 3\n")
+            raise KeyboardInterrupt
+        return 0, ""
+
+    monkeypatch.setattr(check, "run", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        check.mutation()
+    assert module.read_bytes() == b"x = 1\n"

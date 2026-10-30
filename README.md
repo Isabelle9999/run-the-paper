@@ -1,0 +1,73 @@
+# run-the-paper
+
+Every ML method as a spec you can run, prove with, compare and build on.
+
+## About
+
+A paper states a method in equations. Its code, and every later
+implementation, is supposed to compute those equations. This repository
+turns the method into a *spec*: a typed Lean 4 definition over tensors,
+with the paper's choices recorded as explicit variants and each clause
+traced to the paper, exported as an artifact. From the artifact come vector
+suites with proved enclosures, verdicts that judge an implementation
+against the paper rather than against another implementation, and
+properties proved about the method itself. The verdict is a computation,
+never a model's opinion.
+
+## Status
+
+Scaffold. The contract, canonical hashing and the check command exist; no
+spec is exported yet.
+
+## Build and check
+
+uv 0.12.24 is required (`pyproject.toml` sets `required-version`; uv
+refuses to run the project at any other version; `uv self update 0.12.24`
+installs it).
+
+```powershell
+uv sync --frozen
+cd lean; lake build; cd ..
+uv run check
+```
+
+`uv run check` is the merge criterion. It runs these gates in order and
+stops at the first failure:
+
+| Gate | What fails it |
+|---|---|
+| `lock` | `uv.lock` out of date with `pyproject.toml` |
+| `lint` | a ruff finding or unformatted code |
+| `types` | a mypy error in strict mode |
+| `tests` | a failing test, a warning, or branch coverage below 100% |
+| `schema` | a committed JSON Schema that differs from a fresh export |
+| `policy` | trailing whitespace, a missing final newline, a conflict marker, an open-question marker, a heading not written `## Title`, a file over 500 kB, anything tracked under `private/`, a dependency not pinned with `==`, a `.gitattributes` without `* text=auto eol=lf`, a commit since the base branch that is not one line `area: what changed` (not checked, with a notice, when no base branch exists) |
+| `secrets` | a credential in any commit of the history or in a file about to be committed, found by gitleaks |
+| `licenses` | a runtime dependency without an allowed SPDX license |
+| `audit` | a known vulnerability in any locked dependency, found by pip-audit |
+| `spelling` | a typo found by typos |
+| `workflows` | an actionlint or ShellCheck finding in `.github/workflows` (ShellCheck comes with the dev dependencies), or a zizmor finding in `.github`: template injection, persisted credentials, excessive permissions, an action not pinned to a commit; with `GH_TOKEN` set, also zizmor's online audits (known-vulnerable or impostor action commits) |
+| `lean-imports` | a module the library root never imports, so never builds |
+| `lean-build` | a Lean error or warning, deprecations included |
+| `lean-check` | a declaration the kernel rejects when every module, library and executables, is replayed |
+| `lean-axioms` | a declaration of the library or an executable depending on an axiom other than `propext`, `Classical.choice` and `Quot.sound` |
+| `lean-usage` | an executable that does not print its usage and exit 2 |
+| `mutation` | more than 20% of the substrate's mutants surviving its tests |
+
+`uv run check lint types` runs only the named gates; `uv run check --skip
+mutation` runs all the others. gitleaks and actionlint are fetched once into
+`.tools/` at pinned versions and checked against their SHA-256 on every run.
+They are pinned for x86-64 Linux and 64-bit Windows only; on any other
+platform the `secrets` and `workflows` gates fail and name the platform.
+
+Every check CI runs is a gate, so `uv run check` on a machine runs what CI
+runs. CI runs it on Linux and Windows (mutation on Linux only); on Linux the
+`workflows` gate runs in a step of its own, the only one given `GH_TOKEN`,
+for zizmor's online audits. Before the check, CI installs uv at the version
+`pyproject.toml` requires and Lean through elan at a pinned release checked
+against its SHA-256; it runs nothing but `uv run check`. Dependabot proposes grouped updates weekly, a
+week after each release.
+
+## License
+
+Apache-2.0. See `LICENSE` and `THIRD_PARTY_NOTICES.md`.

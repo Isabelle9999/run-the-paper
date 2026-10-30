@@ -1,0 +1,77 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  UV_LOCKED: "1"
+  PYTHONUTF8: "1"
+
+jobs:
+  check:
+    name: check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - name: elan at a pinned release, then the toolchain lean/lean-toolchain names
+        if: runner.os == 'Linux'
+        run: |
+          archive="$RUNNER_TEMP/elan.tar.gz"
+          curl -sSfL -o "$archive" https://github.com/leanprover/elan/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz
+          echo "42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
+          "$HOME/.elan/bin/elan" toolchain install "$(cat lean/lean-toolchain)"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: elan at a pinned release, then the toolchain lean/lean-toolchain names
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP elan.zip
+          Invoke-WebRequest -Uri https://github.com/leanprover/elan/releases/download/v4.2.4/elan-x86_64-pc-windows-msvc.zip -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne "fad2e980a191c15884cc1d80d170ffc5fa84f3774541020145b66d1a644c6111") { throw "elan.zip does not match its pinned sha-256" }
+          Expand-Archive $archive -DestinationPath $env:RUNNER_TEMP
+          & (Join-Path $env:RUNNER_TEMP elan-init.exe) -y --no-modify-path --default-toolchain none
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bin = Join-Path $HOME .elan bin
+          & (Join-Path $bin elan.exe) toolchain install (Get-Content lean/lean-toolchain)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - run: uv sync --locked
+      - name: every gate but workflows
+        if: runner.os == 'Linux'
+        run: uv run check --skip workflows
+      - name: workflows, the one gate given the token, for zizmor's online audits
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run check workflows
+      - name: every gate but mutation, which runs on Linux
+        if: runner.os == 'Windows'
+        run: uv run check --skip mutation

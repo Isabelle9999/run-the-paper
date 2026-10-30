@@ -61,11 +61,14 @@ They are pinned for x86-64 Linux and 64-bit Windows only; on any other
 platform the `secrets` and `workflows` gates fail and name the platform.
 
 Every check CI runs is a gate, so `uv run check` on a machine runs what CI
-runs. CI runs it on Linux and Windows (mutation on Linux only); on Linux the
-`workflows` gate runs in a step of its own, the only one given `GH_TOKEN`,
-for zizmor's online audits. Before the check, CI installs uv at the version
-`pyproject.toml` requires and Lean through elan at a pinned release checked
-against its SHA-256; it runs nothing but `uv run check`. Dependabot proposes grouped updates weekly, a
+runs. CI runs it on Linux and Windows. Mutation and the four gates that
+build Lean (`lean-build`, `lean-check`, `lean-axioms`, `lean-usage`) run on
+Linux only: the typed-tensor library the specs build on does not support
+native Windows. On Linux the `workflows` gate runs in a step of its own, the
+only one given `GH_TOKEN`, for zizmor's online audits. Before the check, CI
+installs uv at the version `pyproject.toml` requires and, on Linux, Lean
+through elan at a pinned release checked against its SHA-256; it runs
+nothing but `uv run check`. Dependabot proposes grouped updates weekly, a
 week after each release.
 
 ## License

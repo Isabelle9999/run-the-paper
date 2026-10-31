@@ -2,6 +2,7 @@ import hashlib
 import http.client
 import importlib.metadata
 import io
+import json
 import os
 import platform
 import shutil
@@ -512,8 +513,11 @@ def test_lean_check_drops_outputs_of_deleted_modules(
     assert check.lean_check() is True
     assert (built / "RunThePaper.olean").exists()
     assert not (built / "RunThePaper" / "Gone.olean").exists()
-    assert commands[0][:2] == ["lake", "build"]
-    assert commands[1] == ["lake", "env", "leanchecker", *check.ROOTS]
+    assert commands[:2] == [
+        ["lake", "build", "--wfail", "--iofail", *check.ROOTS],
+        ["lake", "build"],
+    ]
+    assert commands[2] == ["lake", "env", "leanchecker", *check.ROOTS]
     monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (1, ""))
     assert check.lean_check() is False
 
@@ -549,6 +553,76 @@ def test_lean_build_passes_a_clean_log(monkeypatch: pytest.MonkeyPatch) -> None:
         check, "run", lambda _cmd, _cwd=None: (0, "Build completed successfully.\n")
     )
     assert check.lean_build() is True
+
+
+def dependency(lean: Path, *log: tuple[str, str]) -> None:
+    """A dependency's trace file holding a job's log, as lake writes it."""
+    build = lean / ".lake" / "packages" / "dep" / ".lake" / "build" / "ir"
+    build.mkdir(parents=True)
+    entries = [{"message": "cc -c dep.c", "level": "trace"}]
+    entries += [{"message": message, "level": level} for level, message in log]
+    (build / "dep.o.trace").write_text(json.dumps({"log": entries}), encoding="utf-8")
+    (build / "stub.trace").write_text("17", encoding="utf-8")  # lake's stub: a hash alone
+    (build / "quiet.trace").write_text('{"depHash": "17"}', encoding="utf-8")
+
+
+C_WARNING = "stderr:\ndep.c: In function 'f':\ndep.c:3:9: warning: discards 'const' qualifier"
+LINKED = "info: stderr:\ndep.c: In function 'f':\ndep.c:3:9: warning: discards 'const' qualifier\n"
+
+
+def builds(strict: tuple[int, str], linked: tuple[int, str], seen: list[list[str]]) -> object:
+    def run(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
+        seen.append(cmd)
+        return strict if "--wfail" in cmd else linked
+
+    return run
+
+
+def test_lean_build_shows_a_dependency_log_without_judging_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)
+    dependency(tmp_path, ("info", C_WARNING), ("warning", "Dep.lean:1:0: unused variable"))
+    seen: list[list[str]] = []
+    linked = LINKED + "warning: Dep.lean:1:0: unused variable\nBuild completed successfully.\n"
+    monkeypatch.setattr(check, "run", builds((0, ""), (0, linked), seen))
+    assert check.lean_build() is True
+    assert seen == [["lake", "build", "--wfail", "--iofail", *check.ROOTS], ["lake", "build"]]
+    assert "shown, not judged: 2\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("strict", "linked", "runs"),
+    [
+        ((1, "error: Dep.lean:1:0: unknown\n"), (0, ""), 1),
+        ((0, ""), (1, "error: build failed\n"), 2),
+        ((0, "dep.c:3:9: warning: discards 'const' qualifier\n"), (0, LINKED), 2),
+        ((0, ""), (0, LINKED + "Rtp.c:1:1: warning: ours\n"), 2),
+        ((0, ""), (0, "warning: manifest out of date\n"), 2),
+        ((0, ""), (0, "PANIC at dep.c:3:9\n"), 2),
+    ],
+    ids=[
+        "strict build fails",
+        "link fails",
+        "strict build warns",
+        "our C warns",
+        "lake warns",
+        "panic",
+    ],
+)
+def test_lean_build_judges_every_line_a_dependency_did_not_log(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    strict: tuple[int, str],
+    linked: tuple[int, str],
+    runs: int,
+) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)
+    dependency(tmp_path, ("info", C_WARNING), ("info", "PANIC at dep.c:3:9"))
+    seen: list[list[str]] = []
+    monkeypatch.setattr(check, "run", builds(strict, linked, seen))
+    assert check.lean_build() is False
+    assert len(seen) == runs
 
 
 def test_lean_axioms_audits_every_root_and_reports_each(monkeypatch: pytest.MonkeyPatch) -> None:

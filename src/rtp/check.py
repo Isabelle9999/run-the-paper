@@ -10,6 +10,7 @@ import hashlib
 import http.client
 import importlib.metadata
 import io
+import json
 import os
 import platform
 import re
@@ -369,11 +370,38 @@ def lean_imports() -> bool:
     return not lost
 
 
+def dependency_logs() -> set[str]:
+    """The lines each dependency's own jobs logged, as lake prints them, from its trace files."""
+    lines: set[str] = set()
+    for trace in (LEAN / ".lake" / "packages").glob("*/.lake/build/**/*.trace"):
+        data = json.loads(trace.read_text(encoding="utf-8"))
+        for entry in data.get("log", []) if isinstance(data, dict) else []:  # a stub is a number
+            first, *rest = entry["message"].split("\n")
+            lines |= {f"{entry['level']}: {first}", *rest}
+    return lines
+
+
 def lean_build() -> bool:
-    code, out = run(["lake", "build", "--wfail", "--iofail"], LEAN)
+    """Every module strictly, then the executables, which link every dependency's native code.
+
+    A dependency's C sources are compiled here by its own rules, so this machine's compiler may
+    warn about code no one here writes; those lines are shown, not judged.
+    """
+    code, out = run(["lake", "build", "--wfail", "--iofail", *ROOTS], LEAN)
     if code != 0:
         return False
+    code, linked = run(["lake", "build"], LEAN)
+    if code != 0:
+        return False
+    theirs = dependency_logs()
+    shown = [line for line in linked.splitlines() if "warning:" in line and line in theirs]
+    print(f"warning lines a dependency logged, shown, not judged: {len(shown)}")
     bad = [line for line in out.splitlines() if "warning:" in line or "PANIC" in line]
+    bad += [
+        line
+        for line in linked.splitlines()
+        if "PANIC" in line or ("warning:" in line and line not in theirs)
+    ]
     for line in bad:
         print("forbidden: " + line)
     return not bad

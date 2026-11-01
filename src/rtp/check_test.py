@@ -98,8 +98,7 @@ def test_main_runs_the_named_gates_or_skips_them(
 
 
 def test_command_gates_follow_the_exit_code(monkeypatch: pytest.MonkeyPatch) -> None:
-    simple = [check.lock, check.lint, check.types, check.tests, check.spelling]
-    simple += [check.audit, check.lean_axioms]
+    simple = [check.lock, check.lint, check.types, check.tests, check.spelling, check.lean_axioms]
     monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (0, ""))
     assert all(gate() for gate in simple)
     monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (1, ""))
@@ -214,6 +213,8 @@ def test_audit_and_workflows_run_their_tools(
 
     def record(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
         commands.append(cmd)
+        if cmd[1] == "export":
+            Path(cmd[-1]).write_text("pydantic==2.14.1\n", encoding="utf-8")
         return (codes.pop(0) if codes else 0), ""
 
     monkeypatch.setattr(check, "run", record)
@@ -247,6 +248,45 @@ def test_audit_and_workflows_run_their_tools(
     monkeypatch.setattr(check, "tool", lambda _name: None)
     assert check.workflows() is False
     assert commands == []
+
+
+def test_audit_reads_a_local_build_as_its_public_version(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exported = (
+        'torch==2.14.1+cpu ; sys_platform == "linux" \\\n'
+        "    --hash=sha256:00\n"
+        "torchvision==0.29.1+cpu.cxx11 \\\n"
+        "    --hash=sha256:01\n"
+        "pydantic==2.14.1 \\\n"
+        "    --hash=sha256:11\n"
+        "    # via rtp+extra\n"
+    )
+    audited: list[str] = []
+    codes: list[int] = []
+
+    def fake(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
+        if cmd[1] == "export":
+            Path(cmd[-1]).write_text(exported, encoding="utf-8")
+        else:
+            audited.append(Path(cmd[-1]).read_text(encoding="utf-8"))
+        return (codes.pop(0) if codes else 0), ""
+
+    monkeypatch.setattr(check, "run", fake)
+    assert check.audit() is True
+    assert audited == [
+        exported.replace("2.14.1+cpu", "2.14.1").replace("0.29.1+cpu.cxx11", "0.29.1")
+    ]
+    out = capsys.readouterr().out
+    assert "torch==2.14.1: a local build, audited as this public version" in out
+    assert "torchvision==0.29.1: a local build" in out
+    assert "pydantic" not in out
+    codes[:] = [0, 1]
+    assert check.audit() is False
+    audited.clear()
+    codes[:] = [1]
+    assert check.audit() is False
+    assert audited == []
 
 
 def test_secrets_scans_the_history_then_the_files_git_would_commit(

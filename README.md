@@ -44,7 +44,7 @@ stops at the first failure:
 | `policy` | trailing whitespace, a missing final newline, a conflict marker, an open-question marker, a heading not written `## Title`, a file over 500 kB, anything tracked under `private/`, a dependency not pinned with `==`, a `.gitattributes` without `* text=auto eol=lf`, a commit since the base branch that is not one line `area: what changed` (not checked, with a notice, when no base branch exists) |
 | `secrets` | a credential in any commit of the history or in a file about to be committed, found by gitleaks |
 | `licenses` | a runtime dependency without an allowed SPDX license |
-| `audit` | a known vulnerability in any locked dependency, found by pip-audit |
+| `audit` | a known vulnerability in any locked dependency, found by pip-audit; a local build such as `torch==2.14.1+cpu` is audited as its public version |
 | `spelling` | a typo found by typos |
 | `workflows` | an actionlint or ShellCheck finding in `.github/workflows` (ShellCheck comes with the dev dependencies), or a zizmor finding in `.github`: template injection, persisted credentials, excessive permissions, an action not pinned to a commit; with `GH_TOKEN` set, also zizmor's online audits (known-vulnerable or impostor action commits) |
 | `lean-imports` | a module the library root never imports, so never builds |

@@ -298,13 +298,25 @@ def licenses() -> bool:
     return code == 0 and not bad
 
 
+LOCAL = re.compile(r"^([A-Za-z0-9][\w.-]*==[^\s+;]+)\+[\w.]+", re.MULTILINE)  # name==1.2+cpu
+
+
 def audit() -> bool:
-    """No known vulnerability in any locked dependency, dev tools included."""
+    """No known vulnerability in any locked dependency, dev tools included.
+
+    Advisories name public versions; a local build (`torch==2.14.1+cpu`) is audited as its
+    public version, which strict mode would otherwise refuse as not found on PyPI.
+    """
     with tempfile.TemporaryDirectory() as tmp:
-        req = str(Path(tmp) / "requirements.txt")
-        export = ["uv", "export", "-q", "--locked", "--all-groups", "--no-emit-project", "-o", req]
-        pip_audit = ["uv", "run", "pip-audit", "--strict", "--disable-pip", "-r", req]
-        return run(export)[0] == 0 and run(pip_audit)[0] == 0
+        req = Path(tmp) / "requirements.txt"
+        export = ["uv", "export", "-q", "--locked", "--all-groups", "--no-emit-project", "-o"]
+        if run([*export, str(req)])[0] != 0:
+            return False
+        text = req.read_text(encoding="utf-8")
+        for line in LOCAL.findall(text):
+            print(f"{line}: a local build, audited as this public version")
+        req.write_text(LOCAL.sub(r"\1", text), encoding="utf-8")
+        return run(["uv", "run", "pip-audit", "--strict", "--disable-pip", "-r", str(req)])[0] == 0
 
 
 def spelling() -> bool:

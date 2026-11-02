@@ -382,37 +382,51 @@ def lean_imports() -> bool:
     return not lost
 
 
-def dependency_logs() -> set[str]:
-    """The lines each dependency's own jobs logged, as lake prints them, from its trace files."""
-    lines: set[str] = set()
-    for trace in (LEAN / ".lake" / "packages").glob("*/.lake/build/**/*.trace"):
-        data = json.loads(trace.read_text(encoding="utf-8"))
-        for entry in data.get("log", []) if isinstance(data, dict) else []:  # a stub is a number
-            first, *rest = entry["message"].split("\n")
-            lines |= {f"{entry['level']}: {first}", *rest}
-    return lines
+def logs(build: Path) -> list[tuple[str, str, str]] | None:
+    """What the jobs whose outputs are under a lake build folder logged above trace level.
+
+    Read from their trace files as lake reads them: a missing log is empty, a stub is a number.
+    """
+    found = []
+    for trace in sorted(build.glob("**/*.trace")):
+        where = trace.relative_to(LEAN).as_posix()
+        try:
+            data = json.loads(trace.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            print(f"{where}: unreadable trace: {e}")
+            return None
+        log = data.get("log", []) if isinstance(data, dict) else []
+        found += [(where, e["level"], e["message"]) for e in log if e["level"] != "trace"]
+    return found
 
 
 def lean_build() -> bool:
-    """Every module strictly, then the executables, which link every dependency's native code.
+    """Every module strictly, then the executables, judged by what this package's jobs logged.
 
-    A dependency's C sources are compiled here by its own rules, so this machine's compiler may
-    warn about code no one here writes; those lines are shown, not judged.
+    Linking compiles every dependency's native code here, by the dependency's own rules, so this
+    machine's compiler may warn about code no one here writes: a dependency's job log is shown.
     """
     code, out = run(["lake", "build", "--wfail", "--iofail", *ROOTS], LEAN)
     if code != 0:
         return False
     code, linked = run(["lake", "build"], LEAN)
-    if code != 0:
+    ours = logs(LEAN / ".lake" / "build")
+    theirs = [logs(p) for p in sorted((LEAN / ".lake" / "packages").glob("*/.lake/build"))]
+    if code != 0 or ours is None or None in theirs:
         return False
-    theirs = dependency_logs()
-    shown = [line for line in linked.splitlines() if "warning:" in line and line in theirs]
-    print(f"warning lines a dependency logged, shown, not judged: {len(shown)}")
-    bad = [line for line in out.splitlines() if "warning:" in line or "PANIC" in line]
+    shown = [e for log in theirs if log for e in log]
+    for where, level, message in shown:
+        print(f"shown, not judged: {where}: {level}: {message.partition('\n')[0]}")
+    printed: set[str] = set()  # as lake prints them
+    for _, level, message in ours + shown:
+        first, *rest = message.split("\n")
+        printed |= {f"{level}: {first}", *rest}
+    bad = [f"{where}: {level}: {message}" for where, level, message in ours]
+    bad += [line for line in out.splitlines() if "warning:" in line or "PANIC" in line]
     bad += [
         line
         for line in linked.splitlines()
-        if "PANIC" in line or ("warning:" in line and line not in theirs)
+        if "PANIC" in line or ("warning:" in line and line not in printed)
     ]
     for line in bad:
         print("forbidden: " + line)

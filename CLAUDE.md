@@ -205,9 +205,9 @@ sound, only less sharp.
   build every module with `--wfail --iofail` and fail on any `warning:` or
   `PANIC` line in the build log; deprecations included. Linking the
   executables then compiles every dependency's native code with this
-  machine's compiler: a line a dependency's own build logged is shown, not
-  judged (the fix belongs to the dependency); every other line is judged
-  the same way.
+  machine's compiler: anything a job of this package logs fails, as does
+  any `PANIC` and any warning no job logged; a dependency's own job log is
+  shown, not judged (the fix belongs to the dependency).
 - Every function is total; `partial` is not used.
 - Every property theorem is followed by `#guard_msgs in #print axioms
   <name>` with the expected axiom list in the guard.

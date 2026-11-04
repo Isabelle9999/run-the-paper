@@ -727,6 +727,62 @@ def test_lean_build_fails_on_an_unreadable_trace(
     assert f"{where.as_posix()}: unreadable trace: " in capsys.readouterr().out
 
 
+def test_lean_build_shows_every_dependency_s_log(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)
+    for name in ("one", "two"):
+        build = tmp_path / ".lake" / "packages" / name / ".lake" / "build"
+        trace(build / "c.o.trace", ("info", C_WARNING))
+    monkeypatch.setattr(check, "run", builds((0, ""), (0, LINKED + LINKED), []))
+    assert check.lean_build() is True
+    out = capsys.readouterr().out
+    for name in ("one", "two"):
+        assert (
+            f"shown, not judged: .lake/packages/{name}/.lake/build/c.o.trace: info: stderr:" in out
+        )
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "[]",
+        '"17"',
+        '{"log": null}',
+        '{"log": [{"message": "x"}]}',
+        '{"log": [{"level": "loud", "message": "x"}]}',
+        '{"log": [{"level": "info", "message": 17}]}',
+        None,
+    ],
+    ids=[
+        "a list",
+        "a string",
+        "a null log",
+        "no level",
+        "an unknown level",
+        "a number message",
+        "a folder",
+    ],
+)
+def test_lean_build_fails_on_a_trace_lake_would_not_read(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    content: str | None,
+) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)
+    dependency(tmp_path, ("info", C_WARNING))
+    bad = tmp_path / ".lake" / "packages" / "two" / ".lake" / "build" / "x.trace"
+    if content is None:
+        bad.mkdir(parents=True)  # unreadable as a file
+    else:
+        bad.parent.mkdir(parents=True)
+        bad.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(check, "run", builds((0, ""), (0, LINKED), []))
+    assert check.lean_build() is False
+    assert ".lake/packages/two/.lake/build/x.trace: unreadable trace: " in capsys.readouterr().out
+
+
 def test_roots_are_the_library_and_the_executables_of_the_lakefile() -> None:
     config = tomllib.loads((check.LEAN / "lakefile.toml").read_text(encoding="utf-8"))
     roots = [lib["name"] for lib in config["lean_lib"]] + [

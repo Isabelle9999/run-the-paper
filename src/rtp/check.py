@@ -30,6 +30,7 @@ from rtp import contract
 ROOT = Path(__file__).resolve().parents[2]
 LEAN = ROOT / "lean"
 ROOTS = ("RunThePaper", "RtpExport", "RtpVectors", "RtpConform")  # lean module roots
+LEVELS = ("trace", "info", "warning", "error")  # lake log levels
 USAGE_EXIT = 2
 
 
@@ -385,7 +386,8 @@ def lean_imports() -> bool:
 def logs(build: Path) -> list[tuple[str, str, str]] | None:
     """What the jobs whose outputs are under a lake build folder logged above trace level.
 
-    Read from their trace files as lake reads them: a missing log is empty, a stub is a number.
+    Read from their trace files as lake reads them: a number is a stub with no log; an object's
+    log, if present, is a list of entries, each a level and a message. Anything else is unreadable.
     """
     found = []
     for trace in sorted(build.glob("**/*.trace")):
@@ -395,7 +397,13 @@ def logs(build: Path) -> list[tuple[str, str, str]] | None:
         except (OSError, ValueError) as e:
             print(f"{where}: unreadable trace: {e}")
             return None
-        log = data.get("log", []) if isinstance(data, dict) else []
+        log = [] if type(data) is int else data.get("log", []) if isinstance(data, dict) else None
+        if not isinstance(log, list) or not all(
+            isinstance(e, dict) and e.get("level") in LEVELS and isinstance(e.get("message"), str)
+            for e in log
+        ):
+            print(f"{where}: unreadable trace: not a stub or an object with a log of entries")
+            return None
         found += [(where, e["level"], e["message"]) for e in log if e["level"] != "trace"]
     return found
 

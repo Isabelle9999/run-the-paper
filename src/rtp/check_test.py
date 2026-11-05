@@ -538,48 +538,74 @@ def test_header_imports_follows_lean_comments_across_lines() -> None:
     assert check.header_imports("/- never closed\nimport A\n") == []
 
 
-def test_lean_check_drops_outputs_of_deleted_modules(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_lean_build_drops_outputs_of_removed_modules_and_executables(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(check, "LEAN", tmp_path)
-    built = tmp_path / ".lake" / "build" / "lib" / "lean"
-    (built / "RunThePaper").mkdir(parents=True)
+    (tmp_path / "RunThePaper").mkdir()
     (tmp_path / "RunThePaper.lean").write_text("", encoding="utf-8")
-    (built / "RunThePaper.olean").write_bytes(b"kept")
-    (built / "RunThePaper" / "Gone.olean").write_bytes(b"stale")
-    commands: list[list[str]] = []
-
-    def record(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
-        commands.append(cmd)
-        return 0, ""
-
-    monkeypatch.setattr(check, "run", record)
-    assert check.lean_check() is True
-    assert (built / "RunThePaper.olean").exists()
-    assert not (built / "RunThePaper" / "Gone.olean").exists()
-    assert commands[:2] == [
-        ["lake", "build", "--wfail", "--iofail", *check.ROOTS],
-        ["lake", "build"],
+    (tmp_path / "RunThePaper" / "Kept.lean").write_text("", encoding="utf-8")
+    build = tmp_path / ".lake" / "build"
+    kept = [
+        "lib/lean/RunThePaper.olean",
+        "lib/lean/RunThePaper/Kept.olean",
+        "ir/RunThePaper/Kept.c.o.export.trace",
+        "bin/rtp_export",
+        "bin/rtp_export.trace",
+        "lib/libx.a",
     ]
-    assert commands[2] == ["lake", "env", "leanchecker", *check.ROOTS]
-    monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (1, ""))
-    assert check.lean_check() is False
+    gone = [
+        "lib/lean/RunThePaper/Gone.olean",
+        "lib/lean/RunThePaper/Gone.ilean.hash",
+        "lib/lean/Gone.trace",
+        "ir/RunThePaper/Gone.c",
+        "ir/RunThePaper/Gone.c.o.export.trace",
+        "bin/old",
+        "bin/old.trace",
+    ]
+    for rel in kept + gone:
+        (build / rel).parent.mkdir(parents=True, exist_ok=True)
+        (build / rel).write_text("{}", encoding="utf-8")
+    trace(build / "lib/lean/Gone.trace", ("warning", "Gone.lean:1:0: old"))
+    trace(build / "bin/old.trace", ("info", "stderr:\nld: old"))
+    monkeypatch.setattr(check, "run", builds((0, ""), (0, ""), []))
+    assert check.lean_build() is True
+    assert [rel for rel in kept + gone if (build / rel).exists()] == kept
+    out = capsys.readouterr().out
+    assert "removed .lake/build/bin/old.trace: its module or executable is gone" in out
 
 
-def test_lean_check_stops_when_a_stale_output_is_locked(
+def test_lean_build_stops_when_an_old_output_is_locked(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(check, "LEAN", tmp_path)
     built = tmp_path / ".lake" / "build" / "lib" / "lean"
     built.mkdir(parents=True)
     (built / "Gone.olean").write_bytes(b"stale")
+    seen: list[list[str]] = []
 
     def locked(_self: Path, _missing_ok: bool = False) -> None:
         raise PermissionError("in use")
 
     monkeypatch.setattr(Path, "unlink", locked)
+    monkeypatch.setattr(check, "run", builds((0, ""), (0, ""), seen))
+    assert check.lean_build() is False
+    assert "cannot remove old output .lake/build/lib/lean/Gone.olean" in capsys.readouterr().out
+    assert seen == []
+
+
+def test_lean_check_replays_every_root_after_the_build(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)
+    seen: list[list[str]] = []
+    monkeypatch.setattr(check, "run", builds((0, ""), (0, ""), seen))
+    assert check.lean_check() is True
+    assert seen[-1] == ["lake", "env", "leanchecker", *check.ROOTS]
+    seen.clear()
+    monkeypatch.setattr(check, "run", builds((1, ""), (0, ""), seen))
     assert check.lean_check() is False
-    assert "cannot remove Gone.olean" in capsys.readouterr().out
+    assert not any("leanchecker" in cmd for cmd in seen)
 
 
 def test_lean_build_rejects_warnings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -705,6 +731,7 @@ def test_lean_build_fails_on_anything_a_job_of_this_package_logged(
     message: str,
 ) -> None:
     monkeypatch.setattr(check, "LEAN", tmp_path)
+    (tmp_path / "RunThePaper.lean").write_text("", encoding="utf-8")
     trace(tmp_path / job, (level, message))
     dependency(tmp_path, (level, message))  # the same text from a dependency excuses nothing
     first = message.partition("\n")[0]
@@ -794,6 +821,7 @@ def test_roots_are_the_library_and_the_executables_of_the_lakefile() -> None:
         exe["root"] for exe in config["lean_exe"]
     ]
     assert sorted(check.ROOTS) == sorted(roots)
+    assert sorted(check.EXES) == sorted(exe["name"] for exe in config["lean_exe"])
 
 
 def test_lean_axioms_audits_every_root_and_reports_each(

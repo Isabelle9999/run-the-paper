@@ -30,6 +30,7 @@ from rtp import contract
 ROOT = Path(__file__).resolve().parents[2]
 LEAN = ROOT / "lean"
 ROOTS = ("RunThePaper", "RtpExport", "RtpVectors", "RtpConform")  # lean module roots
+EXES = ("rtp_export", "rtp_vectors", "rtp_conform")  # lean executables
 LEVELS = ("trace", "info", "warning", "error")  # lake log levels
 USAGE_EXIT = 2
 
@@ -420,7 +421,27 @@ def lean_build() -> bool:
 
     Linking compiles every dependency's native code here, by the dependency's own rules, so this
     machine's compiler may warn about code no one here writes: a dependency's job log is shown.
+    Lake keeps what it built for a module or an executable this package no longer has; that is
+    removed first, so no old trace is judged and no old olean replayed.
     """
+    build = LEAN / ".lake" / "build"
+    for f in sorted(p for p in build.rglob("*") if p.is_file()):
+        rel = f.relative_to(build)
+        name = rel.name.partition(".")[0]
+        if rel.parts[0] == "bin":
+            kept = name in EXES
+        elif rel.parts[:2] == ("lib", "lean") or rel.parts[0] == "ir":
+            module = rel.parts[1 if rel.parts[0] == "ir" else 2 : -1]
+            kept = LEAN.joinpath(*module, f"{name}.lean").exists()
+        else:
+            kept = True
+        if not kept:
+            try:
+                f.unlink()
+            except OSError as e:  # windows: open in an editor
+                print(f"cannot remove old output .lake/build/{rel.as_posix()}: {e}")
+                return False
+            print(f"removed .lake/build/{rel.as_posix()}: its module or executable is gone")
     code, out = run(["lake", "build", "--wfail", "--iofail", *ROOTS], LEAN)
     if code != 0:
         return False
@@ -450,15 +471,6 @@ def lean_build() -> bool:
 
 def lean_check() -> bool:
     """Replay every module, library and executables, through the kernel."""
-    built = LEAN / ".lake" / "build" / "lib" / "lean"
-    for olean in sorted(built.rglob("*.olean")):
-        if not (LEAN / olean.relative_to(built)).with_suffix(".lean").exists():
-            try:
-                olean.unlink()
-            except OSError as e:  # windows: open in an editor
-                print(f"cannot remove {olean.name}, whose module is gone: {e}")
-                return False
-            print(f"removed {olean.relative_to(LEAN).as_posix()}: its module is gone")
     return lean_build() and run(["lake", "env", "leanchecker", *ROOTS], LEAN)[0] == 0
 
 
@@ -472,7 +484,7 @@ def lean_axioms() -> bool:
 
 def lean_usage() -> bool:
     ok = True
-    for exe in ("rtp_export", "rtp_vectors", "rtp_conform"):
+    for exe in EXES:
         code, out = run(["lake", "exe", exe], LEAN)
         if code != USAGE_EXIT or "usage:" not in out:
             print(f"{exe}: expected usage and exit 2, got exit {code}")

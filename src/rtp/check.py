@@ -386,8 +386,9 @@ def lean_imports() -> bool:
 def logs(build: Path) -> list[tuple[str, str, str]] | None:
     """What the jobs whose outputs are under a lake build folder logged above trace level.
 
-    Read from their trace files as lake reads them: a number is a stub with no log; an object's
-    log, if present, is a list of entries, each a level and a message. Anything else is unreadable.
+    Read from their trace files as lake reads them: a natural number below 2**64 is a stub with no
+    log; an object's log, missing or null when empty, is a list of entries, each a level and a
+    message. Anything else is unreadable.
     """
     found = []
     for trace in sorted(build.glob("**/*.trace")):
@@ -397,7 +398,13 @@ def logs(build: Path) -> list[tuple[str, str, str]] | None:
         except (OSError, ValueError) as e:
             print(f"{where}: unreadable trace: {e}")
             return None
-        log = [] if type(data) is int else data.get("log", []) if isinstance(data, dict) else None
+        log: object
+        if type(data) is int and 0 <= data < 2**64:  # stub
+            log = []
+        elif isinstance(data, dict):
+            log = [] if data.get("log") is None else data["log"]
+        else:
+            log = None
         if not isinstance(log, list) or not all(
             isinstance(e, dict) and e.get("level") in LEVELS and isinstance(e.get("message"), str)
             for e in log

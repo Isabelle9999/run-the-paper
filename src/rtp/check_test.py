@@ -613,11 +613,12 @@ def trace(path: Path, *log: tuple[str, str]) -> None:
 
 
 def dependency(lean: Path, *log: tuple[str, str]) -> None:
-    """A dependency's job log, next to a stub trace and a trace without a log."""
+    """A dependency's job log, next to a stub trace and traces without a log."""
     build = lean / ".lake" / "packages" / "dep" / ".lake" / "build" / "ir"
     trace(build / "dep.o.trace", *log)
     (build / "stub.trace").write_text("17", encoding="utf-8")  # a hash alone
     (build / "quiet.trace").write_text('{"depHash": "17"}', encoding="utf-8")
+    (build / "null.trace").write_text('{"depHash": "17", "log": null}', encoding="utf-8")
 
 
 OURS = Path(".lake") / "build" / "bin" / "rtp_export.trace"
@@ -748,7 +749,9 @@ def test_lean_build_shows_every_dependency_s_log(
     [
         "[]",
         '"17"',
-        '{"log": null}',
+        "true",
+        "-1",
+        "18446744073709551616",
         '{"log": [{"message": "x"}]}',
         '{"log": [{"level": "loud", "message": "x"}]}',
         '{"log": [{"level": "info", "message": 17}]}',
@@ -757,7 +760,9 @@ def test_lean_build_shows_every_dependency_s_log(
     ids=[
         "a list",
         "a string",
-        "a null log",
+        "a boolean",
+        "a negative stub",
+        "a stub of 2**64",
         "no level",
         "an unknown level",
         "a number message",

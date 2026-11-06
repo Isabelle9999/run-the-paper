@@ -10,6 +10,7 @@ import hashlib
 import http.client
 import importlib.metadata
 import io
+import json
 import os
 import platform
 import re
@@ -29,6 +30,8 @@ from rtp import contract
 ROOT = Path(__file__).resolve().parents[2]
 LEAN = ROOT / "lean"
 ROOTS = ("RunThePaper", "RtpExport", "RtpVectors", "RtpConform")  # lean module roots
+EXES = ("rtp_export", "rtp_vectors", "rtp_conform")  # lean executables
+LEVELS = ("trace", "info", "warning", "error")  # lake log levels
 USAGE_EXIT = 2
 
 
@@ -297,13 +300,25 @@ def licenses() -> bool:
     return code == 0 and not bad
 
 
+LOCAL = re.compile(r"^([A-Za-z0-9][\w.-]*==[^\s+;]+)\+[\w.]+", re.MULTILINE)  # name==1.2+cpu
+
+
 def audit() -> bool:
-    """No known vulnerability in any locked dependency, dev tools included."""
+    """No known vulnerability in any locked dependency, dev tools included.
+
+    Advisories name public versions; a local build (`torch==2.14.1+cpu`) is audited as its
+    public version, which strict mode would otherwise refuse as not found on PyPI.
+    """
     with tempfile.TemporaryDirectory() as tmp:
-        req = str(Path(tmp) / "requirements.txt")
-        export = ["uv", "export", "-q", "--locked", "--all-groups", "--no-emit-project", "-o", req]
-        pip_audit = ["uv", "run", "pip-audit", "--strict", "--disable-pip", "-r", req]
-        return run(export)[0] == 0 and run(pip_audit)[0] == 0
+        req = Path(tmp) / "requirements.txt"
+        export = ["uv", "export", "-q", "--locked", "--all-groups", "--no-emit-project", "-o"]
+        if run([*export, str(req)])[0] != 0:
+            return False
+        text = req.read_text(encoding="utf-8")
+        for line in LOCAL.findall(text):
+            print(f"{line}: a local build, audited as this public version")
+        req.write_text(LOCAL.sub(r"\1", text), encoding="utf-8")
+        return run(["uv", "run", "pip-audit", "--strict", "--disable-pip", "-r", str(req)])[0] == 0
 
 
 def spelling() -> bool:
@@ -369,11 +384,84 @@ def lean_imports() -> bool:
     return not lost
 
 
+def logs(build: Path) -> list[tuple[str, str, str]] | None:
+    """What the jobs whose outputs are under a lake build folder logged above trace level.
+
+    Read from their trace files as lake reads them: a natural number below 2**64 is a stub with no
+    log; an object's log is empty when missing or null, else a list of entries, each an object
+    with a level and a message. Anything else is unreadable.
+    """
+    found = []
+    for trace in sorted(build.glob("**/*.trace")):
+        where = trace.relative_to(LEAN).as_posix()
+        try:
+            data = json.loads(trace.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            print(f"{where}: unreadable trace: {e}")
+            return None
+        log: object
+        if type(data) is int and 0 <= data < 2**64:  # stub
+            log = []
+        elif isinstance(data, dict):
+            log = [] if data.get("log") is None else data["log"]
+        else:
+            log = None
+        if not isinstance(log, list) or not all(
+            isinstance(e, dict) and e.get("level") in LEVELS and isinstance(e.get("message"), str)
+            for e in log
+        ):
+            print(f"{where}: unreadable trace: not a stub or an object with a log of entries")
+            return None
+        found += [(where, e["level"], e["message"]) for e in log if e["level"] != "trace"]
+    return found
+
+
 def lean_build() -> bool:
-    code, out = run(["lake", "build", "--wfail", "--iofail"], LEAN)
-    if code != 0:
+    """The library and the executables in one build, each job's log judged by its owner.
+
+    A warning from any job fails (`--wfail`), as does anything a job of this package logs above
+    trace level. A
+    dependency's info output is shown, not judged: lake logs a compiler's messages at info, and a
+    dependency's native code is compiled here by its own rules with this machine's compiler.
+    Lake keeps what it built for a module or an executable this package no longer has; that is
+    removed first, so their traces are not judged and their oleans not replayed.
+    """
+    build = LEAN / ".lake" / "build"
+    for f in sorted(p for p in build.rglob("*") if p.is_file()):
+        rel = f.relative_to(build)
+        name = rel.name.partition(".")[0]
+        if rel.parts[0] == "bin":
+            kept = name in EXES
+        elif rel.parts[:2] == ("lib", "lean") or rel.parts[0] == "ir":
+            module = rel.parts[1 if rel.parts[0] == "ir" else 2 : -1]
+            kept = LEAN.joinpath(*module, f"{name}.lean").exists()
+        else:
+            kept = True
+        if not kept:
+            try:
+                f.unlink()
+            except OSError as e:  # windows: open in an editor
+                print(f"cannot remove old output .lake/build/{rel.as_posix()}: {e}")
+                return False
+            print(f"removed .lake/build/{rel.as_posix()}: its module or executable is gone")
+    code, out = run(["lake", "build", "--wfail"], LEAN)
+    ours = logs(build)
+    theirs = [logs(p) for p in sorted((LEAN / ".lake" / "packages").glob("*/.lake/build"))]
+    if code != 0 or ours is None or None in theirs:
         return False
-    bad = [line for line in out.splitlines() if "warning:" in line or "PANIC" in line]
+    shown = [e for log in theirs if log for e in log]
+    for where, level, message in shown:
+        print(f"shown, not judged: {where}: {level}: {message}")
+    printed: set[str] = set()  # as lake prints them
+    for _, level, message in ours + shown:
+        first, *rest = message.split("\n")
+        printed |= {f"{level}: {first}", *rest}
+    bad = [f"{where}: {level}: {message}" for where, level, message in ours]
+    bad += [
+        line
+        for line in out.splitlines()
+        if "PANIC" in line or ("warning:" in line and line not in printed)
+    ]
     for line in bad:
         print("forbidden: " + line)
     return not bad
@@ -381,15 +469,6 @@ def lean_build() -> bool:
 
 def lean_check() -> bool:
     """Replay every module, library and executables, through the kernel."""
-    built = LEAN / ".lake" / "build" / "lib" / "lean"
-    for olean in sorted(built.rglob("*.olean")):
-        if not (LEAN / olean.relative_to(built)).with_suffix(".lean").exists():
-            try:
-                olean.unlink()
-            except OSError as e:  # windows: open in an editor
-                print(f"cannot remove {olean.name}, whose module is gone: {e}")
-                return False
-            print(f"removed {olean.relative_to(LEAN).as_posix()}: its module is gone")
     return lean_build() and run(["lake", "env", "leanchecker", *ROOTS], LEAN)[0] == 0
 
 
@@ -403,7 +482,7 @@ def lean_axioms() -> bool:
 
 def lean_usage() -> bool:
     ok = True
-    for exe in ("rtp_export", "rtp_vectors", "rtp_conform"):
+    for exe in EXES:
         code, out = run(["lake", "exe", exe], LEAN)
         if code != USAGE_EXIT or "usage:" not in out:
             print(f"{exe}: expected usage and exit 2, got exit {code}")

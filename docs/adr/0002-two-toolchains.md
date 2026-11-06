@@ -28,6 +28,9 @@ and glues the artifacts together. No Node, no TypeScript.
 - One check command, `uv run check`, runs both toolchains' gates.
 - Lean never imports Python output as trusted: a captured graph is data
   the Lean side validates and evaluates.
+- Lean builds on Linux only: the typed-tensor library does not support
+  native Windows (its C kernel is compiled with a compiler named `cc`), so
+  CI's Windows job runs every gate that does not build Lean.
 - CI runs mutation testing on Linux only; `uv run check` runs it on any
   machine, Windows included, so the tool must not need `fork`: cosmic-ray,
   whose local distributor runs on both.

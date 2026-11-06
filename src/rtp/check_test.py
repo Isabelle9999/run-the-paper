@@ -2,12 +2,14 @@ import hashlib
 import http.client
 import importlib.metadata
 import io
+import json
 import os
 import platform
 import shutil
 import subprocess
 import sys
 import tarfile
+import tomllib
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -96,9 +98,11 @@ def test_main_runs_the_named_gates_or_skips_them(
     assert "usage: uv run check [--skip] [a|b|c]" in capsys.readouterr().out
 
 
-def test_command_gates_follow_the_exit_code(monkeypatch: pytest.MonkeyPatch) -> None:
-    simple = [check.lock, check.lint, check.types, check.tests, check.spelling]
-    simple += [check.audit, check.lean_axioms]
+def test_command_gates_follow_the_exit_code(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)  # no trace of this machine's build
+    simple = [check.lock, check.lint, check.types, check.tests, check.spelling, check.lean_axioms]
     monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (0, ""))
     assert all(gate() for gate in simple)
     monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (1, ""))
@@ -213,6 +217,8 @@ def test_audit_and_workflows_run_their_tools(
 
     def record(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
         commands.append(cmd)
+        if cmd[1] == "export":
+            Path(cmd[-1]).write_text("pydantic==2.14.1\n", encoding="utf-8")
         return (codes.pop(0) if codes else 0), ""
 
     monkeypatch.setattr(check, "run", record)
@@ -246,6 +252,45 @@ def test_audit_and_workflows_run_their_tools(
     monkeypatch.setattr(check, "tool", lambda _name: None)
     assert check.workflows() is False
     assert commands == []
+
+
+def test_audit_reads_a_local_build_as_its_public_version(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exported = (
+        'torch==2.14.1+cpu ; sys_platform == "linux" \\\n'
+        "    --hash=sha256:00\n"
+        "torchvision==0.29.1+cpu.cxx11 \\\n"
+        "    --hash=sha256:01\n"
+        "pydantic==2.14.1 \\\n"
+        "    --hash=sha256:11\n"
+        "    # via rtp+extra\n"
+    )
+    audited: list[str] = []
+    codes: list[int] = []
+
+    def fake(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
+        if cmd[1] == "export":
+            Path(cmd[-1]).write_text(exported, encoding="utf-8")
+        else:
+            audited.append(Path(cmd[-1]).read_text(encoding="utf-8"))
+        return (codes.pop(0) if codes else 0), ""
+
+    monkeypatch.setattr(check, "run", fake)
+    assert check.audit() is True
+    assert audited == [
+        exported.replace("2.14.1+cpu", "2.14.1").replace("0.29.1+cpu.cxx11", "0.29.1")
+    ]
+    out = capsys.readouterr().out
+    assert "torch==2.14.1: a local build, audited as this public version" in out
+    assert "torchvision==0.29.1: a local build" in out
+    assert "pydantic" not in out
+    codes[:] = [0, 1]
+    assert check.audit() is False
+    audited.clear()
+    codes[:] = [1]
+    assert check.audit() is False
+    assert audited == []
 
 
 def test_secrets_scans_the_history_then_the_files_git_would_commit(
@@ -493,65 +538,296 @@ def test_header_imports_follows_lean_comments_across_lines() -> None:
     assert check.header_imports("/- never closed\nimport A\n") == []
 
 
-def test_lean_check_drops_outputs_of_deleted_modules(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_lean_build_drops_outputs_of_removed_modules_and_executables(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(check, "LEAN", tmp_path)
-    built = tmp_path / ".lake" / "build" / "lib" / "lean"
-    (built / "RunThePaper").mkdir(parents=True)
+    (tmp_path / "RunThePaper").mkdir()
     (tmp_path / "RunThePaper.lean").write_text("", encoding="utf-8")
-    (built / "RunThePaper.olean").write_bytes(b"kept")
-    (built / "RunThePaper" / "Gone.olean").write_bytes(b"stale")
-    commands: list[list[str]] = []
+    (tmp_path / "RunThePaper" / "Kept.lean").write_text("", encoding="utf-8")
+    build = tmp_path / ".lake" / "build"
+    kept = [
+        "lib/lean/RunThePaper.olean",
+        "lib/lean/RunThePaper/Kept.olean",
+        "ir/RunThePaper/Kept.c.o.export.trace",
+        "bin/rtp_export",
+        "bin/rtp_export.trace",
+        "lib/libx.a",
+    ]
+    gone = [
+        "lib/lean/RunThePaper/Gone.olean",
+        "lib/lean/RunThePaper/Gone.ilean.hash",
+        "lib/lean/Gone.trace",
+        "ir/RunThePaper/Gone.c",
+        "ir/RunThePaper/Gone.c.o.export.trace",
+        "bin/old",
+        "bin/old.trace",
+    ]
+    for rel in kept + gone:
+        (build / rel).parent.mkdir(parents=True, exist_ok=True)
+        (build / rel).write_text("{}", encoding="utf-8")
+    trace(build / "lib/lean/Gone.trace", ("warning", "Gone.lean:1:0: old"))
+    trace(build / "bin/old.trace", ("info", "stderr:\nld: old"))
+    monkeypatch.setattr(check, "run", lake((0, ""), []))
+    assert check.lean_build() is True
+    assert [rel for rel in kept + gone if (build / rel).exists()] == kept
+    out = capsys.readouterr().out
+    assert "removed .lake/build/bin/old.trace: its module or executable is gone" in out
 
-    def record(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
-        commands.append(cmd)
-        return 0, ""
 
-    monkeypatch.setattr(check, "run", record)
-    assert check.lean_check() is True
-    assert (built / "RunThePaper.olean").exists()
-    assert not (built / "RunThePaper" / "Gone.olean").exists()
-    assert commands[0][:2] == ["lake", "build"]
-    assert commands[1] == ["lake", "env", "leanchecker", *check.ROOTS]
-    monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (1, ""))
-    assert check.lean_check() is False
-
-
-def test_lean_check_stops_when_a_stale_output_is_locked(
+def test_lean_build_stops_when_an_old_output_is_locked(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(check, "LEAN", tmp_path)
     built = tmp_path / ".lake" / "build" / "lib" / "lean"
     built.mkdir(parents=True)
     (built / "Gone.olean").write_bytes(b"stale")
+    seen: list[list[str]] = []
 
     def locked(_self: Path, _missing_ok: bool = False) -> None:
         raise PermissionError("in use")
 
     monkeypatch.setattr(Path, "unlink", locked)
+    monkeypatch.setattr(check, "run", lake((0, ""), seen))
+    assert check.lean_build() is False
+    assert "cannot remove old output .lake/build/lib/lean/Gone.olean" in capsys.readouterr().out
+    assert seen == []
+
+
+def test_lean_check_replays_every_root_after_the_build(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)
+    seen: list[list[str]] = []
+    monkeypatch.setattr(check, "run", lake((0, ""), seen))
+    assert check.lean_check() is True
+    assert seen[-1] == ["lake", "env", "leanchecker", *check.ROOTS]
+    seen.clear()
+    monkeypatch.setattr(check, "run", lake((1, ""), seen))
     assert check.lean_check() is False
-    assert "cannot remove Gone.olean" in capsys.readouterr().out
+    assert not any("leanchecker" in cmd for cmd in seen)
 
 
-def test_lean_build_rejects_warnings(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_lean_build_rejects_warnings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)
     monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (0, "x.lean:1:0: warning: unused\n"))
     assert check.lean_build() is False
 
 
-def test_lean_build_fails_on_a_nonzero_exit(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_lean_build_fails_on_a_nonzero_exit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)
     monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (1, "error: build failed\n"))
     assert check.lean_build() is False
 
 
-def test_lean_build_passes_a_clean_log(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_lean_build_passes_a_clean_log(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)
     monkeypatch.setattr(
         check, "run", lambda _cmd, _cwd=None: (0, "Build completed successfully.\n")
     )
     assert check.lean_build() is True
 
 
-def test_lean_axioms_audits_every_root_and_reports_each(monkeypatch: pytest.MonkeyPatch) -> None:
+def trace(path: Path, *log: tuple[str, str]) -> None:
+    """A job's trace file, as lake writes it: the command at trace level, then what it logged."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    entries = [{"message": "cc -c x.c", "level": "trace"}]
+    entries += [{"message": message, "level": level} for level, message in log]
+    path.write_text(json.dumps({"log": entries}), encoding="utf-8")
+
+
+def dependency(lean: Path, *log: tuple[str, str]) -> None:
+    """A dependency's job log, next to a stub trace and traces without a log."""
+    build = lean / ".lake" / "packages" / "dep" / ".lake" / "build" / "ir"
+    trace(build / "dep.o.trace", *log)
+    (build / "stub.trace").write_text("17", encoding="utf-8")  # a hash alone
+    (build / "quiet.trace").write_text('{"depHash": "17"}', encoding="utf-8")
+    (build / "null.trace").write_text('{"depHash": "17", "log": null}', encoding="utf-8")
+
+
+OURS = Path(".lake") / "build" / "bin" / "rtp_export.trace"
+C_WARNING = "stderr:\ndep.c: In function 'f':\ndep.c:3:9: warning: discards 'const' qualifier"
+LINKED = "info: stderr:\ndep.c: In function 'f':\ndep.c:3:9: warning: discards 'const' qualifier\n"
+
+
+def lake(result: tuple[int, str], seen: list[list[str]]) -> object:
+    def run(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
+        seen.append(cmd)
+        return result
+
+    return run
+
+
+def test_lean_build_shows_a_dependency_log_without_judging_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)
+    trace(tmp_path / OURS)
+    dependency(tmp_path, ("info", C_WARNING), ("info", "Dep.lean:1:0: a note"))
+    seen: list[list[str]] = []
+    out = LINKED + "info: Dep.lean:1:0: a note\nBuild completed successfully.\n"
+    monkeypatch.setattr(check, "run", lake((0, out), seen))
+    assert check.lean_build() is True
+    assert seen == [["lake", "build", "--wfail"]]
+    out = capsys.readouterr().out
+    where = ".lake/packages/dep/.lake/build/ir/dep.o.trace"
+    assert f"shown, not judged: {where}: info: {C_WARNING}\n" in out
+    assert f"shown, not judged: {where}: info: Dep.lean:1:0: a note\n" in out
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        (1, LINKED + "error: Dep.lean:1:0: unknown\n"),
+        (0, LINKED + "PANIC at Rtp.lean:1:0\n"),
+        (0, LINKED + "Rtp.c:1:1: warning: ours\n"),
+        (0, LINKED + "warning: manifest out of date\n"),
+        (0, LINKED + "info: PANIC at dep.c:3:9\n"),
+    ],
+    ids=[
+        "the build fails",
+        "a panic",
+        "a line no job logged warns",
+        "lake warns",
+        "a dependency panics",
+    ],
+)
+def test_lean_build_judges_every_line_but_a_dependency_s_job_log(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, result: tuple[int, str]
+) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)
+    dependency(tmp_path, ("info", C_WARNING), ("info", "PANIC at dep.c:3:9"))
+    seen: list[list[str]] = []
+    monkeypatch.setattr(check, "run", lake(result, seen))
+    assert check.lean_build() is False
+    assert seen == [["lake", "build", "--wfail"]]
+
+
+@pytest.mark.parametrize(
+    ("job", "level", "message"),
+    [
+        (OURS, "info", "stderr:\n/usr/bin/ld: skipping incompatible libx.so"),
+        (Path(".lake/build/lib/lean/RunThePaper.trace"), "warning", "RunThePaper.lean:2:0: old"),
+        (Path(".lake/build/ir/RunThePaper.c.o.export.trace"), "error", "cc failed"),
+    ],
+    ids=["link output", "module warning", "object error"],
+)
+@pytest.mark.parametrize("twin", [False, True], ids=["alone", "a dependency logged it too"])
+def test_lean_build_fails_on_anything_a_job_of_this_package_logged(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    job: Path,
+    level: str,
+    message: str,
+    twin: bool,
+) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)
+    (tmp_path / "RunThePaper.lean").write_text("", encoding="utf-8")
+    trace(tmp_path / job, (level, message))
+    if twin:
+        dependency(tmp_path, (level, message))
+    first = message.partition("\n")[0]
+    monkeypatch.setattr(check, "run", lake((0, f"{level}: {first}\n"), []))
+    assert check.lean_build() is False
+    out = capsys.readouterr().out
+    assert f"forbidden: {job.as_posix()}: {level}: {message}\n" in out
+    assert out.count("forbidden: ") == 1
+
+
+@pytest.mark.parametrize("where", [OURS, Path(".lake/packages/dep/.lake/build/dep.o.trace")])
+def test_lean_build_fails_on_an_unreadable_trace(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    where: Path,
+) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)
+    (tmp_path / where).parent.mkdir(parents=True)
+    (tmp_path / where).write_text('{"log": [', encoding="utf-8")  # cut short
+    monkeypatch.setattr(check, "run", lake((0, ""), []))
+    assert check.lean_build() is False
+    assert f"{where.as_posix()}: unreadable trace: " in capsys.readouterr().out
+
+
+def test_lean_build_shows_every_dependency_s_log(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)
+    for name in ("one", "two"):
+        build = tmp_path / ".lake" / "packages" / name / ".lake" / "build"
+        trace(build / "c.o.trace", ("info", C_WARNING))
+    monkeypatch.setattr(check, "run", lake((0, LINKED + LINKED), []))
+    assert check.lean_build() is True
+    out = capsys.readouterr().out
+    for name in ("one", "two"):
+        where = f".lake/packages/{name}/.lake/build/c.o.trace"
+        assert f"shown, not judged: {where}: info: {C_WARNING}\n" in out
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "[]",
+        '"17"',
+        "true",
+        "-1",
+        "18446744073709551616",
+        '{"log": [{"message": "x"}]}',
+        '{"log": [{"level": "loud", "message": "x"}]}',
+        '{"log": [{"level": "info", "message": 17}]}',
+        '{"log": false}',
+        '{"log": [17]}',
+        None,
+    ],
+    ids=[
+        "a list",
+        "a string",
+        "a boolean",
+        "a negative stub",
+        "a stub of 2**64",
+        "no level",
+        "an unknown level",
+        "a number message",
+        "a false log",
+        "an entry that is not an object",
+        "a folder",
+    ],
+)
+def test_lean_build_fails_on_a_trace_lake_would_not_read(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    content: str | None,
+) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)
+    dependency(tmp_path, ("info", C_WARNING))
+    bad = tmp_path / ".lake" / "packages" / "two" / ".lake" / "build" / "x.trace"
+    if content is None:
+        bad.mkdir(parents=True)  # unreadable as a file
+    else:
+        bad.parent.mkdir(parents=True)
+        bad.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(check, "run", lake((0, LINKED), []))
+    assert check.lean_build() is False
+    assert ".lake/packages/two/.lake/build/x.trace: unreadable trace: " in capsys.readouterr().out
+
+
+def test_roots_are_the_library_and_the_executables_of_the_lakefile() -> None:
+    config = tomllib.loads((check.LEAN / "lakefile.toml").read_text(encoding="utf-8"))
+    roots = [lib["name"] for lib in config["lean_lib"]] + [
+        exe["root"] for exe in config["lean_exe"]
+    ]
+    assert sorted(check.ROOTS) == sorted(roots)
+    assert sorted(check.EXES) == sorted(exe["name"] for exe in config["lean_exe"])
+
+
+def test_lean_axioms_audits_every_root_and_reports_each(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)
     seen: list[list[str]] = []
 
     def fake(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:

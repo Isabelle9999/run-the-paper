@@ -44,11 +44,11 @@ stops at the first failure:
 | `policy` | trailing whitespace, a missing final newline, a conflict marker, an open-question marker, a heading not written `## Title`, a file over 500 kB, anything tracked under `private/`, a dependency not pinned with `==`, a `.gitattributes` without `* text=auto eol=lf`, a commit since the base branch that is not one line `area: what changed` (not checked, with a notice, when no base branch exists) |
 | `secrets` | a credential in any commit of the history or in a file about to be committed, found by gitleaks |
 | `licenses` | a runtime dependency without an allowed SPDX license |
-| `audit` | a known vulnerability in any locked dependency, found by pip-audit |
+| `audit` | a known vulnerability in any locked dependency, found by pip-audit; a local build such as `torch==2.14.1+cpu` is audited as its public version |
 | `spelling` | a typo found by typos |
 | `workflows` | an actionlint or ShellCheck finding in `.github/workflows` (ShellCheck comes with the dev dependencies), or a zizmor finding in `.github`: template injection, persisted credentials, excessive permissions, an action not pinned to a commit; with `GH_TOKEN` set, also zizmor's online audits (known-vulnerable or impostor action commits) |
 | `lean-imports` | a module the library root never imports, so never builds |
-| `lean-build` | a Lean error or warning, deprecations included |
+| `lean-build` | a failed build; a warning from any job, deprecations included; anything a job of this package logs; a `PANIC`, or a warning no job logged; a trace lake would not read; a dependency's info output, such as compiler messages about its native code, is shown, not judged |
 | `lean-check` | a declaration the kernel rejects when every module, library and executables, is replayed |
 | `lean-axioms` | a declaration of the library or an executable depending on an axiom other than `propext`, `Classical.choice` and `Quot.sound` |
 | `lean-usage` | an executable that does not print its usage and exit 2 |
@@ -61,11 +61,14 @@ They are pinned for x86-64 Linux and 64-bit Windows only; on any other
 platform the `secrets` and `workflows` gates fail and name the platform.
 
 Every check CI runs is a gate, so `uv run check` on a machine runs what CI
-runs. CI runs it on Linux and Windows (mutation on Linux only); on Linux the
-`workflows` gate runs in a step of its own, the only one given `GH_TOKEN`,
-for zizmor's online audits. Before the check, CI installs uv at the version
-`pyproject.toml` requires and Lean through elan at a pinned release checked
-against its SHA-256; it runs nothing but `uv run check`. Dependabot proposes grouped updates weekly, a
+runs. CI runs it on Linux and Windows. Mutation and the four gates that
+build Lean (`lean-build`, `lean-check`, `lean-axioms`, `lean-usage`) run on
+Linux only: the typed-tensor library the specs build on does not support
+native Windows. On Linux the `workflows` gate runs in a step of its own, the
+only one given `GH_TOKEN`, for zizmor's online audits. Before the check, CI
+installs uv at the version `pyproject.toml` requires and, on Linux, Lean
+through elan at a pinned release checked against its SHA-256; it runs
+nothing but `uv run check`. Dependabot proposes grouped updates weekly, a
 week after each release.
 
 ## License

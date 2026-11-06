@@ -22,3 +22,13 @@ root = "RtpConform"
 name = "axiomAudit"
 git = "https://github.com/leanprover-community/axiom-audit"
 rev = "46024e005996495c65ef609368e11ab39c4222e3"
+
+[[require]]
+name = "TorchLean"
+git = "https://github.com/lean-dojo/TorchLean"
+rev = "2d148d85839d97b02b06e8e02be61e3d57be3ad7"
+
+[[require]]
+name = "floatlib"
+git = "https://github.com/lean-dojo/FloatLib"
+rev = "50262d4c263b2d12ecc2e30a959706db92d213da"

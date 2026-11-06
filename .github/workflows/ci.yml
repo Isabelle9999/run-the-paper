@@ -49,20 +49,6 @@ jobs:
           "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
           "$HOME/.elan/bin/elan" toolchain install "$(cat lean/lean-toolchain)"
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - name: elan at a pinned release, then the toolchain lean/lean-toolchain names
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $archive = Join-Path $env:RUNNER_TEMP elan.zip
-          Invoke-WebRequest -Uri https://github.com/leanprover/elan/releases/download/v4.2.4/elan-x86_64-pc-windows-msvc.zip -OutFile $archive
-          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne "fad2e980a191c15884cc1d80d170ffc5fa84f3774541020145b66d1a644c6111") { throw "elan.zip does not match its pinned sha-256" }
-          Expand-Archive $archive -DestinationPath $env:RUNNER_TEMP
-          & (Join-Path $env:RUNNER_TEMP elan-init.exe) -y --no-modify-path --default-toolchain none
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $bin = Join-Path $HOME .elan bin
-          & (Join-Path $bin elan.exe) toolchain install (Get-Content lean/lean-toolchain)
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
       - run: uv sync --locked
       - name: every gate but workflows
         if: runner.os == 'Linux'
@@ -72,6 +58,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: uv run check workflows
-      - name: every gate but mutation, which runs on Linux
+      - name: every gate but mutation and the four that build Lean, which run on Linux
         if: runner.os == 'Windows'
-        run: uv run check --skip mutation
+        run: uv run check --skip lean-build lean-check lean-axioms lean-usage mutation

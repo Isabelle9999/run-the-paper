@@ -11,17 +11,38 @@ licenses. Adapted material carries its notice here as well.
 ## Lean dependencies
 
 - axiom-audit, Apache-2.0.
+- TorchLean, MIT, Copyright (c) 2026 TorchLean.
+- FloatLib, MIT, Copyright (c) 2026 FloatLib.
+- Required by those two, at the revisions `lean/lake-manifest.json` locks: Mathlib,
+  Batteries, Aesop, Qq, ProofWidgets, importGraph, LeanSearchClient, plausible,
+  doc-gen4 and BibtexQuery, Apache-2.0; UnicodeBasic, Apache-2.0, whose C tables and
+  data files are under the Unicode license, Copyright © 1991-2023 Unicode, Inc.; Cli,
+  MIT, Copyright (c) 2021 mhuisi; MD4Lean, MIT, Copyright (c) 2024 Jz Pan, which
+  bundles MD4C, MIT, Copyright © 2016-2024 Martin Mitáš; leansqlite, Apache-2.0, which
+  bundles the SQLite 3.51.1 source, public domain. On Linux the executables link
+  leansqlite's C code, SQLite included; UnicodeBasic's C code is linked into every
+  executable only on Windows, where this package does not build.
 
 Each Lean dependency added later is listed here with its license and
 copyright notice as its source states them.
 
 ## Python dependencies
 
-- pydantic and pydantic-core, MIT.
+- pydantic and pydantic-core, MIT; the packages they need: annotated-types and
+  typing-inspection, MIT; typing-extensions, PSF-2.0.
 - ruff, MIT. mypy, MIT. pytest, MIT. pytest-cov, MIT. coverage, Apache-2.0.
 - cosmic-ray, MIT. typos, MIT or Apache-2.0. hypothesis, MPL-2.0. jsonschema and
   its type stubs, MIT and Apache-2.0. zizmor, MIT. pip-audit, Apache-2.0.
   shellcheck-py, MIT, which ships ShellCheck, GPL-3.0.
+- In the non-default `capture` group: torch, from PyTorch's CPU index, whose
+  package states Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND
+  BSD-3-Clause AND BSL-1.0 AND MIT; the packages it needs: sympy and mpmath, BSD;
+  networkx, jinja2, markupsafe and fsspec, BSD-3-Clause; setuptools and filelock,
+  MIT; typing-extensions, PSF-2.0.
+
+## Tools the language-server configuration runs
+
+- lean-lsp-mcp, MIT, run through uvx at the version `.mcp.json` pins.
 
 ## Tools the check command downloads
 

@@ -28,6 +28,17 @@ dev = [
     "types-jsonschema==4.26.0.20261006",
     "zizmor==1.30.1",
 ]
+capture = [
+    "torch==2.14.1",
+]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [build-system]
 requires = ["uv_build>=0.8.17,<1.0"]
@@ -55,6 +66,7 @@ ignore = ["PLR09", "PLR2004", "TRY003"]
 "*_test.py" = ["S101", "S603", "S607", "T201"]
 "src/rtp/check.py" = ["S603", "S607", "T201"]
 "src/rtp/cli.py" = ["T201"]
+"spikes/*.py" = ["S101", "S603", "S607", "T201"]
 
 [tool.mypy]
 strict = true

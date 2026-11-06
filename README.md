@@ -48,7 +48,7 @@ stops at the first failure:
 | `spelling` | a typo found by typos |
 | `workflows` | an actionlint or ShellCheck finding in `.github/workflows` (ShellCheck comes with the dev dependencies), or a zizmor finding in `.github`: template injection, persisted credentials, excessive permissions, an action not pinned to a commit; with `GH_TOKEN` set, also zizmor's online audits (known-vulnerable or impostor action commits) |
 | `lean-imports` | a module the library root never imports, so never builds |
-| `lean-build` | a warning from any job, deprecations included; anything a job of this package logs; a `PANIC`, or a warning no job logged; a dependency's info output, such as compiler messages about its native code, is shown, not judged |
+| `lean-build` | a failed build; a warning from any job, deprecations included; anything a job of this package logs; a `PANIC`, or a warning no job logged; a trace lake would not read; a dependency's info output, such as compiler messages about its native code, is shown, not judged |
 | `lean-check` | a declaration the kernel rejects when every module, library and executables, is replayed |
 | `lean-axioms` | a declaration of the library or an executable depending on an axiom other than `propext`, `Classical.choice` and `Quot.sound` |
 | `lean-usage` | an executable that does not print its usage and exit 2 |

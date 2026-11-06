@@ -204,10 +204,10 @@ sound, only less sharp.
   processed, such as deprecated-module imports, so `uv run check` and CI
   build the library and the executables once with `--wfail`: a warning
   from any job fails, deprecations included, as does any `PANIC` line and
-  any `warning:` line no job logged. Anything a job of this package logs,
-  at any level, fails (read from its trace file). A dependency's info
-  output, what this machine's compiler prints about the native code it
-  builds, is shown, not judged (the fix belongs to the dependency).
+  any `warning:` line no job logged. Anything a job of this package logs
+  above trace level fails (read from its trace file). A dependency's info
+  output, such as what this machine's compiler prints about the native code
+  it builds, is shown, not judged (the fix belongs to the dependency).
 - Every function is total; `partial` is not used.
 - Every property theorem is followed by `#guard_msgs in #print axioms
   <name>` with the expected axiom list in the guard.

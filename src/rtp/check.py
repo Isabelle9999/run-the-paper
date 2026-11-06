@@ -388,8 +388,8 @@ def logs(build: Path) -> list[tuple[str, str, str]] | None:
     """What the jobs whose outputs are under a lake build folder logged above trace level.
 
     Read from their trace files as lake reads them: a natural number below 2**64 is a stub with no
-    log; an object's log, missing or null when empty, is a list of entries, each a level and a
-    message. Anything else is unreadable.
+    log; an object's log is empty when missing or null, else a list of entries, each an object
+    with a level and a message. Anything else is unreadable.
     """
     found = []
     for trace in sorted(build.glob("**/*.trace")):
@@ -419,11 +419,12 @@ def logs(build: Path) -> list[tuple[str, str, str]] | None:
 def lean_build() -> bool:
     """The library and the executables in one build, each job's log judged by its owner.
 
-    A warning from any job fails (`--wfail`), as does anything a job of this package logs. A
+    A warning from any job fails (`--wfail`), as does anything a job of this package logs above
+    trace level. A
     dependency's info output is shown, not judged: lake logs a compiler's messages at info, and a
     dependency's native code is compiled here by its own rules with this machine's compiler.
     Lake keeps what it built for a module or an executable this package no longer has; that is
-    removed first, so no old trace is judged and no old olean replayed.
+    removed first, so their traces are not judged and their oleans not replayed.
     """
     build = LEAN / ".lake" / "build"
     for f in sorted(p for p in build.rglob("*") if p.is_file()):

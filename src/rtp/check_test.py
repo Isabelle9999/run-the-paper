@@ -778,6 +778,8 @@ def test_lean_build_shows_every_dependency_s_log(
         '{"log": [{"message": "x"}]}',
         '{"log": [{"level": "loud", "message": "x"}]}',
         '{"log": [{"level": "info", "message": 17}]}',
+        '{"log": false}',
+        '{"log": [17]}',
         None,
     ],
     ids=[
@@ -789,6 +791,8 @@ def test_lean_build_shows_every_dependency_s_log(
         "no level",
         "an unknown level",
         "a number message",
+        "a false log",
+        "an entry that is not an object",
         "a folder",
     ],
 )

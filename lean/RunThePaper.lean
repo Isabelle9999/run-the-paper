@@ -1,5 +1,9 @@
 import RunThePaper.Usage
 import RunThePaper.Artifact.Records
 import RunThePaper.Artifact.Extension
+import RunThePaper.Artifact.Sha256
+import RunThePaper.Artifact.Commands
 import RunThePaper.Checks.Records
 import RunThePaper.Checks.Extension
+import RunThePaper.Checks.Sha256
+import RunThePaper.Checks.Commands

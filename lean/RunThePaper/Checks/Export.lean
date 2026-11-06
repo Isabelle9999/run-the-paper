@@ -1,0 +1,59 @@
+import RunThePaper.Artifact.Export
+import RunThePaper.Checks.Commands
+
+/-!
+# Checks of the exporter
+
+The fixture of `Checks/Commands.lean` exports to the `Spec` pinned below; the tensor type the
+exporter names is the one the commands check; a definition the exporter cannot describe is
+refused with its reason; and the entry, manifest and project readers take what they are given.
+-/
+
+open Lean RunThePaper.Artifact
+
+#guard tensorName == ``TorchLean.Tensor
+
+/-- the fixture as `specs.json` would list it -/
+def checksEntry : SpecEntry where
+  id := "rtp:fixture"
+  family := "fixture"
+  title := "A fixture"
+  module := `RunThePaper.Checks.Commands
+  declaration := ``RunThePaper.Checks.fixture
+  papers := Json.arr #[]
+
+/-- version pins to export with -/
+def checksVersions : Versions := ⟨"l", "t", "f", "0.0.0"⟩
+
+/-- info: {"clauses":[{"evidence":"ambiguous","id":"rtp:fixture:c1","kind":"equation","lean":"fixture","source":{"locator":"eq. 1","quoteHash":"93048ab71606dfba0786017c76c8753972e3ff4ddec8e7e40b244e8196dd5ffe"},"text":"the input passes through","variants":["rtp:fixture:v:scale"]},{"evidence":"unresolved","id":"rtp:fixture:c2","kind":"step","lean":null,"source":{"locator":"sec. 2","quoteHash":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},"text":"nothing settles the clip","variants":[]}],"family":"fixture","id":"rtp:fixture","lean":{"axioms":["Classical.choice","Quot.sound","propext"],"declaration":"RunThePaper.Checks.fixture","module":"RunThePaper.Checks.Commands"},"papers":[],"properties":[{"axioms":["Classical.choice","Quot.sound","propext"],"id":"rtp:fixture:p1","lean":"RunThePaper.Checks.fixture_eq","statement":"the fixture is the identity","status":"proved"},{"axioms":[],"id":"rtp:fixture:p2","lean":null,"statement":"the fixture is monotone","status":"stated"},{"axioms":["Classical.choice","Quot.sound","propext"],"id":"rtp:fixture:p3","lean":"RunThePaper.Checks.keep_eq","statement":"its step keeps the input","status":"proved"}],"schemaVersion":"1.0.0","signature":{"inputs":[{"name":"x","role":"input","shape":["g"]}],"outputs":[{"name":"out","role":"output","shape":["g"]}],"parameters":[]},"title":"A fixture","variants":[{"default":"false","id":"rtp:fixture:v:scale","options":["false","true"],"reason":"ambiguous"},{"default":null,"id":"rtp:fixture:v:clip","options":["none","some"],"reason":"stated"}],"versions":{"floatlib":"f","lean":"l","rtp":"0.0.0","torchlean":"t"}} -/
+#guard_msgs in run_meta logInfo (← specJson checksEntry checksVersions).compress
+
+/-- error: argument n of RunThePaper.Checks.plain is neither a tensor nor a structure of variants -/
+#guard_msgs in
+run_meta logInfo (← specJson { checksEntry with declaration := ``RunThePaper.Checks.plain } checksVersions).compress
+
+/-- error: RunThePaper.Checks.none is not a definition of RunThePaper.Checks.Commands -/
+#guard_msgs in
+run_meta logInfo (← specJson { checksEntry with declaration := `RunThePaper.Checks.none } checksVersions).compress
+
+/-- info: Except.ok (some (`M.N, `M.f)) -/
+#guard_msgs in
+#eval (findEntry "[{\"id\": \"rtp:a\", \"family\": \"a\", \"title\": \"A\", \"module\": \"M.N\", \"declaration\": \"M.f\", \"papers\": []}]" "rtp:a").map (·.map fun e => (e.module, e.declaration))
+
+/-- info: Except.ok false -/
+#guard_msgs in #eval (findEntry "[]" "rtp:a").map (·.isSome)
+
+/-- info: Except.error "String expected" -/
+#guard_msgs in #eval findEntry "[{\"id\": \"rtp:a\"}]" "rtp:a" |>.map (·.isSome)
+
+/-- info: Except.ok "abc" -/
+#guard_msgs in #eval locked (Json.parse "{\"packages\": [{\"name\": \"x\", \"rev\": \"abc\"}]}" |>.toOption |>.get!) "x"
+
+/-- info: Except.error "the manifest locks no package x" -/
+#guard_msgs in #eval locked (Json.parse "{\"packages\": []}" |>.toOption |>.get!) "x"
+
+/-- info: Except.ok "0.1.0" -/
+#guard_msgs in #eval projectVersion "[tool]\nversion = \"9\"\n[project]\nname = \"rtp\"\nversion = \"0.1.0\"\n"
+
+/-- info: Except.error "pyproject.toml has no version in [project]" -/
+#guard_msgs in #eval projectVersion "[project]\nversion = \"0.1.0\"  # pinned\n"

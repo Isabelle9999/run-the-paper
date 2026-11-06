@@ -9,6 +9,7 @@ name = "RunThePaper"
 [[lean_exe]]
 name = "rtp_export"
 root = "RtpExport"
+supportInterpreter = true
 
 [[lean_exe]]
 name = "rtp_vectors"

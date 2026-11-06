@@ -202,12 +202,12 @@ sound, only less sharp.
 - `warningAsError` and `autoImplicit false` are set in the lakefile.
   `warningAsError` does not cover warnings emitted while the header is
   processed, such as deprecated-module imports, so `uv run check` and CI
-  build every module with `--wfail --iofail` and fail on any `warning:` or
-  `PANIC` line in the build log; deprecations included. Linking the
-  executables then compiles every dependency's native code with this
-  machine's compiler: anything a job of this package logs fails, as does
-  any `PANIC` and any warning no job logged; a dependency's own job log is
-  shown, not judged (the fix belongs to the dependency).
+  build the library and the executables once with `--wfail`: a warning
+  from any job fails, deprecations included, as does any `PANIC` line and
+  any `warning:` line no job logged. Anything a job of this package logs,
+  at any level, fails (read from its trace file). A dependency's info
+  output, what this machine's compiler prints about the native code it
+  builds, is shown, not judged (the fix belongs to the dependency).
 - Every function is total; `partial` is not used.
 - Every property theorem is followed by `#guard_msgs in #print axioms
   <name>` with the expected axiom list in the guard.

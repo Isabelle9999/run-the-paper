@@ -568,7 +568,7 @@ def test_lean_build_drops_outputs_of_removed_modules_and_executables(
         (build / rel).write_text("{}", encoding="utf-8")
     trace(build / "lib/lean/Gone.trace", ("warning", "Gone.lean:1:0: old"))
     trace(build / "bin/old.trace", ("info", "stderr:\nld: old"))
-    monkeypatch.setattr(check, "run", builds((0, ""), (0, ""), []))
+    monkeypatch.setattr(check, "run", lake((0, ""), []))
     assert check.lean_build() is True
     assert [rel for rel in kept + gone if (build / rel).exists()] == kept
     out = capsys.readouterr().out
@@ -588,7 +588,7 @@ def test_lean_build_stops_when_an_old_output_is_locked(
         raise PermissionError("in use")
 
     monkeypatch.setattr(Path, "unlink", locked)
-    monkeypatch.setattr(check, "run", builds((0, ""), (0, ""), seen))
+    monkeypatch.setattr(check, "run", lake((0, ""), seen))
     assert check.lean_build() is False
     assert "cannot remove old output .lake/build/lib/lean/Gone.olean" in capsys.readouterr().out
     assert seen == []
@@ -599,11 +599,11 @@ def test_lean_check_replays_every_root_after_the_build(
 ) -> None:
     monkeypatch.setattr(check, "LEAN", tmp_path)
     seen: list[list[str]] = []
-    monkeypatch.setattr(check, "run", builds((0, ""), (0, ""), seen))
+    monkeypatch.setattr(check, "run", lake((0, ""), seen))
     assert check.lean_check() is True
     assert seen[-1] == ["lake", "env", "leanchecker", *check.ROOTS]
     seen.clear()
-    monkeypatch.setattr(check, "run", builds((1, ""), (0, ""), seen))
+    monkeypatch.setattr(check, "run", lake((1, ""), seen))
     assert check.lean_check() is False
     assert not any("leanchecker" in cmd for cmd in seen)
 
@@ -652,10 +652,10 @@ C_WARNING = "stderr:\ndep.c: In function 'f':\ndep.c:3:9: warning: discards 'con
 LINKED = "info: stderr:\ndep.c: In function 'f':\ndep.c:3:9: warning: discards 'const' qualifier\n"
 
 
-def builds(strict: tuple[int, str], linked: tuple[int, str], seen: list[list[str]]) -> object:
+def lake(result: tuple[int, str], seen: list[list[str]]) -> object:
     def run(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
         seen.append(cmd)
-        return strict if "--wfail" in cmd else linked
+        return result
 
     return run
 
@@ -665,52 +665,44 @@ def test_lean_build_shows_a_dependency_log_without_judging_it(
 ) -> None:
     monkeypatch.setattr(check, "LEAN", tmp_path)
     trace(tmp_path / OURS)
-    dependency(tmp_path, ("info", C_WARNING), ("warning", "Dep.lean:1:0: unused variable"))
+    dependency(tmp_path, ("info", C_WARNING), ("info", "Dep.lean:1:0: a note"))
     seen: list[list[str]] = []
-    linked = LINKED + "warning: Dep.lean:1:0: unused variable\nBuild completed successfully.\n"
-    monkeypatch.setattr(check, "run", builds((0, ""), (0, linked), seen))
+    out = LINKED + "info: Dep.lean:1:0: a note\nBuild completed successfully.\n"
+    monkeypatch.setattr(check, "run", lake((0, out), seen))
     assert check.lean_build() is True
-    assert seen == [["lake", "build", "--wfail", "--iofail", *check.ROOTS], ["lake", "build"]]
+    assert seen == [["lake", "build", "--wfail"]]
     out = capsys.readouterr().out
     where = ".lake/packages/dep/.lake/build/ir/dep.o.trace"
-    assert f"shown, not judged: {where}: info: stderr:\n" in out
-    assert f"shown, not judged: {where}: warning: Dep.lean:1:0: unused variable\n" in out
+    assert f"shown, not judged: {where}: info: {C_WARNING}\n" in out
+    assert f"shown, not judged: {where}: info: Dep.lean:1:0: a note\n" in out
 
 
 @pytest.mark.parametrize(
-    ("strict", "linked", "runs"),
+    "result",
     [
-        ((1, "error: Dep.lean:1:0: unknown\n"), (0, ""), 1),
-        ((0, ""), (1, "error: build failed\n"), 2),
-        ((0, "dep.c:3:9: warning: discards 'const' qualifier\n"), (0, LINKED), 2),
-        ((0, "PANIC at Rtp.lean:1:0\n"), (0, ""), 2),
-        ((0, ""), (0, LINKED + "Rtp.c:1:1: warning: ours\n"), 2),
-        ((0, ""), (0, "warning: manifest out of date\n"), 2),
-        ((0, ""), (0, LINKED + "info: PANIC at dep.c:3:9\n"), 2),
+        (1, LINKED + "error: Dep.lean:1:0: unknown\n"),
+        (0, LINKED + "PANIC at Rtp.lean:1:0\n"),
+        (0, LINKED + "Rtp.c:1:1: warning: ours\n"),
+        (0, LINKED + "warning: manifest out of date\n"),
+        (0, LINKED + "info: PANIC at dep.c:3:9\n"),
     ],
     ids=[
-        "strict build fails",
-        "link fails",
-        "strict build warns",
-        "strict build panics",
+        "the build fails",
+        "a panic",
         "a line no job logged warns",
         "lake warns",
         "a dependency panics",
     ],
 )
 def test_lean_build_judges_every_line_but_a_dependency_s_job_log(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    strict: tuple[int, str],
-    linked: tuple[int, str],
-    runs: int,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, result: tuple[int, str]
 ) -> None:
     monkeypatch.setattr(check, "LEAN", tmp_path)
     dependency(tmp_path, ("info", C_WARNING), ("info", "PANIC at dep.c:3:9"))
     seen: list[list[str]] = []
-    monkeypatch.setattr(check, "run", builds(strict, linked, seen))
+    monkeypatch.setattr(check, "run", lake(result, seen))
     assert check.lean_build() is False
-    assert len(seen) == runs
+    assert seen == [["lake", "build", "--wfail"]]
 
 
 @pytest.mark.parametrize(
@@ -722,6 +714,7 @@ def test_lean_build_judges_every_line_but_a_dependency_s_job_log(
     ],
     ids=["link output", "module warning", "object error"],
 )
+@pytest.mark.parametrize("twin", [False, True], ids=["alone", "a dependency logged it too"])
 def test_lean_build_fails_on_anything_a_job_of_this_package_logged(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -729,15 +722,19 @@ def test_lean_build_fails_on_anything_a_job_of_this_package_logged(
     job: Path,
     level: str,
     message: str,
+    twin: bool,
 ) -> None:
     monkeypatch.setattr(check, "LEAN", tmp_path)
     (tmp_path / "RunThePaper.lean").write_text("", encoding="utf-8")
     trace(tmp_path / job, (level, message))
-    dependency(tmp_path, (level, message))  # the same text from a dependency excuses nothing
+    if twin:
+        dependency(tmp_path, (level, message))
     first = message.partition("\n")[0]
-    monkeypatch.setattr(check, "run", builds((0, ""), (0, f"{level}: {first}\n"), []))
+    monkeypatch.setattr(check, "run", lake((0, f"{level}: {first}\n"), []))
     assert check.lean_build() is False
-    assert f"forbidden: {job.as_posix()}: {level}: {first}" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert f"forbidden: {job.as_posix()}: {level}: {message}\n" in out
+    assert out.count("forbidden: ") == 1
 
 
 @pytest.mark.parametrize("where", [OURS, Path(".lake/packages/dep/.lake/build/dep.o.trace")])
@@ -750,7 +747,7 @@ def test_lean_build_fails_on_an_unreadable_trace(
     monkeypatch.setattr(check, "LEAN", tmp_path)
     (tmp_path / where).parent.mkdir(parents=True)
     (tmp_path / where).write_text('{"log": [', encoding="utf-8")  # cut short
-    monkeypatch.setattr(check, "run", builds((0, ""), (0, ""), []))
+    monkeypatch.setattr(check, "run", lake((0, ""), []))
     assert check.lean_build() is False
     assert f"{where.as_posix()}: unreadable trace: " in capsys.readouterr().out
 
@@ -762,13 +759,12 @@ def test_lean_build_shows_every_dependency_s_log(
     for name in ("one", "two"):
         build = tmp_path / ".lake" / "packages" / name / ".lake" / "build"
         trace(build / "c.o.trace", ("info", C_WARNING))
-    monkeypatch.setattr(check, "run", builds((0, ""), (0, LINKED + LINKED), []))
+    monkeypatch.setattr(check, "run", lake((0, LINKED + LINKED), []))
     assert check.lean_build() is True
     out = capsys.readouterr().out
     for name in ("one", "two"):
-        assert (
-            f"shown, not judged: .lake/packages/{name}/.lake/build/c.o.trace: info: stderr:" in out
-        )
+        where = f".lake/packages/{name}/.lake/build/c.o.trace"
+        assert f"shown, not judged: {where}: info: {C_WARNING}\n" in out
 
 
 @pytest.mark.parametrize(
@@ -810,7 +806,7 @@ def test_lean_build_fails_on_a_trace_lake_would_not_read(
     else:
         bad.parent.mkdir(parents=True)
         bad.write_text(content, encoding="utf-8")
-    monkeypatch.setattr(check, "run", builds((0, ""), (0, LINKED), []))
+    monkeypatch.setattr(check, "run", lake((0, LINKED), []))
     assert check.lean_build() is False
     assert ".lake/packages/two/.lake/build/x.trace: unreadable trace: " in capsys.readouterr().out
 

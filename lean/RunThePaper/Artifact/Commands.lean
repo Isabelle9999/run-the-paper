@@ -1,22 +1,25 @@
 import Lean.Elab.Command
-import NN.Tensor
+import Lean.Util.CollectAxioms
 import RunThePaper.Artifact.Extension
 import RunThePaper.Artifact.Sha256
 
 /-!
 # The `rtp_*` commands
 
-Each command elaborates every argument before it records anything: the declaration must exist and
-be a definition over tensors; a variant must be a field of the structure the definition takes; a
-clause's variants must be declared, its `lean` term must elaborate and its quote is stored only as
-its SHA-256; a proved or refuted property must name a proof whose statement mentions the
-definition or a definition of its module it uses. `#rtp_entries` prints a declaration's records, with the ids the exporter gives them,
-so a check module can pin them under `#guard_msgs`.
+Each command elaborates every argument before it records anything, and records only against a
+definition of the module it runs in whose signature exports: every explicit argument a tensor or
+its one structure of variants, the value a tensor. A variant is a field of that structure; its
+options and its default are values of the field's type. A clause names declared variants, quotes
+the paper only by the SHA-256 of the quote, and names as its realization the definition or a
+definition of its module the definition uses. A proved or refuted property names a theorem whose
+statement mentions one of those; a refuted one states a negation. A record already declared is
+refused. `#rtp_entries` prints a declaration's records as the exporter writes them, so a check
+module can pin them under `#guard_msgs`.
 
 ```
-rtp_variant grpoLoss stdNorm (options := ["false", "true"]) (reason := ambiguous) (default := "true")
+rtp_variant grpoLoss stdNorm (options := [false, true]) (default := true) (reason := ambiguous)
 rtp_clause grpoLoss "advantage" (kind := equation) (source := "eq. 3") (quote := "...")
-  (evidence := ambiguous) (variants := [stdNorm]) => grpoAdvantage
+  (evidence := ambiguous) (variants := [stdNorm]) (lean := grpoAdvantage)
 rtp_property grpoLoss "the clipped ratio lies in the clip interval" (status := proved)
   (lean := clip_bounds)
 #rtp_entries grpoLoss
@@ -27,69 +30,89 @@ open Lean Elab Command Meta
 
 namespace RunThePaper.Artifact
 
-/-- record a variant: a field of the structure the definition takes, with its readings -/
-syntax (name := rtpVariant) "rtp_variant " ident ident " (" &"options" " := " "[" str,+ "]" ")"
-  " (" &"reason" " := " ident ")" (" (" &"default" " := " str ")")? : command
+/-- record a variant: a field of the definition's structure of variants, with its readings -/
+syntax (name := rtpVariant) "rtp_variant " ident ident " (" &"options" " := " "[" term,+ "]" ")"
+  " (" &"default" " := " term ")" " (" &"reason" " := " ident ")" : command
 
 /-- record a clause: a statement of the paper the definition realizes -/
 syntax (name := rtpClause) "rtp_clause " ident str " (" &"kind" " := " ident ")"
   " (" &"source" " := " str ")" " (" &"quote" " := " str ")" " (" &"evidence" " := " ident ")"
-  (" (" &"variants" " := " "[" ident,* "]" ")")? (" => " term)? : command
+  (atomic(" (" &"variants") " := " "[" ident,* "]" ")")? (" (" &"lean" " := " ident ")")? : command
 
 /-- record a property of the definition and the theorem that settles it -/
 syntax (name := rtpProperty) "rtp_property " ident str " (" &"status" " := " ident ")"
   (" (" &"lean" " := " ident ")")? : command
 
-/-- print the records of a definition, with their ids -/
+/-- print the records of a definition, as the exporter writes them -/
 syntax (name := rtpEntries) "#rtp_entries " ident : command
 
-/-- the constructor of an enumeration a name spells, from its constructors and their names -/
-def choose {α : Type} (what : String) (options : List (String × α)) (id : Ident) :
-    CommandElabM α :=
-  match options.lookup id.getId.toString with
-  | some a => pure a
-  | none => throwErrorAt id "{what} is one of {", ".intercalate (options.map (·.1))}"
+/-- the tensor type, named without importing its library -/
+def tensorName : Name := `TorchLean.Tensor
 
-/-- the evidence statuses, by name -/
-def evidences : List (String × Evidence) := [("paper_supported", .paper_supported),
-  ("inferred", .inferred), ("ambiguous", .ambiguous), ("unresolved", .unresolved),
-  ("delegated", .delegated)]
+/-- the constructor of an enumeration a name spells -/
+def choose {α : Type} [FromJson α] (what : String) (id : Ident) : CommandElabM α :=
+  match fromJson? (Json.str id.getId.toString) with
+  | .ok a => pure a
+  | .error _ => throwErrorAt id "{id.getId} is not {what}"
 
-/-- the clause kinds, by name -/
-def kinds : List (String × ClauseKind) := [("definition", .definition), ("equation", .equation),
-  ("constraint", .constraint), ("step", .step), ("hyperparameter", .hyperparameter)]
+/-- a shape written as a list of numerals and variables, as JSON -/
+def shape (e : Expr) : MetaM Json := do
+  let some (_, xs) := e.listLit? | throwError "shape {e} is not a list literal"
+  let dims ← xs.mapM fun x => do
+    if x.isFVar then
+      return toJson (← x.fvarId!.getUserName).toString
+    let some n ← evalNat x |>.run | throwError "dimension {x} is neither a numeral nor a variable"
+    return toJson n
+  return toJson dims
 
-/-- the variant reasons, by name -/
-def reasons : List (String × VariantReason) :=
-  [("ambiguous", .ambiguous), ("stated", .stated), ("implementation", .implementation)]
+/-- the shape of a tensor type, if it is one -/
+def tensorShape? (t : Expr) : MetaM (Option Json) := do
+  if t.getAppFn.isConstOf tensorName && t.getAppNumArgs ≥ 2 then
+    return some (← shape t.getAppArgs[1]!)
+  return none
 
-/-- the property statuses, by name -/
-def statuses : List (String × PropertyStatus) :=
-  [("proved", .proved), ("stated", .stated), ("refuted", .refuted)]
+/-- the inputs and outputs of a definition, and its structure of variants: each explicit argument
+is a tensor, an input, or the one structure of variants; the value, named `out`, is a tensor -/
+def signature (decl : Name) : MetaM (Json × Option Name) := do
+  forallTelescopeReducing (← getConstInfo decl).type fun xs out => do
+    let mut inputs := #[]
+    let mut variants := none
+    for x in xs do
+      let d ← x.fvarId!.getDecl
+      unless d.binderInfo.isExplicit do continue
+      if let some s ← tensorShape? d.type then
+        if d.userName.hasMacroScopes then throwError "a tensor argument of {decl} has no name"
+        inputs := inputs.push <| Json.mkObj [("name", d.userName.toString), ("shape", s),
+          ("role", "input")]
+        continue
+      if let .const s [] ← whnf d.type then
+        if isStructure (← getEnv) s && variants.isNone then
+          variants := some s
+          continue
+      throwError "argument {d.userName} of {decl} is neither a tensor nor its one structure of variants"
+    let some s ← tensorShape? out | throwError "the value of {decl} is not a tensor"
+    return (Json.mkObj [("inputs", toJson inputs), ("parameters", toJson ([] : List Json)),
+      ("outputs", toJson [Json.mkObj [("name", "out"), ("shape", s), ("role", "output")]])],
+      variants)
 
-/-- the definition a name resolves to, refused unless some argument or its value is a tensor -/
+/-- the fields of a definition's structure of variants, inherited ones included, with their types -/
+def fields (decl : Name) : MetaM (List (Name × Expr)) := do
+  let some s := (← signature decl).2 | return []
+  let names := getStructureFieldsFlattened (← getEnv) s (includeSubobjectFields := false)
+  withLocalDeclD `v (.const s []) fun v =>
+    names.toList.mapM fun f => do
+      let t ← inferType (← mkProjection v f)
+      if t.hasFVar then throwError "the type of variant {f} depends on another variant"
+      return (f, t)
+
+/-- the definition a name resolves to: a definition of this module whose signature exports -/
 def definition (id : Ident) : CommandElabM Name := do
   let decl ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
-  let some (.defnInfo info) := (← getEnv).find? decl
-    | throwErrorAt id "{decl} is not a definition"
-  let tensor ← liftTermElabM <| forallTelescopeReducing info.type fun xs out => do
-    let types ← xs.mapM fun x => inferType x
-    return (types.push out).any (·.getAppFn.isConstOf ``TorchLean.Tensor)
-  unless tensor do
-    throwErrorAt id "{decl} is not a definition over tensors: neither an argument nor its value is a tensor"
+  let some (.defnInfo _) := (← getEnv).find? decl | throwErrorAt id "{decl} is not a definition"
+  if ((← getEnv).getModuleIdxFor? decl).isSome then
+    throwErrorAt id "{decl} is declared in another module"
+  let _ ← withRef id <| liftTermElabM (signature decl)
   return decl
-
-/-- the fields of the structures the definition takes as explicit arguments -/
-def variantFields (decl : Name) : CommandElabM (List Name) := do
-  let some info := (← getEnv).find? decl | return []
-  liftTermElabM <| forallTelescopeReducing info.type fun xs _ => do
-    let mut fields := []
-    for x in xs do
-      if (← x.fvarId!.getBinderInfo).isExplicit then
-        if let .const s _ := (← whnf (← inferType x)).getAppFn then
-          if isStructure (← getEnv) s then
-            fields := fields ++ (getStructureFields (← getEnv) s).toList
-    return fields
 
 /-- the definition and the definitions of its module its value uses, directly or through others -/
 def parts (decl : Name) : CoreM NameSet := do
@@ -100,105 +123,131 @@ def parts (decl : Name) : CoreM NameSet := do
   for _ in [0:env.constants.fold (fun n _ _ => n + 1) 1] do  -- each constant is visited once
     let some n := todo.back? | break
     todo := todo.pop
-    unless seen.contains n do
-      seen := seen.insert n
-      if let some (.defnInfo i) := env.find? n then
+    if let some (.defnInfo i) := env.find? n then
+      unless seen.contains n do
+        seen := seen.insert n
         todo := todo ++ (i.value.getUsedConstants.filter (env.getModuleIdxFor? · == home))
   return seen
 
 /-- the names of the variants already declared for a declaration -/
-def declaredVariants (decl : Name) : CommandElabM (List String) := do
-  return (entries (← getEnv) decl).toList.filterMap fun
+def declaredVariants (env : Environment) (decl : Name) : List String :=
+  (entries env decl).toList.filterMap fun
     | .variant r => some r.name
     | _ => none
 
+/-- a value of a type, elaborated with no error, sorry or hole, as Lean prints it by default -/
+def value (t : Expr) (stx : Term) : CommandElabM String :=
+  liftTermElabM <| Term.withoutErrToSorry do
+    let e ← instantiateMVars (← Term.elabTermEnsuringType stx t <* Term.synthesizeSyntheticMVarsNoPostponing)
+    if e.hasSorry || e.hasExprMVar then throwErrorAt stx "{stx} is not a value of {t}"
+    return toString (← withOptions (fun _ => {}) (ppExpr e))
+
+/-- refuse a record the declaration already has -/
+def fresh (d : Ident) (decl : Name) (e : Entry) : CommandElabM Unit := do
+  if (entries (← getEnv) decl).contains e then
+    throwErrorAt d "this record of {decl} is already declared"
+
 /-- elaborate `rtp_variant` -/
 @[command_elab rtpVariant] def elabVariant : CommandElab
-  | `(rtp_variant $d $field (options := [$opts,*]) (reason := $r) $[(default := $dflt)]?) => do
+  | `(rtp_variant $d $field (options := [$opts,*]) (default := $dflt) (reason := $r)) => do
     let decl ← definition d
-    unless (← variantFields decl).contains field.getId do
-      throwErrorAt field "{field.getId} is not a field of a structure {decl} takes"
-    if (← declaredVariants decl).contains field.getId.toString then
+    let some (_, t) := (← liftTermElabM (fields decl)).find? (·.1 == field.getId)
+      | throwErrorAt field "{field.getId} is not a field of the variants of {decl}"
+    if (declaredVariants (← getEnv) decl).contains field.getId.toString then
       throwErrorAt field "variant {field.getId} of {decl} is already declared"
-    let options := opts.getElems.toList.map (·.getString)
+    let options ← opts.getElems.toList.mapM (value t)
     unless options.length ≥ 2 && options.eraseDups.length == options.length do
       throwErrorAt d "a variant has at least two distinct options"
-    let default := dflt.map (·.getString)
-    if let some x := default then
-      unless options.contains x do throwErrorAt d "the default {x} is not an option"
-    let reason ← choose "a reason" reasons r
+    let default ← value t dflt
+    unless options.contains default do throwErrorAt dflt "the default {default} is not an option"
+    let reason ← choose "a reason" r
     modifyEnv (addRecord · decl (.variant { name := field.getId.toString, options, default, reason }))
   | _ => throwUnsupportedSyntax
 
 /-- elaborate `rtp_clause` -/
 @[command_elab rtpClause] def elabClause : CommandElab
   | `(rtp_clause $d $text (kind := $k) (source := $src) (quote := $q) (evidence := $e)
-      $[(variants := [$vs,*])]? $[=> $t]?) => do
+      $[(variants := [$vs,*])]? $[(lean := $l)]?) => do
     let decl ← definition d
-    let kind ← choose "a kind" kinds k
-    let evidence ← choose "an evidence status" evidences e
+    let kind ← choose "a kind" k
+    let evidence ← choose "an evidence status" e
     let variants := (vs.map (·.getElems.toList)).getD [] |>.map (·.getId.toString)
-    let declared ← declaredVariants decl
     for v in variants do
-      unless declared.contains v do throwErrorAt d "variant {v} of {decl} is not declared"
+      unless (declaredVariants (← getEnv) decl).contains v do
+        throwErrorAt d "variant {v} of {decl} is not declared"
     if (evidence == .ambiguous || evidence == .inferred) && variants.isEmpty then
       throwErrorAt e "an {e.getId} clause names the variant that records the choice"
-    if evidence == .unresolved && t.isSome then
+    if evidence == .unresolved && l.isSome then
       throwErrorAt e "an unresolved clause has no lean realization"
-    let lean ← t.mapM fun t => do
-      liftTermElabM <| Term.withoutErrToSorry do
-        let _ ← Term.elabTerm t none
-        Term.synthesizeSyntheticMVarsNoPostponing
-      return toString (← liftCoreM <| PrettyPrinter.ppTerm ⟨t⟩)
-    let r : ClauseRecord := ⟨kind, text.getString, src.getString, Sha256.digest q.getString,
+    let lean ← l.mapM fun l => do
+      let n ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo l
+      unless (← liftCoreM (parts decl)).contains n do
+        throwErrorAt l "{n} is neither {decl} nor a definition of its module it uses"
+      return n
+    let r := Entry.clause ⟨kind, text.getString, src.getString, Sha256.digest q.getString,
       evidence, lean, variants⟩
-    modifyEnv (addRecord · decl (.clause r))
+    fresh d decl r
+    modifyEnv (addRecord · decl r)
   | _ => throwUnsupportedSyntax
 
 /-- elaborate `rtp_property` -/
 @[command_elab rtpProperty] def elabProperty : CommandElab
   | `(rtp_property $d $stmt (status := $s) $[(lean := $proof)]?) => do
     let decl ← definition d
-    let status ← choose "a status" statuses s
+    let status ← choose "a status" s
     let lean ← proof.mapM fun proof => do
       let n ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo proof
       let info ← getConstInfo n
-      unless ← liftTermElabM (isProp info.type) do throwErrorAt proof "{n} proves no proposition"
-      let own ← liftCoreM (parts decl)
-      unless info.type.getUsedConstants.any own.contains do
+      unless info.isTheorem do throwErrorAt proof "{n} is not a theorem"
+      unless info.type.getUsedConstants.any (← liftCoreM (parts decl)).contains do
         throwErrorAt proof "the statement of {n} mentions neither {decl} nor a definition it uses"
+      if status == .refuted && !info.type.isAppOfArity ``Not 1 then
+        throwErrorAt proof "the statement of {n} is not a negation"
       return n
     match status, lean with
     | .stated, some _ => throwErrorAt s "a stated property names no theorem"
     | .proved, none | .refuted, none => throwErrorAt s "a {s.getId} property names its theorem"
     | _, _ => pure ()
-    modifyEnv (addRecord · decl (.property { statement := stmt.getString, status, lean }))
+    let r := Entry.property { statement := stmt.getString, status, lean }
+    fresh d decl r
+    modifyEnv (addRecord · decl r)
   | _ => throwUnsupportedSyntax
 
-/-- one line per record, with the id the exporter gives it and each value as JSON -/
-def describe (es : Array Entry) : List String := Id.run do
-  let j {α : Type} [ToJson α] (a : α) := (toJson a).compress
-  let mut out := []
-  let mut c := 0
-  let mut p := 0
-  for e in es do
-    match e with
-    | .variant r =>
-      out := out ++ [s!"v:{r.name} options {j r.options}, default {j r.default}, reason {j r.reason}"]
-    | .clause r =>
-      c := c + 1
-      out := out ++ [s!"c{c} {j r.kind} {j r.text}, source {j r.locator}, quote {r.quoteHash}, \
-        evidence {j r.evidence}, variants {j r.variants}, lean {j r.lean}"]
-    | .property r =>
-      p := p + 1
-      out := out ++ [s!"p{p} {j r.status} {j r.statement}, lean {j r.lean}"]
-  return out
+/-- the axioms a constant depends on, sorted -/
+def axiomsOf (n : Name) : MetaM (List String) := do
+  return ((← collectAxioms n).toList.map toString).mergeSort
 
-/-- elaborate `#rtp_entries` -/
+/-- a declaration's variants, clauses and properties as the artifact of a spec id writes them -/
+def records (id : String) (es : Array Entry) : MetaM (Array Json × Array Json × Array Json) := do
+  let mut variants := #[]
+  let mut clauses := #[]
+  let mut properties := #[]
+  for r in es do
+    match r with
+    | .variant r =>
+      variants := variants.push <| Json.mkObj [("id", s!"{id}:v:{r.name}"),
+        ("options", toJson r.options), ("default", r.default), ("reason", toJson r.reason)]
+    | .clause r =>
+      clauses := clauses.push <| Json.mkObj [("id", s!"{id}:c{clauses.size + 1}"),
+        ("kind", toJson r.kind), ("text", r.text),
+        ("source", Json.mkObj [("locator", r.locator), ("quoteHash", r.quoteHash)]),
+        ("evidence", toJson r.evidence), ("lean", toJson (r.lean.map toString)),
+        ("variants", toJson (r.variants.map fun n => s!"{id}:v:{n}"))]
+    | .property r =>
+      let axioms ← match r.lean with
+        | some n => axiomsOf n
+        | none => pure []
+      properties := properties.push <| Json.mkObj [("id", s!"{id}:p{properties.size + 1}"),
+        ("statement", r.statement), ("status", toJson r.status), ("axioms", toJson axioms),
+        ("lean", toJson (r.lean.map toString))]
+  return (variants, clauses, properties)
+
+/-- elaborate `#rtp_entries`: one line per record, its spec id `rtp:<declaration>` -/
 @[command_elab rtpEntries] def elabEntries : CommandElab
   | `(#rtp_entries $d) => do
     let decl ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo d
-    logInfoAt d ("\n".intercalate (describe (entries (← getEnv) decl)))
+    let (v, c, p) ← liftTermElabM <| records s!"rtp:{decl}" (entries (← getEnv) decl)
+    logInfoAt d ("\n".intercalate ((v ++ c ++ p).toList.map (·.compress)))
   | _ => throwUnsupportedSyntax
 
 end RunThePaper.Artifact

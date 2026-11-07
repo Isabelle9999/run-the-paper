@@ -1,7 +1,5 @@
-import Lean.Meta
-import Lean.Util.CollectAxioms
 import Lean.Util.Path
-import RunThePaper.Artifact.Extension
+import RunThePaper.Artifact.Commands
 
 /-!
 # Export
@@ -20,9 +18,6 @@ namespace RunThePaper.Artifact
 
 /-- the contract version of the artifacts written here, the contract's `SCHEMA_VERSION` -/
 def schemaVersion : String := "1.0.0"
-
-/-- the tensor type, named without importing its library -/
-def tensorName : Name := `TorchLean.Tensor
 
 /-- a spec's entry in `specs.json`: what the exporter reads from it -/
 structure SpecEntry where
@@ -50,78 +45,17 @@ structure Versions where
   /-- this package's version -/
   rtp : String
 
-/-- the axioms a constant depends on, sorted -/
-def axiomsOf (n : Name) : MetaM (List String) := do
-  return ((← collectAxioms n).toList.map toString).mergeSort
-
-/-- a shape written as a list of numerals and variables, as JSON -/
-def shape (e : Expr) : MetaM Json := do
-  let some (_, xs) := e.listLit? | throwError "shape {e} is not a list literal"
-  let dims ← xs.mapM fun x => do
-    if x.isFVar then
-      return toJson (← x.fvarId!.getUserName).toString
-    let some n ← evalNat x |>.run | throwError "dimension {x} is neither a numeral nor a variable"
-    return toJson n
-  return toJson dims
-
-/-- the shape of a tensor type, if it is one -/
-def tensorShape? (t : Expr) : MetaM (Option Json) := do
-  if t.getAppFn.isConstOf tensorName && t.getAppNumArgs ≥ 2 then
-    return some (← shape t.getAppArgs[1]!)
-  return none
-
-/-- the inputs and outputs: each explicit tensor argument, and the value, named `out` -/
-def signature (decl : Name) (type : Expr) : MetaM Json :=
-  forallTelescope type fun xs out => do
-    let mut inputs := #[]
-    for x in xs do
-      let d ← x.fvarId!.getDecl
-      unless d.binderInfo.isExplicit do continue
-      match ← tensorShape? d.type with
-      | some s =>
-        inputs := inputs.push <| Json.mkObj [("name", d.userName.toString), ("shape", s),
-          ("role", "input")]
-      | none =>
-        let env ← getEnv
-        let isStruct := match (← whnf d.type).getAppFn with
-          | .const s _ => isStructure env s
-          | _ => false
-        unless isStruct do
-          throwError "argument {d.userName} of {decl} is neither a tensor nor a structure of variants"
-    let some s ← tensorShape? out | throwError "the value of {decl} is not a tensor"
-    return Json.mkObj [("inputs", toJson inputs), ("parameters", toJson ([] : List Json)),
-      ("outputs", toJson [Json.mkObj [("name", "out"), ("shape", s), ("role", "output")]])]
-
 /-- the `Spec` artifact of an entry, from the environment its module was imported into -/
 def specJson (e : SpecEntry) (v : Versions) : MetaM Json := do
-  let some (.defnInfo info) := (← getEnv).find? e.declaration
+  let env ← getEnv
+  let some (.defnInfo _) := env.find? e.declaration
     | throwError "{e.declaration} is not a definition of {e.module}"
-  let mut variants := #[]
-  let mut clauses := #[]
-  let mut properties := #[]
-  for r in entries (← getEnv) e.declaration do
-    match r with
-    | .variant r =>
-      variants := variants.push <| Json.mkObj [("id", s!"{e.id}:v:{r.name}"),
-        ("options", toJson r.options), ("default", toJson r.default), ("reason", toJson r.reason)]
-    | .clause r =>
-      clauses := clauses.push <| Json.mkObj [("id", s!"{e.id}:c{clauses.size + 1}"),
-        ("kind", toJson r.kind), ("text", r.text),
-        ("source", Json.mkObj [("locator", r.locator), ("quoteHash", r.quoteHash)]),
-        ("evidence", toJson r.evidence), ("lean", toJson r.lean),
-        ("variants", toJson (r.variants.map fun n => s!"{e.id}:v:{n}"))]
-    | .property r =>
-      let axioms ← match r.lean with
-        | some n => axiomsOf n
-        | none => pure []
-      properties := properties.push <| Json.mkObj [("id", s!"{e.id}:p{properties.size + 1}"),
-        ("statement", r.statement), ("status", toJson r.status), ("axioms", toJson axioms),
-        ("lean", toJson (r.lean.map toString))]
+  let (variants, clauses, properties) ← records e.id (entries env e.declaration)
   return Json.mkObj [("schemaVersion", schemaVersion), ("id", e.id), ("family", e.family),
     ("title", e.title), ("papers", e.papers),
     ("versions", Json.mkObj [("lean", v.lean), ("torchlean", v.torchlean),
       ("floatlib", v.floatlib), ("rtp", v.rtp)]),
-    ("signature", ← signature e.declaration info.type), ("variants", toJson variants),
+    ("signature", (← signature e.declaration).1), ("variants", toJson variants),
     ("clauses", toJson clauses), ("properties", toJson properties),
     ("lean", Json.mkObj [("module", e.module.toString), ("declaration", e.declaration.toString),
       ("axioms", toJson (← axiomsOf e.declaration))])]

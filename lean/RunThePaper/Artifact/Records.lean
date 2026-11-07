@@ -13,31 +13,31 @@ namespace RunThePaper.Artifact
 /-- how the paper bears on a clause -/
 inductive Evidence where
   | paper_supported | inferred | ambiguous | unresolved | delegated
-  deriving Repr, DecidableEq, Lean.ToJson, Inhabited
+  deriving Repr, DecidableEq, Lean.ToJson, Lean.FromJson, Inhabited
 
 /-- what kind of statement of the paper a clause realizes -/
 inductive ClauseKind where
   | definition | equation | constraint | step | hyperparameter
-  deriving Repr, DecidableEq, Lean.ToJson, Inhabited
+  deriving Repr, DecidableEq, Lean.ToJson, Lean.FromJson, Inhabited
 
 /-- why a choice is a variant -/
 inductive VariantReason where
   | ambiguous | stated | implementation
-  deriving Repr, DecidableEq, Lean.ToJson, Inhabited
+  deriving Repr, DecidableEq, Lean.ToJson, Lean.FromJson, Inhabited
 
 /-- where a property stands -/
 inductive PropertyStatus where
   | proved | stated | refuted
-  deriving Repr, DecidableEq, Lean.ToJson, Inhabited
+  deriving Repr, DecidableEq, Lean.ToJson, Lean.FromJson, Inhabited
 
 /-- a choice the definition takes as a field of its variants structure -/
 structure VariantRecord where
   /-- the field of the variants structure -/
   name : String
-  /-- the readings, as the spec names them -/
+  /-- the readings, each a value of the field, as Lean prints it -/
   options : List String
-  /-- the reading the paper states, if it states one -/
-  default : Option String
+  /-- the reading the spec takes as the paper's own -/
+  default : String
   /-- why the choice is a variant -/
   reason : VariantReason
   deriving Repr, DecidableEq, Inhabited
@@ -54,8 +54,8 @@ structure ClauseRecord where
   quoteHash : String
   /-- how the paper bears on it -/
   evidence : Evidence
-  /-- the term that realizes it, as written -/
-  lean : Option String
+  /-- the definition that realizes it -/
+  lean : Option Lean.Name
   /-- the variants that record its choices -/
   variants : List String
   deriving Repr, DecidableEq, Inhabited

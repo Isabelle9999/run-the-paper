@@ -4,7 +4,7 @@ import RunThePaper.Artifact.Extension
 /-!
 # Checks of the records
 
-Each enumeration encodes as the contract's string; two records are added to `checksTarget`, which
+Each enumeration encodes as the contract's string and decodes back; two records are added to `checksTarget`, which
 `Checks/Extension.lean` reads back through an import.
 -/
 
@@ -22,12 +22,20 @@ open Lean RunThePaper.Artifact
 /-- info: ["proved", "stated", "refuted"] -/
 #guard_msgs in #eval [PropertyStatus.proved, .stated, .refuted].map toJson
 
+#guard [Evidence.paper_supported, .inferred, .ambiguous, .unresolved, .delegated].all
+  fun e => (fromJson? (toJson e)).toOption == some e
+#guard [ClauseKind.definition, .equation, .constraint, .step, .hyperparameter].all
+  fun e => (fromJson? (toJson e)).toOption == some e
+#guard [VariantReason.ambiguous, .stated, .implementation].all
+  fun e => (fromJson? (toJson e)).toOption == some e
+#guard [PropertyStatus.proved, .stated, .refuted].all fun e => (fromJson? (toJson e)).toOption == some e
+
 /-- a declaration to add records to -/
 def checksTarget : Nat := 0
 
 /-- two records of `checksTarget`, in the order they are added -/
 def checksEntries : Array Entry := #[
-  .variant { name := "a", options := ["x", "y"], default := some "x", reason := .stated },
+  .variant { name := "a", options := ["x", "y"], default := "x", reason := .stated },
   .property { statement := "s", status := .stated, lean := none }]
 
 run_cmd Elab.Command.liftCoreM do

@@ -345,22 +345,38 @@ HEADER = re.compile(
 IMPORT = re.compile(r"import\s+(?:all\s+)?([\w.]+)")
 
 
-def header_imports(text: str) -> list[str]:
-    """The modules a Lean file imports; its header ends at the first other command."""
-    plain, depth, i = [], 0, 0
+def lean_code(text: str) -> str:
+    """Lean source with its comments and string literals blanked, lines and columns kept."""
+    out, depth, i = [], 0, 0
     while i < len(text):
         if text.startswith("/-", i) or (depth and text.startswith("-/", i)):
             depth += 1 if text[i] == "/" else -1  # block comments nest
-            plain.append(" ")
+            out.append("  ")
             i += 2
-        elif not depth and text.startswith("--", i):
-            end = text.find("\n", i)
-            i = len(text) if end < 0 else end
-        else:
-            if not depth:
-                plain.append(text[i])
+        elif depth or text[i] == "\n":
+            out.append("\n" if text[i] == "\n" else " ")
             i += 1
-    header = HEADER.match("".join(plain) + "\n")
+        elif text.startswith("--", i):
+            end = text.find("\n", i)
+            end = len(text) if end < 0 else end
+            out.append(" " * (end - i))
+            i = end
+        elif text[i] == '"':
+            j = i + 1
+            while j < len(text) and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1  # an escaped character
+            j = min(j + 1, len(text))
+            out.append(" " * (j - i))
+            i = j
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+def header_imports(text: str) -> list[str]:
+    """The modules a Lean file imports; its header ends at the first other command."""
+    header = HEADER.match(lean_code(text) + "\n")
     return IMPORT.findall(header.group() if header else "")
 
 

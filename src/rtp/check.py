@@ -19,13 +19,15 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import tomllib
 import urllib.request
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
+from typing import IO, cast
 
-from rtp import contract
+from rtp import cli, contract
 
 ROOT = Path(__file__).resolve().parents[2]
 LEAN = ROOT / "lean"
@@ -506,6 +508,169 @@ def lean_usage() -> bool:
     return ok
 
 
+def lean_lint() -> bool:
+    """Batteries' environment linters over the default targets, through `lake lint`."""
+    return lean_build() and run(["lake", "lint"], LEAN)[0] == 0
+
+
+def export_current() -> bool:
+    """`artifacts/` holds exactly what a fresh export of every spec writes, byte for byte.
+
+    The export runs in place; what it changed is put back, so the gate leaves the tree as it was.
+    """
+    art = ROOT / "artifacts"
+    before = {p: p.read_bytes() for p in art.rglob("*") if p.is_file()}
+    try:
+        code = cli.export([])
+        after = {p: p.read_bytes() for p in art.rglob("*") if p.is_file()}
+    finally:
+        for p in {p for p in art.rglob("*") if p.is_file()} - before.keys():
+            p.unlink()
+        for p, data in before.items():
+            p.write_bytes(data)
+    if code != 0:
+        return False
+    written: set[Path] = set()
+    for e in contract.specs((ROOT / "specs.json").read_text(encoding="utf-8")):
+        latest = art / e.id.removeprefix("rtp:") / "latest.json"
+        written |= {latest, latest.with_name(json.loads(after[latest])["spec"])}
+    bad = [
+        f"{p.relative_to(ROOT).as_posix()}: not committed" for p in sorted(written - before.keys())
+    ]
+    bad += [
+        f"{p.relative_to(ROOT).as_posix()}: differs from a fresh export"
+        for p in sorted(written & before.keys())
+        if before[p] != after[p]
+    ]
+    bad += [
+        f"{p.relative_to(ROOT).as_posix()}: no spec exports it"
+        for p in sorted(before.keys() - written)
+    ]
+    for line in bad:
+        print(line)
+    return not bad
+
+
+NANODA = (  # a second kernel and its exporter, at pinned commits, fetched once into .tools
+    (
+        "lean4export",
+        "https://github.com/leanprover/lean4export",
+        "076e8e57707e813375e8f9da8bf989799ace9680",
+    ),
+    (
+        "nanoda_lib",
+        "https://github.com/ammkrn/nanoda_lib",
+        "8de7e0c4ed3052745a7f8725164efd9e76d84c56",
+    ),
+)
+NANODA_MEMORY = 8 << 30  # bytes each nanoda step may reserve; past it only that step stops
+NANODA_AXIOMS = [
+    "propext",
+    "Classical.choice",
+    "Quot.sound",
+    "Lean.trustCompiler",
+]  # core needs the last
+
+
+def fetched(name: str, url: str, rev: str) -> Path | None:
+    """A source tree at a pinned commit, fetched once into `.tools/`."""
+    d = ROOT / ".tools" / name
+    if (d / ".git").exists() and run(["git", "rev-parse", "HEAD"], d)[1].strip() == rev:
+        return d
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir(parents=True)
+    steps = [
+        ["git", "init", "-q"],
+        ["git", "fetch", "-q", "--depth", "1", url, rev],
+        ["git", "checkout", "-q", "FETCH_HEAD"],
+    ]
+    return d if all(run(step, d)[0] == 0 for step in steps) else None
+
+
+def nanoda() -> bool:
+    """nanoda checks every module root as lean4export writes it, each step alone under a memory cap.
+
+    Opt-in, Linux only: it runs only when named, `uv run check nanoda`, and needs cargo. The export
+    is written to a file and checked after, so the two never hold memory at once; each runs under
+    `RLIMIT_AS` of `NANODA_MEMORY`, so running out stops only that step. Each step prints its exit
+    code, peak memory and time. The axioms admitted are the three of `lean-axioms` and the one
+    core's own declarations need to load; `lean-axioms` still refuses it in this package.
+    """
+    if sys.platform == "win32":
+        print("nanoda runs on Linux only")
+        return False
+    import resource  # noqa: PLC0415 (posix only)
+
+    if not lean_build():
+        return False
+    export, checker = (fetched(*source) for source in NANODA)
+    if export is None or checker is None:
+        return False
+    if (
+        run(["lake", "build"], export)[0] != 0
+        or run(["cargo", "build", "--release", "--locked"], checker)[0] != 0
+    ):
+        return False
+    tools = ROOT / ".tools"
+    dump = tools / "nanoda.export"
+    config = tools / "nanoda.json"
+    config.write_text(
+        json.dumps(
+            {
+                "export_file_path": str(dump),
+                "use_stdin": False,
+                "num_threads": os.cpu_count() or 1,
+                "permitted_axioms": NANODA_AXIOMS,
+                "unpermitted_axiom_hard_error": False,
+                "nat_extension": True,
+                "string_extension": True,
+                "print_success_message": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def cap() -> None:
+        resource.setrlimit(resource.RLIMIT_AS, (NANODA_MEMORY, NANODA_MEMORY))
+
+    def capped(name: str, cmd: list[str], cwd: Path, out: IO[bytes] | int) -> tuple[int, str]:
+        start = time.monotonic()
+        piped = out == subprocess.PIPE
+        err = subprocess.STDOUT if piped else None  # an export file holds only the export
+        p = subprocess.Popen(cmd, cwd=cwd, stdout=out, stderr=err, preexec_fn=cap)  # noqa: PLW1509 (no threads)
+        text = cast("IO[bytes]", p.stdout).read().decode("utf-8", "replace") if piped else ""
+        _, status, use = os.wait4(p.pid, 0)
+        code = os.waitstatus_to_exitcode(status)
+        print(
+            f"{name}: exit {code}, peak {use.ru_maxrss >> 10} MB, {time.monotonic() - start:.0f} s"
+        )
+        return code, text
+
+    try:
+        with dump.open("wb") as f:
+            written, _ = capped(
+                "lean4export",
+                ["lake", "env", str(export / ".lake" / "build" / "bin" / "lean4export"), *ROOTS],
+                LEAN,
+                f,
+            )
+        print(f"export: {dump.stat().st_size >> 20} MB")
+        if written != 0:
+            return False
+        code, out = capped(
+            "nanoda",
+            [str(checker / "target" / "release" / "nanoda_bin"), str(config)],
+            ROOT,
+            subprocess.PIPE,
+        )
+    finally:
+        dump.unlink(missing_ok=True)
+    print(out[-4000:])
+    if code != 0 and "memory allocation" in out:
+        print(f"nanoda stopped at its cap of {NANODA_MEMORY >> 20} MB")
+    return code == 0 and "with no typechecker errors" in out
+
+
 MUTATION_SURVIVAL_LIMIT = "20"  # percent; a score of 80 or more
 
 
@@ -547,8 +712,13 @@ GATES: list[tuple[str, Callable[[], bool]]] = [
     ("lean-check", lean_check),
     ("lean-axioms", lean_axioms),
     ("lean-usage", lean_usage),
+    ("lean-lint", lean_lint),
+    ("export", export_current),
+    ("nanoda", nanoda),
     ("mutation", mutation),
 ]
+
+OPT_IN = {"nanoda"}  # run only when named
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -562,7 +732,7 @@ def main(argv: list[str] | None = None) -> int:
         print("usage: uv run check [--skip] [" + "|".join(known) + "] ...")
         return USAGE_EXIT
     for name, gate in GATES:
-        if names and (name in names) == skip:
+        if not (name in names if names and not skip else name not in names and name not in OPT_IN):
             continue
         ok = gate()
         print(("PASS " if ok else "FAIL ") + name, flush=True)

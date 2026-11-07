@@ -9,3 +9,5 @@ import RunThePaper.Checks.Extension
 import RunThePaper.Checks.Sha256
 import RunThePaper.Checks.Commands
 import RunThePaper.Checks.Export
+import RunThePaper.Spec.GRPO
+import RunThePaper.Checks.GRPO

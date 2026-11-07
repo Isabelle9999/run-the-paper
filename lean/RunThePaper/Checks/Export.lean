@@ -32,9 +32,17 @@ def checksVersions : Versions := ⟨"l", "t", "f", "0.0.0"⟩
 #guard_msgs in
 run_meta logInfo (← specJson { checksEntry with declaration := ``RunThePaper.Checks.plain } checksVersions).compress
 
-/-- error: RunThePaper.Checks.none is not a definition of RunThePaper.Checks.Commands -/
+/-- error: RunThePaper.Checks.none is not a definition -/
 #guard_msgs in
 run_meta logInfo (← specJson { checksEntry with declaration := `RunThePaper.Checks.none } checksVersions).compress
+
+/-- error: RunThePaper.Checks.fixture is not declared in RunThePaper.Checks.Records -/
+#guard_msgs in
+run_meta logInfo (← specJson { checksEntry with module := `RunThePaper.Checks.Records } checksVersions).compress
+
+/-- error: field mode of the variants of RunThePaper.Checks.halfway has no rtp_variant -/
+#guard_msgs in
+run_meta logInfo (← specJson { checksEntry with declaration := ``RunThePaper.Checks.halfway } checksVersions).compress
 
 /-- info: Except.ok (some (`M.N, `M.f)) -/
 #guard_msgs in
@@ -52,8 +60,14 @@ run_meta logInfo (← specJson { checksEntry with declaration := `RunThePaper.Ch
 /-- info: Except.error "the manifest locks no package x" -/
 #guard_msgs in #eval locked (Json.parse "{\"packages\": []}" |>.toOption |>.get!) "x"
 
-/-- info: Except.ok "0.1.0" -/
-#guard_msgs in #eval projectVersion "[tool]\nversion = \"9\"\n[project]\nname = \"rtp\"\nversion = \"0.1.0\"\n"
+/-- info: "0.1.0" -/
+#guard_msgs in #eval projectVersion "[tool.x]\nversion = \"9\"\n[project]\nname = \"rtp\"\nversion = \"0.1.0\"  # pinned\n"
 
-/-- info: Except.error "pyproject.toml has no version in [project]" -/
-#guard_msgs in #eval projectVersion "[project]\nversion = \"0.1.0\"  # pinned\n"
+/-- error: pyproject.toml has no version in [project] -/
+#guard_msgs in #eval projectVersion "[project]\nname = \"rtp\"\n"
+
+/-- error: pyproject.toml has no [project] -/
+#guard_msgs in #eval projectVersion "version = \"0.1.0\"\n"
+
+/-- error: pyproject.toml is not TOML -/
+#guard_msgs in #eval projectVersion "[project\n"

@@ -60,6 +60,9 @@ def twice {g : Nat} (a b : Fixture.Variants) (x : Tensor ℚ [g]) : Tensor ℚ [
 /-- a definition with an unnamed input -/
 def unnamed {g : Nat} (_ : Tensor ℚ [g]) : Tensor ℚ [g] := default
 
+/-- a definition whose variants are not all declared -/
+def halfway {g : Nat} (_ : Fixture.Variants) (x : Tensor ℚ [g]) : Tensor ℚ [g] := x
+
 /-- a theorem that does not mention the fixture -/
 theorem unrelated : plain 1 = 1 := rfl
 

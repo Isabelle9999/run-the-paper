@@ -1,4 +1,5 @@
 import Lean.Util.Path
+import Lake.Toml.Load
 import RunThePaper.Artifact.Commands
 
 /-!
@@ -45,11 +46,16 @@ structure Versions where
   /-- this package's version -/
   rtp : String
 
-/-- the `Spec` artifact of an entry, from the environment its module was imported into -/
+/-- the `Spec` artifact of an entry, from the environment its module was imported into: the
+definition must be declared in that module, and every field of its variants have a variant -/
 def specJson (e : SpecEntry) (v : Versions) : MetaM Json := do
   let env ← getEnv
-  let some (.defnInfo _) := env.find? e.declaration
-    | throwError "{e.declaration} is not a definition of {e.module}"
+  let some (.defnInfo _) := env.find? e.declaration | throwError "{e.declaration} is not a definition"
+  unless (env.getModuleIdxFor? e.declaration).bind (env.header.moduleNames[·.toNat]?) == some e.module do
+    throwError "{e.declaration} is not declared in {e.module}"
+  for (f, _) in ← fields e.declaration do
+    unless (declaredVariants env e.declaration).contains f.toString do
+      throwError "field {f} of the variants of {e.declaration} has no rtp_variant"
   let (variants, clauses, properties) ← records e.id (entries env e.declaration)
   return Json.mkObj [("schemaVersion", schemaVersion), ("id", e.id), ("family", e.family),
     ("title", e.title), ("papers", e.papers),
@@ -81,17 +87,14 @@ def locked (manifest : Json) (pkg : String) : Except String String := do
       return ← p.getObjValAs? String "rev"
   throw s!"the manifest locks no package {pkg}"
 
-/-- the `version` of the `[project]` table of `pyproject.toml` -/
-def projectVersion (text : String) : Except String String := do
-  let lines := text.splitOn "\n" |>.map (·.trimAscii.toString)
-  let rest := lines.dropWhile (· != "[project]") |>.drop 1 |>.takeWhile (!·.startsWith "[")
-  for l in rest do
-    if let [k, v] := l.splitOn "=" then
-      if k.trimAscii.toString == "version" then
-        let v := v.trimAscii.toString
-        if v.length ≥ 2 && v.startsWith "\"" && v.endsWith "\"" then
-          return String.ofList (v.toList.drop 1 |>.dropLast)
-  throw "pyproject.toml has no version in [project]"
+/-- the `version` of the `[project]` table of `pyproject.toml`, read with Lake's TOML parser -/
+def projectVersion (text : String) : IO String := do
+  let some t ← (Lake.Toml.loadToml (Parser.mkInputContext text "pyproject.toml")).toBaseIO <&> (·.toOption)
+    | throw (IO.userError "pyproject.toml is not TOML")
+  let some (.table' _ p) := t.find? `project | throw (IO.userError "pyproject.toml has no [project]")
+  let some (.string _ v) := p.find? `version
+    | throw (IO.userError "pyproject.toml has no version in [project]")
+  return v
 
 /-- the version pins, read from files of this package, `lean/` being the working directory -/
 def versions : IO Versions := do
@@ -101,7 +104,7 @@ def versions : IO Versions := do
     lean := (← IO.FS.readFile "lean-toolchain").trimAscii.toString
     torchlean := ← lift (locked manifest "TorchLean")
     floatlib := ← lift (locked manifest "floatlib")
-    rtp := ← lift (projectVersion (← IO.FS.readFile "../pyproject.toml")) }
+    rtp := ← projectVersion (← IO.FS.readFile "../pyproject.toml") }
 
 /-- the artifact of a spec id, or none when `specs.json` has no such spec -/
 unsafe def exportSpec (id : String) : IO (Option Json) := do

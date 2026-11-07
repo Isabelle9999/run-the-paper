@@ -335,6 +335,30 @@ class Card(Artifact):
         return self
 
 
+LeanName = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*$")]
+
+
+class SpecEntry(Base):
+    """One entry of `specs.json`: where a spec's definition lives and what it cites."""
+
+    id: SpecId
+    family: Name
+    title: str
+    module: LeanName
+    declaration: LeanName
+    papers: list[PaperRef]
+    tags: list[Name]
+
+
+def specs(text: str) -> list[SpecEntry]:
+    """The entries of `specs.json`, each id once."""
+    entries = [SpecEntry.model_validate(e) for e in json.loads(text)]
+    ids = [e.id for e in entries]
+    if len(set(ids)) != len(ids):
+        raise ValueError("specs.json lists a spec id twice")
+    return entries
+
+
 def level(v: Vectors) -> Literal["certified", "enclosed"]:
     """The level of a vector suite, computed from its engine, never stored."""
     return "certified" if v.engine == "lean_exact" else "enclosed"

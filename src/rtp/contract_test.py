@@ -438,3 +438,27 @@ def test_exported_schemas_refuse_keys_the_models_refuse() -> None:
             contract.MODELS[name].model_validate(doc)
         with pytest.raises(jsonschema.ValidationError):
             exported(name).validate(doc)
+
+
+def test_specs_lists_each_entry_once() -> None:
+    e = {
+        "id": "rtp:grpo",
+        "family": "grpo",
+        "title": "t",
+        "module": "RunThePaper.Spec.GRPO",
+        "declaration": "RunThePaper.grpoLoss",
+        "papers": [],
+        "tags": ["loss"],
+    }
+    assert [x.id for x in contract.specs(json.dumps([e]))] == ["rtp:grpo"]
+    with pytest.raises(ValueError, match="lists a spec id twice"):
+        contract.specs(json.dumps([e, e]))
+    bads: list[dict[str, object]] = [
+        {"module": "Run The Paper"},
+        {"declaration": ".f"},
+        {"tags": ["Loss"]},
+        {"id": "grpo"},
+    ]
+    for bad in bads:
+        with pytest.raises(ValidationError):
+            contract.specs(json.dumps([{**e, **bad}]))

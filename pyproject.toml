@@ -65,7 +65,7 @@ ignore = ["PLR09", "PLR2004", "TRY003"]
 [tool.ruff.lint.per-file-ignores]
 "*_test.py" = ["S101", "S603", "S607", "T201"]
 "src/rtp/check.py" = ["S603", "S607", "T201"]
-"src/rtp/cli.py" = ["T201"]
+"src/rtp/cli.py" = ["S603", "S607", "T201"]
 "spikes/*.py" = ["S101", "S603", "S607", "T201"]
 
 [tool.mypy]

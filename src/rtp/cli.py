@@ -46,7 +46,8 @@ def export(ids: list[str]) -> int:
     """Export the named specs, or every spec, to `artifacts/<name>/spec.<hash>.json`.
 
     The module is built first, since the exporter imports its `.olean`; `latest.json` names the
-    newest artifact. Unknown ids exit 2, a failed build or export exits 1.
+    new artifact, and the spec's earlier artifacts are removed. Unknown ids exit 2, a failed build
+    or export exits 1.
     """
     entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
     unknown = sorted(set(ids) - {e.id for e in entries})
@@ -73,6 +74,8 @@ def export(ids: list[str]) -> int:
         folder = ROOT / "artifacts" / e.id.removeprefix("rtp:")
         folder.mkdir(parents=True, exist_ok=True)
         text = hash.canonical(spec.model_dump(mode="json")) + "\n"
+        for old in folder.glob("spec.*.json"):
+            old.unlink()
         (folder / name).write_text(text, encoding="utf-8", newline="\n")
         latest = hash.canonical({"spec": name}) + "\n"
         (folder / "latest.json").write_text(latest, encoding="utf-8", newline="\n")

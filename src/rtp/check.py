@@ -517,15 +517,22 @@ def export_current() -> bool:
     """`artifacts/` holds exactly what a fresh export of every spec writes, byte for byte.
 
     The export runs in place; what it changed is put back, so the gate leaves the tree as it was.
+    A `specs.json` the export cannot read fails the gate with its reason.
     """
     art = ROOT / "artifacts"
     before = {p: p.read_bytes() for p in art.rglob("*") if p.is_file()}
+    folders = {p for p in art.rglob("*") if p.is_dir()}
     try:
         code = cli.export([])
-        after = {p: p.read_bytes() for p in art.rglob("*") if p.is_file()}
+    except ValueError as x:
+        print(f"export: specs.json is not readable\n{x}")
+        code = 1
     finally:
-        for p in {p for p in art.rglob("*") if p.is_file()} - before.keys():
+        after = {p: p.read_bytes() for p in art.rglob("*") if p.is_file()}
+        for p in after.keys() - before.keys():
             p.unlink()
+        for p in sorted({p for p in art.rglob("*") if p.is_dir()} - folders, reverse=True):
+            p.rmdir()
         for p, data in before.items():
             p.write_bytes(data)
     if code != 0:

@@ -87,6 +87,9 @@ def test_export_writes_the_artifact_by_its_hash_and_names_it_latest(
     assert cli.export([]) == 0  # again: byte for byte the same files
     assert sorted(p.name for p in (out / "grpo").iterdir()) == ["latest.json", name]
     assert (out / "grpo" / name).read_bytes() == text
+    (out / "grpo" / "spec.old.json").write_text("an earlier spec\n", encoding="utf-8")
+    assert cli.export([]) == 0  # a changed spec replaces the earlier artifact
+    assert sorted(p.name for p in (out / "grpo").iterdir()) == ["latest.json", name]
 
 
 def test_export_runs_only_the_named_specs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

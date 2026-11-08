@@ -945,7 +945,7 @@ def test_export_current_refuses_what_a_fresh_export_would_not_write(
     monkeypatch.setattr(cli, "export", fresh)
     assert check.export_current() is False
     assert "artifacts/a/spec.h.json: not committed" in capsys.readouterr().out
-    assert sorted(art.iterdir()) == []  # what the export wrote is removed again
+    assert not art.exists()  # what the export wrote is removed again, its folder too
     fresh([])
     assert check.export_current() is True
     (art / "spec.h.json").write_text("tampered\n", encoding="utf-8")
@@ -959,6 +959,15 @@ def test_export_current_refuses_what_a_fresh_export_would_not_write(
     (art / "spec.old.json").unlink()
     monkeypatch.setattr(cli, "export", lambda _ids: 1)
     assert check.export_current() is False
+
+    def unreadable(_ids: list[str]) -> int:
+        (art / "spec.new.json").write_text("half\n", encoding="utf-8")
+        raise ValueError("specs.json is not JSON")
+
+    monkeypatch.setattr(cli, "export", unreadable)
+    assert check.export_current() is False
+    assert "export: specs.json is not readable\nspecs.json is not JSON" in capsys.readouterr().out
+    assert sorted(p.name for p in art.iterdir()) == ["latest.json", "spec.h.json"]
 
 
 def test_fetched_keeps_a_tree_at_its_pin_and_refetches_any_other(

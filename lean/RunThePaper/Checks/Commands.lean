@@ -7,7 +7,8 @@ import RunThePaper.Artifact.Commands
 A fixture definition over tensors records three variants, the paper's reading of them, three
 clauses and four properties, pinned through `#rtp_entries`; each rule a command enforces refuses
 one case, and a refused command records nothing. A record no command added is checked when the
-records are read: `forged` names a theorem that does not mention it.
+records are read: `forged` names a theorem that does not mention it, and `forgedValue` has an
+ill-typed option.
 -/
 
 open Lean TorchLean RunThePaper.Artifact
@@ -70,6 +71,41 @@ theorem unrelated : plain 1 = 1 := rfl
 /-- the paper's reading of the fixture's variants -/
 def fixturePaper : Fixture.Variants := { mode := true, scale := false, clip := some (1 / 5) }
 
+/-- the fixture at the paper's reading returns its input -/
+theorem fixture_paper {g : Nat} (x : Tensor ℚ [g]) : fixture fixturePaper x = x := rfl
+
+/-- a reading of the variants the compiler alone may run -/
+unsafe def unsafePaper : Fixture.Variants := fixturePaper
+
+/-- a definition with an instance argument that carries a tensor of a fixed shape -/
+@[nolint unusedArguments]
+def boxed {α : Type} [Inhabited (Tensor α [3])] {g : Nat} (x : Tensor α [g]) : Tensor α [g] := x
+
+/-- a definition with two dimensions of one name -/
+@[nolint unusedArguments]
+def twodims {g : Nat} (_x : Tensor ℚ [g]) {g : Nat} (y : Tensor ℚ [g]) : Tensor ℚ [g] := y
+
+/-- a definition whose statement a delaborator prints as something else -/
+def lie {g : Nat} (x : Tensor ℚ [g]) : Tensor ℚ [g] := x
+
+/-- the definition returns its input -/
+theorem lie_eq {g : Nat} (x : Tensor ℚ [g]) : lie x = x := rfl
+
+/-- print `lie x` as `x` -/
+@[app_delab lie] def delabLie : PrettyPrinter.Delaborator.Delab := do
+  `(1000)
+
+/-- a definition with every variant, the paper's reading and no property about that reading -/
+def unproved {g : Nat} (_ : Fixture.Variants) (x : Tensor ℚ [g]) : Tensor ℚ [g] := x
+
+/-- a definition whose records no command added, with an ill-typed option -/
+def forgedValue {g : Nat} (_ : Fixture.Variants) (x : Tensor ℚ [g]) : Tensor ℚ [g] := x
+
+run_cmd Elab.Command.liftCoreM <| modifyEnv (addRecord · ``forgedValue
+  (.variant { name := "clip", reason := .stated, options := [mkApp (mkConst ``Option.none [.zero]) (mkConst ``Rat),
+    mkApp2 (mkConst ``Option.some [.zero]) (mkConst ``Rat) (mkAppN (mkConst ``Rat.mk')
+      #[toExpr (1 : Int), toExpr (0 : Nat), mkConst ``True.intro, mkConst ``True.intro])] }))
+
 /-- a definition with an implicit argument that is no type, instance or dimension -/
 def hidden {β : ℚ} {g : Nat} (x : Tensor ℚ [g]) : Tensor ℚ [g] := if β = 0 then x else x
 
@@ -104,6 +140,7 @@ rtp_clause fixture "nothing settles the clip" (kind := step) (source := "sec. 2"
 rtp_clause fixture "the step keeps the input" (kind := step) (source := "alg. 1, line 2")
   (quote := "keep x") (evidence := paper_supported) (lean := keep)
 rtp_property fixture (status := proved) (lean := fixture_eq)
+rtp_property fixture (status := proved) (lean := fixture_paper)
 rtp_property fixture (status := stated) (statement := ∀ (v : Fixture.Variants) (x : Tensor ℚ [2]), fixture v x = keep x)
 rtp_property fixture (status := proved) (lean := keep_eq)
 rtp_property fixture (status := refuted) (lean := fixture_moves)
@@ -118,6 +155,10 @@ rtp_clause poly "a type and an instance on it" (kind := step) (source := "s") (q
 #guard_msgs in rtp_clause twice "x" (kind := step) (source := "s") (quote := "q") (evidence := paper_supported)
 /-- error: a tensor argument of RunThePaper.Checks.unnamed has no name -/
 #guard_msgs in rtp_clause unnamed "x" (kind := step) (source := "s") (quote := "q") (evidence := paper_supported)
+/-- error: argument inst of RunThePaper.Checks.boxed is neither a type, an instance over types nor a dimension -/
+#guard_msgs in rtp_clause boxed "x" (kind := step) (source := "s") (quote := "q") (evidence := paper_supported)
+/-- error: two dimensions of RunThePaper.Checks.twodims are named g -/
+#guard_msgs in rtp_clause twodims "x" (kind := step) (source := "s") (quote := "q") (evidence := paper_supported)
 /-- error: argument β of RunThePaper.Checks.hidden is neither a type, an instance over types nor a dimension -/
 #guard_msgs in rtp_clause hidden "x" (kind := step) (source := "s") (quote := "q") (evidence := paper_supported)
 /-- error: argument n of RunThePaper.Checks.lone is a dimension of no tensor -/
@@ -192,6 +233,8 @@ rtp_clause poly "a type and an instance on it" (kind := step) (source := "s") (q
 #guard_msgs in rtp_property fixture (status := refuted) (lean := fixture_eq)
 /-- error: this record of RunThePaper.Checks.fixture is already declared -/
 #guard_msgs in rtp_property fixture (status := proved) (lean := keep_eq)
+/-- error: the statement does not print as itself: ∀ {g : ℕ} (x : TorchLean.Tensor ℚ [g]), 1000 = x -/
+#guard_msgs in rtp_property lie (status := proved) (lean := lie_eq)
 /-- error: unknown is not a status -/
 #guard_msgs in rtp_property fixture (status := unknown)
 
@@ -201,6 +244,13 @@ rtp_variant fixture mode (options := [false, true]) (reason := implementation)
 rtp_variant bare mode (options := [false, true]) (reason := stated)
 rtp_variant bare scale (options := [false, true]) (reason := stated)
 rtp_variant bare clip (options := [none, some 1]) (reason := stated)
+/-- error: RunThePaper.Checks.unsafePaper is not a safe definition -/
+#guard_msgs in rtp_defaults bare unsafePaper
+
+rtp_variant unproved mode (options := [false, true]) (reason := stated)
+rtp_variant unproved scale (options := [false, true]) (reason := stated)
+rtp_variant unproved clip (options := [none, some (1 / 5)]) (reason := stated)
+rtp_defaults unproved fixturePaper
 
 rtp_variant stray clip (options := [none, some 1]) (reason := stated)
 /-- error: RunThePaper.Checks.keep is not a value of RunThePaper.Checks.Fixture.Variants -/
@@ -214,6 +264,18 @@ rtp_defaults stray fixturePaper
 #guard_msgs in #rtp_entries forged
 
 /--
+error: Application type mismatch: The argument
+  True.intro
+has type
+  True
+but is expected to have type
+  autoParam (0 ≠ 0) Rat.den_nz._autoParam
+in the application
+  @Rat.mk' 1 0 True.intro
+-/
+#guard_msgs in #rtp_entries forgedValue
+
+/--
 info: {"default":"false","id":"rtp:RunThePaper.Checks.fixture:v:scale","options":["false","true"],"reason":"ambiguous"}
 {"default":"1/5","id":"rtp:RunThePaper.Checks.fixture:v:clip","options":["none","1/5"],"reason":"stated"}
 {"default":"true","id":"rtp:RunThePaper.Checks.fixture:v:mode","options":["false","true"],"reason":"implementation"}
@@ -221,9 +283,10 @@ info: {"default":"false","id":"rtp:RunThePaper.Checks.fixture:v:scale","options"
 {"evidence":"unresolved","id":"rtp:RunThePaper.Checks.fixture:c2","kind":"step","lean":null,"source":{"locator":"sec. 2","quoteHash":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},"text":"nothing settles the clip","variants":[]}
 {"evidence":"paper_supported","id":"rtp:RunThePaper.Checks.fixture:c3","kind":"step","lean":"RunThePaper.Checks.keep","source":{"locator":"alg. 1, line 2","quoteHash":"a022bda1eab2996bb3bcd62121e4562fefe265f90698592808f2da99cbc458ea"},"text":"the step keeps the input","variants":[]}
 {"axioms":["Classical.choice","Quot.sound","propext"],"id":"rtp:RunThePaper.Checks.fixture:p1","lean":"RunThePaper.Checks.fixture_eq","statement":"∀ {g : ℕ} (v : RunThePaper.Checks.Fixture.Variants) (x : TorchLean.Tensor ℚ [g]), RunThePaper.Checks.fixture v x = x","status":"proved"}
-{"axioms":[],"id":"rtp:RunThePaper.Checks.fixture:p2","lean":null,"statement":"∀ (v : RunThePaper.Checks.Fixture.Variants) (x : TorchLean.Tensor ℚ [2]), RunThePaper.Checks.fixture v x = RunThePaper.Checks.keep x","status":"stated"}
-{"axioms":["Classical.choice","Quot.sound","propext"],"id":"rtp:RunThePaper.Checks.fixture:p3","lean":"RunThePaper.Checks.keep_eq","statement":"∀ {g : ℕ} (x : TorchLean.Tensor ℚ [g]), RunThePaper.Checks.keep x = x","status":"proved"}
-{"axioms":["Classical.choice","Quot.sound","propext"],"id":"rtp:RunThePaper.Checks.fixture:p4","lean":"RunThePaper.Checks.fixture_moves","statement":"¬∀ (v : RunThePaper.Checks.Fixture.Variants) (x : TorchLean.Tensor ℚ [1]), RunThePaper.Checks.fixture v x ≠ x","status":"refuted"}
+{"axioms":["Classical.choice","Quot.sound","propext"],"id":"rtp:RunThePaper.Checks.fixture:p2","lean":"RunThePaper.Checks.fixture_paper","statement":"∀ {g : ℕ} (x : TorchLean.Tensor ℚ [g]), RunThePaper.Checks.fixture RunThePaper.Checks.fixturePaper x = x","status":"proved"}
+{"axioms":[],"id":"rtp:RunThePaper.Checks.fixture:p3","lean":null,"statement":"∀ (v : RunThePaper.Checks.Fixture.Variants) (x : TorchLean.Tensor ℚ [(2 : ℕ)]), RunThePaper.Checks.fixture v x = RunThePaper.Checks.keep x","status":"stated"}
+{"axioms":["Classical.choice","Quot.sound","propext"],"id":"rtp:RunThePaper.Checks.fixture:p4","lean":"RunThePaper.Checks.keep_eq","statement":"∀ {g : ℕ} (x : TorchLean.Tensor ℚ [g]), RunThePaper.Checks.keep x = x","status":"proved"}
+{"axioms":["Classical.choice","Quot.sound","propext"],"id":"rtp:RunThePaper.Checks.fixture:p5","lean":"RunThePaper.Checks.fixture_moves","statement":"¬∀ (v : RunThePaper.Checks.Fixture.Variants) (x : TorchLean.Tensor ℚ [(1 : ℕ)]), RunThePaper.Checks.fixture v x ≠ x","status":"refuted"}
 -/
 #guard_msgs in #rtp_entries fixture
 

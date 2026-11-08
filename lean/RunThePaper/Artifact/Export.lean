@@ -49,7 +49,7 @@ structure Versions where
 
 /-- the `Spec` artifact of an entry, from the environment its module was imported into: the
 definition must be declared in that module, every field of its variants have a variant, and the
-paper's reading of the variants be declared -/
+paper's reading of the variants be declared, with a proved property about it -/
 def specJson (e : SpecEntry) (v : Versions) : MetaM Json := do
   let env ← getEnv
   let some (.defnInfo _) := env.find? e.declaration | throwError "{e.declaration} is not a definition"
@@ -62,6 +62,12 @@ def specJson (e : SpecEntry) (v : Versions) : MetaM Json := do
       throwError "field {f} of the variants of {e.declaration} has no rtp_variant"
   unless fs.isEmpty || es.any (· matches .paper _) do
     throwError "{e.declaration} has no rtp_defaults"
+  if let some p := es.findSome? (fun | .paper n => some n | _ => none) then
+    let about ← es.anyM fun
+      | .property { status := .proved, lean := some n, .. } =>
+        return (← getConstInfo n).type.getUsedConstants.contains p
+      | _ => pure false
+    unless about do throwError "no proved property of {e.declaration} mentions {p}"
   let (variants, clauses, properties) ← records e.declaration e.id es
   return Json.mkObj [("schemaVersion", schemaVersion), ("id", e.id), ("family", e.family),
     ("title", e.title), ("papers", e.papers),

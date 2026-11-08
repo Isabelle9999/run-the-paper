@@ -13,21 +13,23 @@ its properties into a persistent environment extension, keyed by the
 definition; `rtp_export` imports the spec module and writes the `Spec` from
 the records that module added, the definition's type and the axioms the
 kernel reports. A record is checked against the environment when a command
-adds it and again, every one, when the spec is exported, so a record that
-no command added, or one Lean did not check, fails the export.
+adds it and again, every one, when the spec is exported, its terms type
+checked, so a record no command added meets the same rules or fails the
+export.
 
 ## Rules
 
 - A record is added only from the module that declares its definition, and
   only for a definition whose signature exports: every explicit argument a
   named tensor or its one structure of variants, every other argument a
-  type, an instance over types or a dimension of a tensor, the value a
-  tensor.
+  type, an instance over types that names no tensor, or a dimension of a
+  tensor, no two dimensions with one name, the value a tensor.
 - A variant is a field of that structure; its options are closed Lean values
   of the field's type, at least two, distinct as the artifact encodes them:
   a Boolean, a natural number, a rational in lowest terms, or an option of
-  one. Its default is that field of the one value `rtp_defaults` names, the
-  reading the spec takes as the paper's own, and is one of the options.
+  one. Its default is that field of the one value `rtp_defaults` names, a
+  safe definition and the reading the spec takes as the paper's own, and is
+  one of the options.
 - A clause names declared variants, each once; an ambiguous or inferred one
   names the variant that records the choice. Its realization is a name: the
   definition or a definition of its module the definition uses. It keeps
@@ -36,19 +38,23 @@ no command added, or one Lean did not check, fails the export.
   definition or a definition it uses; a refuted one states a negation. A
   stated property gives its statement, a closed proposition that does. The
   artifact's statement is the proposition as Lean prints it, every name in
-  full; the words for a reader belong in the card.
+  full and every numeral with its type, and only when that text parses and
+  elaborates back to the proposition itself; the words for a reader belong
+  in the card.
 - A record already declared is refused. Ids are positions: `c<k>` and `p<k>`
   count a definition's clauses and properties in declaration order.
 - The exporter refuses a definition outside the module `specs.json` names, a
-  field of the variants with no `rtp_variant`, and a definition with
-  variants and no `rtp_defaults`.
+  field of the variants with no `rtp_variant`, a definition with variants
+  and no `rtp_defaults`, and one with no proved property whose statement
+  mentions the `rtp_defaults` value.
 
 ## Consequences
 
 - Nothing is written to disk during elaboration, so a cached build still
   exports, and an export twice is byte for byte the same.
-- A statement says what its theorem proves, because it is the theorem's
-  type; whether a theorem is the right one to prove is the reader's call.
+- A statement says what its theorem proves: it is the theorem's type, and a
+  printer that changes it, a spec's own included, fails the round trip.
+  Whether a theorem is the right one to prove is the reader's call.
 - `rtp export` replaces a spec's earlier artifact; the `export` gate
   re-exports every spec and refuses a committed artifact that differs, one
   that is missing and one that no spec writes.

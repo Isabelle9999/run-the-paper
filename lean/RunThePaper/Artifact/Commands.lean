@@ -102,7 +102,8 @@ def signature (decl : Name) : MetaM (Json × Option Name) := do
         let t ← whnf d.type
         if t.isSort then continue
         let types ← (collectFVars {} d.type).fvarIds.allM fun f => return (← whnf (← f.getType)).isSort
-        if d.binderInfo.isInstImplicit && d.type.hasFVar && types then continue
+        let tensor := (d.type.find? (·.isConstOf tensorName)).isSome
+        if d.binderInfo.isInstImplicit && d.type.hasFVar && types && !tensor then continue
         if t.isConstOf ``Nat then
           dims := dims.push d
           continue
@@ -121,6 +122,8 @@ def signature (decl : Name) : MetaM (Json × Option Name) := do
     for d in dims do
       unless tensors.any (·.containsFVar d.fvarId) do
         throwError "argument {d.userName} of {decl} is a dimension of no tensor"
+      if (dims.filter (·.userName == d.userName)).size > 1 then
+        throwError "two dimensions of {decl} are named {d.userName}"
     let some s ← tensorShape? out | throwError "the value of {decl} is not a tensor"
     return (Json.mkObj [("inputs", toJson inputs), ("parameters", toJson ([] : List Json)),
       ("outputs", toJson [Json.mkObj [("name", "out"), ("shape", s), ("role", "output")]])],
@@ -161,6 +164,7 @@ an option of one, `none` or its value's -/
 def encode (t e : Expr) : MetaM String := do
   if e.hasSorry || e.hasExprMVar || e.hasFVar || !(← isDefEq (← inferType e) t) then
     throwError "{e} is not a closed value of {t}"
+  Meta.check e
   let s ← if t.isAppOfArity ``Option 1 then do
       let w ← whnf e
       if w.isAppOfArity ``Option.none 1 then pure (some "none")
@@ -191,11 +195,26 @@ def variantNames (es : Array Entry) : List String :=
     | .variant r => some r.name
     | _ => none
 
-/-- refuse a proposition that is not closed or mentions neither the definition nor its parts -/
+/-- a proposition as Lean prints it, on one line, every name in full and every numeral with its
+type, refused unless the text parses and elaborates back to the proposition itself -/
+def printed (p : Expr) : MetaM String := do
+  let opts := ({} : Options).setBool `pp.fullNames true |>.setBool `pp.numericTypes true
+  let s := (← withOptions (fun _ => opts) (PrettyPrinter.ppExpr p)).pretty 100000
+  let back ← match Parser.runParserCategory (← getEnv) `term s with
+    | .ok stx => withoutModifyingState <|
+        (do instantiateMVars (← Term.elabTermAndSynthesize stx none) : TermElabM Expr).run'
+    | .error _ => pure (mkConst `none)
+  unless back.eqv p do throwError "the statement does not print as itself: {s}"
+  return s
+
+/-- refuse a proposition that is not closed and well typed, does not print as itself, or mentions
+neither the definition nor its parts -/
 def mentions (decl : Name) (what : MessageData) (p : Expr) : MetaM Unit := do
   if p.hasSorry || p.hasExprMVar || p.hasFVar then throwError "{what} is not a closed proposition"
+  Meta.check p
   unless p.getUsedConstants.any (← parts decl).contains do
     throwError "{what} mentions neither {decl} nor a definition it uses"
+  discard <| printed p
 
 /-- check one record of a definition against the environment, given the records before it -/
 def check (decl : Name) (before : Array Entry) : Entry → MetaM Unit
@@ -212,6 +231,7 @@ def check (decl : Name) (before : Array Entry) : Entry → MetaM Unit
       throwError "the paper's reading of the variants of {decl} is already declared"
     let some s := (← signature decl).2 | throwError "{decl} has no structure of variants"
     let some (.defnInfo i) := (← getEnv).find? n | throwError "{n} is not a definition"
+    unless i.safety == .safe do throwError "{n} is not a safe definition"
     unless ← isDefEq i.type (.const s []) do throwError "{n} is not a value of {s}"
   | .clause r => do
     for v in r.variants do
@@ -246,10 +266,6 @@ def check (decl : Name) (before : Array Entry) : Entry → MetaM Unit
 /-- the axioms a constant depends on, sorted -/
 def axiomsOf (n : Name) : MetaM (List String) := do
   return ((← collectAxioms n).toList.map toString).mergeSort
-
-/-- a proposition as Lean prints it, on one line, every name in full -/
-def printed (p : Expr) : MetaM String :=
-  return (← withOptions (fun _ => ({} : Options).setBool `pp.fullNames true) (ppExpr p)).pretty 100000
 
 /-- a declaration's variants, clauses and properties as the artifact of a spec id writes them,
 each record checked against the environment and the records before it -/

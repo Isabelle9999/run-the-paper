@@ -6,10 +6,11 @@ import RunThePaper.Artifact.Commands
 # Export
 
 `lake exe rtp_export <spec>` reads the spec's entry in `specs.json`, imports its module, and
-prints its `Spec` artifact as JSON: the records of the definition from the extension, with their
-ids; the signature from the definition's type; the axioms of the definition and of each proved or
-refuted property's theorem, from `collectAxioms`; and the version pins, read from the toolchain
-file, the manifest and `pyproject.toml`. The exporter imports spec modules at run time, so it
+prints its `Spec` artifact as JSON: the records the spec's module added to the definition, each
+checked again against the environment, with their ids; the signature from the definition's type;
+the axioms of the definition and of each proved or refuted property's theorem, from
+`collectAxioms`; and the version pins, read from the toolchain file, the manifest and
+`pyproject.toml`. The exporter imports spec modules at run time, so it
 never links the tensor library.
 -/
 
@@ -47,16 +48,21 @@ structure Versions where
   rtp : String
 
 /-- the `Spec` artifact of an entry, from the environment its module was imported into: the
-definition must be declared in that module, and every field of its variants have a variant -/
+definition must be declared in that module, every field of its variants have a variant, and the
+paper's reading of the variants be declared -/
 def specJson (e : SpecEntry) (v : Versions) : MetaM Json := do
   let env ← getEnv
   let some (.defnInfo _) := env.find? e.declaration | throwError "{e.declaration} is not a definition"
   unless (env.getModuleIdxFor? e.declaration).bind (env.header.moduleNames[·.toNat]?) == some e.module do
     throwError "{e.declaration} is not declared in {e.module}"
-  for (f, _) in ← fields e.declaration do
-    unless (declaredVariants env e.declaration).contains f.toString do
+  let es := declared env e.declaration
+  let fs ← fields e.declaration
+  for (f, _) in fs do
+    unless (variantNames es).contains f.toString do
       throwError "field {f} of the variants of {e.declaration} has no rtp_variant"
-  let (variants, clauses, properties) ← records e.id (entries env e.declaration)
+  unless fs.isEmpty || es.any (· matches .paper _) do
+    throwError "{e.declaration} has no rtp_defaults"
+  let (variants, clauses, properties) ← records e.declaration e.id es
   return Json.mkObj [("schemaVersion", schemaVersion), ("id", e.id), ("family", e.family),
     ("title", e.title), ("papers", e.papers),
     ("versions", Json.mkObj [("lean", v.lean), ("torchlean", v.torchlean),

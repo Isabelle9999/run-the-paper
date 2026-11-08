@@ -15,7 +15,8 @@ checks it, and never decides it.
 ## A spec
 
 `lean/RunThePaper/Spec/<Family>.lean` states one method family: a
-structure of variants, one definition over tensors that takes it, the
+structure of variants and the value of it that is the paper's reading, one
+definition over tensors that takes it, the
 definitions it is built from, the theorems about it, and the `rtp_*`
 commands that record its variants, clauses and properties. Every theorem a
 property names is followed by `#guard_msgs in #print axioms`.
@@ -28,10 +29,12 @@ property names is followed by `#guard_msgs in #print axioms`.
 - `Artifact/Records.lean`: the records and the enumerations, spelled as the
   contract's strings.
 - `Artifact/Extension.lean`: the persistent environment extension, keyed by
-  definition; records keep declaration order across imports.
+  definition; each module's records keep their order, and the exporter reads
+  only the spec module's.
 - `Artifact/Sha256.lean`: SHA-256 for clause quotes.
-- `Artifact/Commands.lean`: the commands, the rules they enforce, the
-  signature of a definition, and the records as the artifact writes them.
+- `Artifact/Commands.lean`: the commands, the rules every record is checked
+  against when it is added and when it is exported, the signature of a
+  definition, and the records as the artifact writes them.
 - `Artifact/Export.lean`: the `Spec` of an entry, the version pins, and
   `rtp_export`'s import of the spec module at run time.
 
@@ -40,7 +43,8 @@ property names is followed by `#guard_msgs in #print axioms`.
 `uv run rtp export <id>` builds the spec's module, runs
 `lake exe rtp_export <id>`, loads the JSON through `migrate.load` into the
 `Spec` model, and writes its canonical form to
-`artifacts/<name>/spec.<hash>.json`, with `latest.json` naming it. The
+`artifacts/<name>/spec.<hash>.json`, with `latest.json` naming it and the
+spec's earlier artifact removed. The
 executable imports the module rather than linking it, so it links neither
 the tensor library nor its native code.
 
@@ -49,5 +53,5 @@ the tensor library nor its native code.
 `uv run check` runs every gate; README lists them. The Lean gates run on
 Linux: the build with warnings as errors, a kernel replay of every module,
 the axiom audit, the executables' usage, Batteries' linters, and the
-export. `uv run check nanoda` runs a second kernel over the exported
-environment, outside the default set.
+export. `uv run check nanoda` runs a second kernel over each module root's
+exported environment, outside the default set.

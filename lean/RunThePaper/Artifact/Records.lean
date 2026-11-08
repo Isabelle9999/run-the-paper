@@ -1,11 +1,13 @@
 import Lean.Data.Json
+import Lean.Expr
 
 /-!
 # Records
 
-What a spec declares next to its definition: its variants, its clauses traced to the paper and
-its properties. The fields mirror the contract's `Variant`, `Clause` and `Property`; ids and
-axioms are assigned when the spec is exported.
+What a spec declares next to its definition: its variants, its clauses traced to the paper, its
+properties and its paper's reading of every variant. The fields mirror the contract's `Variant`,
+`Clause` and `Property`; values and statements are kept as Lean terms, and ids, encodings,
+statements and axioms are computed from them when the spec is exported.
 -/
 
 namespace RunThePaper.Artifact
@@ -34,13 +36,11 @@ inductive PropertyStatus where
 structure VariantRecord where
   /-- the field of the variants structure -/
   name : String
-  /-- the readings, each a value of the field, as Lean prints it -/
-  options : List String
-  /-- the reading the spec takes as the paper's own -/
-  default : String
+  /-- the readings, each a value of the field -/
+  options : List Lean.Expr
   /-- why the choice is a variant -/
   reason : VariantReason
-  deriving Repr, DecidableEq, Inhabited
+  deriving Repr, BEq, Inhabited
 
 /-- one statement of the paper the definition realizes -/
 structure ClauseRecord where
@@ -58,23 +58,25 @@ structure ClauseRecord where
   lean : Option Lean.Name
   /-- the variants that record its choices -/
   variants : List String
-  deriving Repr, DecidableEq, Inhabited
+  deriving Repr, BEq, Inhabited
 
 /-- a statement about the definition, with the theorem that settles it -/
 structure PropertyRecord where
-  /-- the statement, in words -/
-  statement : String
   /-- where it stands -/
   status : PropertyStatus
-  /-- the theorem that settles it -/
+  /-- the theorem that settles it, for a proved or refuted property -/
   lean : Option Lean.Name
-  deriving Repr, DecidableEq, Inhabited
+  /-- the statement of a stated property; a theorem's is its type -/
+  statement : Option Lean.Expr
+  deriving Repr, BEq, Inhabited
 
 /-- one record of a declaration -/
 inductive Entry where
   | variant (r : VariantRecord)
   | clause (r : ClauseRecord)
   | property (r : PropertyRecord)
-  deriving Repr, DecidableEq, Inhabited
+  /-- the value of the variants structure that is the paper's reading of every variant -/
+  | paper (value : Lean.Name)
+  deriving Repr, BEq, Inhabited
 
 end RunThePaper.Artifact

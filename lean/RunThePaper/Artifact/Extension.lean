@@ -4,9 +4,9 @@ import RunThePaper.Artifact.Records
 /-!
 # The records of each declaration
 
-A persistent environment extension keyed by declaration name: the `rtp_*` commands add records
-while a module elaborates, the records travel in the module's `.olean`, and the exporter reads
-them back from the environment. Nothing is written to disk during elaboration, so a cached build
+A persistent environment extension: the `rtp_*` commands add records, keyed by declaration, while
+a module elaborates; the records travel in the module's `.olean`, and the exporter reads back the
+records of the spec's module only. Nothing is written to disk during elaboration, so a cached build
 exports the same records.
 -/
 
@@ -14,20 +14,21 @@ open Lean
 
 namespace RunThePaper.Artifact
 
-/-- append one record to its declaration's records -/
-def addEntry (s : NameMap (Array Entry)) (e : Name × Entry) : NameMap (Array Entry) :=
-  s.insert e.1 ((s.getD e.1 #[]).push e.2)
+/-- the records of every declaration, each with the module that added it -/
+initialize entriesExt : SimplePersistentEnvExtension (Name × Entry) Unit ←
+  registerSimplePersistentEnvExtension { addImportedFn := fun _ => (), addEntryFn := fun _ _ => () }
 
-/-- the records of every declaration, in the order they were declared -/
-initialize entriesExt : SimplePersistentEnvExtension (Name × Entry) (NameMap (Array Entry)) ←
-  registerSimplePersistentEnvExtension {
-    addImportedFn := mkStateFromImportedEntries addEntry {}
-    addEntryFn := addEntry
-  }
+/-- one declaration's records among a module's, in the order they were added -/
+def recordsOf (decl : Name) (es : Array (Name × Entry)) : Array Entry :=
+  es.filterMap fun (n, e) => if n == decl then some e else none
 
-/-- the records of one declaration, in declaration order -/
+/-- the records the module being elaborated added to a declaration -/
 def entries (env : Environment) (decl : Name) : Array Entry :=
-  (entriesExt.getState env).getD decl #[]
+  recordsOf decl (entriesExt.getEntries env).reverse.toArray
+
+/-- the records an imported module added to a declaration -/
+def moduleEntries (env : Environment) (m : ModuleIdx) (decl : Name) : Array Entry :=
+  recordsOf decl (entriesExt.getModuleEntries env m)
 
 /-- add a record to a declaration -/
 def addRecord (env : Environment) (decl : Name) (e : Entry) : Environment :=

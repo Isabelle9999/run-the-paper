@@ -29,6 +29,9 @@ structure Variants where
   /-- the KL coefficient `β`, or no KL term -/
   kl : Option ℚ
 
+/-- the reading of every variant the spec takes as the paper's; the paper states no `ε` -/
+def paper : Variants := ⟨true, true, false, some (1 / 5), some (1 / 25)⟩
+
 variable {α : Type} [Context α]
 
 /-- the mean of the group's rewards -/
@@ -77,8 +80,8 @@ def grpoObjective (v : Variants) {g t : Nat} (logp logpOld logpRef : Tensor α [
       mask[(i, j)] * tokenTerm v logp[(i, j)] logpOld[(i, j)] logpRef[(i, j)] (advantage v reward i))
     if v.lengthNorm then s / Tensor.sumSpec (Tensor.ofFn fun j : Fin t => mask[(i, j)]) else s) / (g : α)
 
-/-- equation 3 as the paper writes it, with the reading of each variant the spec takes as the
-paper's: population standard deviation, `ε = 1/5`, `β = 1/25` -/
+/-- equation 3 as the paper writes it, at the reading of each variant `paper` takes: population
+standard deviation, `ε = 1/5`, which the paper does not state, and `β = 1/25` -/
 def paperObjective {g t : Nat} (logp logpOld logpRef : Tensor α [g, t]) (reward : Tensor α [g])
     (mask : Tensor α [g, t]) : Tensor α [] :=
   let m := Tensor.sumSpec reward / (g : α)
@@ -105,10 +108,10 @@ def drGrpoObjective (clip : Option ℚ) {g t : Nat} (logp logpOld : Tensor α [g
         | some ε => min (r * (reward[i] - m)) (min (1 + (ε : α)) (max (1 - (ε : α)) r) * (reward[i] - m))
         | none => r * (reward[i] - m))) / (g : α)
 
-/-- at the paper's reading of every variant the objective is equation 3 -/
+/-- at `paper` the objective is equation 3 -/
 theorem paper_eq {g t : Nat} (logp logpOld logpRef : Tensor α [g, t]) (reward : Tensor α [g])
     (mask : Tensor α [g, t]) :
-    grpoObjective ⟨true, true, false, some (1 / 5), some (1 / 25)⟩ logp logpOld logpRef reward mask =
+    grpoObjective paper logp logpOld logpRef reward mask =
       paperObjective logp logpOld logpRef reward mask := by
   rfl
 
@@ -144,16 +147,12 @@ theorem kl_nonneg (logp logpRef : ℝ) : 0 ≤ klEstimate logp logpRef := by
 /-- info: 'RunThePaper.GRPO.kl_nonneg' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms kl_nonneg
 
-rtp_variant grpoObjective lengthNorm (options := [false, true]) (default := true)
-  (reason := implementation)
-rtp_variant grpoObjective stdNorm (options := [false, true]) (default := true)
-  (reason := implementation)
-rtp_variant grpoObjective stdSample (options := [false, true]) (default := false)
-  (reason := ambiguous)
-rtp_variant grpoObjective clip (options := [some (1 / 5), none]) (default := some (1 / 5))
-  (reason := ambiguous)
-rtp_variant grpoObjective kl (options := [some (1 / 25), none]) (default := some (1 / 25))
-  (reason := implementation)
+rtp_variant grpoObjective lengthNorm (options := [false, true]) (reason := implementation)
+rtp_variant grpoObjective stdNorm (options := [false, true]) (reason := implementation)
+rtp_variant grpoObjective stdSample (options := [false, true]) (reason := ambiguous)
+rtp_variant grpoObjective clip (options := [some (1 / 5), none]) (reason := ambiguous)
+rtp_variant grpoObjective kl (options := [some (1 / 25), none]) (reason := implementation)
+rtp_defaults grpoObjective paper
 
 rtp_clause grpoObjective "the group mean of the rewards" (kind := equation)
   (source := "sec. 4.1.2")
@@ -197,13 +196,9 @@ rtp_clause grpoObjective "a group whose rewards are all equal has standard devia
   (quote := "these rewards are normalized by subtracting the group average and dividing by the group standard deviation")
   (evidence := unresolved)
 
-rtp_property grpoObjective "at the paper's reading of every variant the objective is equation 3"
-  (status := proved) (lean := paper_eq)
-rtp_property grpoObjective "without length or standard deviation normalization and without the KL term the objective is Dr. GRPO's"
-  (status := proved) (lean := drGrpo_eq)
-rtp_property grpoObjective "for a nonnegative epsilon the clipped ratio lies in [1 - epsilon, 1 + epsilon]"
-  (status := proved) (lean := clip_bounds)
-rtp_property grpoObjective "every token's KL estimate is nonnegative" (status := proved)
-  (lean := kl_nonneg)
+rtp_property grpoObjective (status := proved) (lean := paper_eq)
+rtp_property grpoObjective (status := proved) (lean := drGrpo_eq)
+rtp_property grpoObjective (status := proved) (lean := clip_bounds)
+rtp_property grpoObjective (status := proved) (lean := kl_nonneg)
 
 end RunThePaper.GRPO

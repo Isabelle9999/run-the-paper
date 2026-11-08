@@ -35,8 +35,8 @@ def checksTarget : Nat := 0
 
 /-- two records of `checksTarget`, in the order they are added -/
 def checksEntries : Array Entry := #[
-  .variant { name := "a", options := ["x", "y"], default := "x", reason := .stated },
-  .property { statement := "s", status := .stated, lean := none }]
+  .variant { name := "a", options := [mkConst ``Bool.false, mkConst ``Bool.true], reason := .stated },
+  .property { status := .stated, lean := none, statement := some (mkConst ``True) }]
 
 run_cmd Elab.Command.liftCoreM do
   for e in checksEntries do modifyEnv (addRecord · `checksTarget e)

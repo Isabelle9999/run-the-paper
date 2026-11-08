@@ -58,10 +58,10 @@ stops at the first failure:
 | `mutation` | more than 20% of the substrate's mutants surviving its tests |
 
 `uv run check nanoda`, run only when named, has a second kernel, nanoda,
-check every module root as lean4export writes it, both at pinned commits;
-it needs cargo and runs on Linux. The export is written to a file and then
-checked, each step alone under a memory cap, and each prints its time and
-peak memory.
+check every module root as lean4export writes it, one root at a time, both
+at pinned commits; it needs cargo and runs on Linux. Each export is written
+to a file and then checked, so the two steps never hold memory at once, and
+each step prints its time and peak memory.
 
 `uv run check lint types` runs only the named gates; `uv run check --skip
 mutation` runs all the others. gitleaks and actionlint are fetched once into

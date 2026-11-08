@@ -563,7 +563,7 @@ NANODA = (  # a second kernel and its exporter, at pinned commits, fetched once 
         "8de7e0c4ed3052745a7f8725164efd9e76d84c56",
     ),
 )
-NANODA_MEMORY = 8 << 30  # bytes each nanoda step may reserve; past it only that step stops
+NANODA_STACK = 1 << 30  # bytes per checking worker; the 32 MiB default overflows on the library
 NANODA_AXIOMS = [
     "propext",
     "Classical.choice",
@@ -588,87 +588,86 @@ def fetched(name: str, url: str, rev: str) -> Path | None:
 
 
 def nanoda() -> bool:
-    """nanoda checks every module root as lean4export writes it, each step alone under a memory cap.
+    """nanoda checks each module root as lean4export writes it, one root at a time.
 
     Opt-in, Linux only: it runs only when named, `uv run check nanoda`, and needs cargo. The export
-    is written to a file and checked after, so the two never hold memory at once; each runs under
-    `RLIMIT_AS` of `NANODA_MEMORY`, so running out stops only that step. Each step prints its exit
-    code, peak memory and time. The axioms admitted are the three of `lean-axioms` and the one
-    core's own declarations need to load; `lean-axioms` still refuses it in this package.
+    is written to a file and checked after, so the two never hold memory at once. Each step prints
+    its exit code, peak memory and time. The axioms admitted are the three of `lean-axioms` and the
+    one core's own declarations need to load; `lean-axioms` still refuses it in this package.
     """
     if sys.platform == "win32":
         print("nanoda runs on Linux only")
         return False
-    import resource  # noqa: PLC0415 (posix only)
-
-    if not lean_build():
-        return False
-    export, checker = (fetched(*source) for source in NANODA)
-    if export is None or checker is None:
-        return False
-    if (
-        run(["lake", "build"], export)[0] != 0
-        or run(["cargo", "build", "--release", "--locked"], checker)[0] != 0
-    ):
-        return False
-    tools = ROOT / ".tools"
-    dump = tools / "nanoda.export"
-    config = tools / "nanoda.json"
-    config.write_text(
-        json.dumps(
-            {
-                "export_file_path": str(dump),
-                "use_stdin": False,
-                "num_threads": os.cpu_count() or 1,
-                "permitted_axioms": NANODA_AXIOMS,
-                "unpermitted_axiom_hard_error": False,
-                "nat_extension": True,
-                "string_extension": True,
-                "print_success_message": True,
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    def cap() -> None:
-        resource.setrlimit(resource.RLIMIT_AS, (NANODA_MEMORY, NANODA_MEMORY))
-
-    def capped(name: str, cmd: list[str], cwd: Path, out: IO[bytes] | int) -> tuple[int, str]:
-        start = time.monotonic()
-        piped = out == subprocess.PIPE
-        err = subprocess.STDOUT if piped else None  # an export file holds only the export
-        p = subprocess.Popen(cmd, cwd=cwd, stdout=out, stderr=err, preexec_fn=cap)  # noqa: PLW1509 (no threads)
-        text = cast("IO[bytes]", p.stdout).read().decode("utf-8", "replace") if piped else ""
-        _, status, use = os.wait4(p.pid, 0)
-        code = os.waitstatus_to_exitcode(status)
-        print(
-            f"{name}: exit {code}, peak {use.ru_maxrss >> 10} MB, {time.monotonic() - start:.0f} s"
-        )
-        return code, text
-
-    try:
-        with dump.open("wb") as f:
-            written, _ = capped(
-                "lean4export",
-                ["lake", "env", str(export / ".lake" / "build" / "bin" / "lean4export"), *ROOTS],
-                LEAN,
-                f,
-            )
-        print(f"export: {dump.stat().st_size >> 20} MB")
-        if written != 0:
+    else:  # noqa: RET505 (mypy skips the branch of another platform)
+        if not lean_build():
             return False
-        code, out = capped(
-            "nanoda",
-            [str(checker / "target" / "release" / "nanoda_bin"), str(config)],
-            ROOT,
-            subprocess.PIPE,
+        export, checker = (fetched(*source) for source in NANODA)
+        if export is None or checker is None:
+            return False
+        if (
+            run(["lake", "build"], export)[0] != 0
+            or run(["cargo", "build", "--release", "--locked"], checker)[0] != 0
+        ):
+            return False
+        tools = ROOT / ".tools"
+        dump = tools / "nanoda.export"
+        config = tools / "nanoda.json"
+        config.write_text(
+            json.dumps(
+                {
+                    "export_file_path": str(dump),
+                    "use_stdin": False,
+                    "num_threads": os.cpu_count() or 1,
+                    "stack_size_bytes": NANODA_STACK,
+                    "permitted_axioms": NANODA_AXIOMS,
+                    "unpermitted_axiom_hard_error": False,
+                    "nat_extension": True,
+                    "string_extension": True,
+                    "print_success_message": True,
+                }
+            ),
+            encoding="utf-8",
         )
-    finally:
-        dump.unlink(missing_ok=True)
-    print(out[-4000:])
-    if code != 0 and "memory allocation" in out:
-        print(f"nanoda stopped at its cap of {NANODA_MEMORY >> 20} MB")
-    return code == 0 and "with no typechecker errors" in out
+
+        def timed(name: str, cmd: list[str], cwd: Path, out: IO[bytes] | int) -> tuple[int, str]:
+            start = time.monotonic()
+            piped = out == subprocess.PIPE
+            err = subprocess.STDOUT if piped else None  # an export file holds only the export
+            p = subprocess.Popen(cmd, cwd=cwd, stdout=out, stderr=err)
+            text = cast("IO[bytes]", p.stdout).read().decode("utf-8", "replace") if piped else ""
+            _, status, use = os.wait4(p.pid, 0)
+            code = os.waitstatus_to_exitcode(status)
+            took = time.monotonic() - start
+            print(f"{name}: exit {code}, peak {use.ru_maxrss >> 10} MB, {took:.0f} s")
+            return code, text
+
+        dumper = export / ".lake" / "build" / "bin" / "lean4export"
+
+        def one(root: str) -> bool:
+            try:
+                with dump.open("wb") as f:
+                    written, _ = timed(
+                        f"lean4export {root}",
+                        ["lake", "env", str(dumper), root],
+                        LEAN,
+                        f,
+                    )
+                print(f"export of {root}: {dump.stat().st_size >> 20} MB")
+                if written != 0:
+                    return False
+                code, out = timed(
+                    f"nanoda {root}",
+                    [str(checker / "target" / "release" / "nanoda_bin"), str(config)],
+                    ROOT,
+                    subprocess.PIPE,
+                )
+            finally:
+                dump.unlink(missing_ok=True)
+            print(out[-4000:])
+            return code == 0 and "with no typechecker errors" in out
+
+        oks = [one(root) for root in ROOTS]  # one environment each (every executable has a main)
+        return all(oks)
 
 
 MUTATION_SURVIVAL_LIMIT = "20"  # percent; a score of 80 or more

@@ -990,25 +990,22 @@ class Child:
         self.stdout = None if out is None else io.BytesIO(out)
 
 
-def test_nanoda_exports_to_a_file_then_checks_it_each_step_capped(
+def test_nanoda_exports_each_root_to_a_file_then_checks_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(check, "ROOT", tmp_path)
     monkeypatch.setattr(sys, "platform", "linux")
-    limits: list[object] = []
-    fake = type(sys)("resource")
-    fake.RLIMIT_AS = 9  # type: ignore[attr-defined]
-    fake.setrlimit = lambda kind, value: limits.append((kind, value))  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "resource", fake)
     monkeypatch.setattr(check, "lean_build", lambda: True)
     monkeypatch.setattr(check, "fetched", lambda name, _url, _rev: tmp_path / name)
     monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (0, ""))
     (tmp_path / ".tools").mkdir()
     report = b"Checked 3 declarations with no typechecker errors"
     statuses: dict[int, int] = {}
+    exports: list[list[str]] = []
 
-    def popen(_cmd: list[str], **kw: object) -> Child:
-        kw["preexec_fn"]()  # type: ignore[operator]
+    def popen(cmd: list[str], **kw: object) -> Child:
+        if kw["stdout"] != subprocess.PIPE:
+            exports.append(cmd[3:])
         return Child(report) if kw["stdout"] == subprocess.PIPE else Child(None)
 
     class Use:
@@ -1019,24 +1016,28 @@ def test_nanoda_exports_to_a_file_then_checks_it_each_step_capped(
         os, "wait4", lambda pid, _o: (pid, statuses.get(pid, 0), Use()), raising=False
     )
     assert check.nanoda() is True
-    assert limits == [(9, (check.NANODA_MEMORY, check.NANODA_MEMORY))] * 2
+    assert exports == [[root] for root in check.ROOTS]  # one root per environment
     config = json.loads((tmp_path / ".tools" / "nanoda.json").read_text(encoding="utf-8"))
     assert config["export_file_path"] == str(tmp_path / ".tools" / "nanoda.export")
     assert config["permitted_axioms"] == check.NANODA_AXIOMS
+    assert config["stack_size_bytes"] == check.NANODA_STACK
     assert not (tmp_path / ".tools" / "nanoda.export").exists()  # removed after the check
     out = capsys.readouterr().out
-    assert "lean4export: exit 0, peak 2 MB" in out
-    assert "nanoda: exit 0, peak 2 MB" in out
-    report = b"memory allocation of 9 bytes failed"
-    statuses[len(report)] = 256  # exit 1
+    for root in check.ROOTS:
+        assert f"lean4export {root}: exit 0, peak 2 MB" in out
+        assert f"nanoda {root}: exit 0, peak 2 MB" in out
+    report = b"fatal runtime error: stack overflow, aborting"
+    statuses[len(report)] = 134  # aborted
     assert check.nanoda() is False
-    assert "nanoda stopped at its cap" in capsys.readouterr().out
+    assert "stack overflow" in capsys.readouterr().out
     statuses[len(report)] = 0
     assert check.nanoda() is False  # exit 0 without the success line
     capsys.readouterr()
-    statuses[0] = 256  # the export fails
+    statuses[0] = 256  # every export fails
+    exports.clear()
     assert check.nanoda() is False
-    assert "nanoda: exit" not in capsys.readouterr().out
+    assert len(exports) == len(check.ROOTS)  # a failing root does not stop the others
+    assert "nanoda RunThePaper: exit" not in capsys.readouterr().out
     monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (1, ""))
     assert check.nanoda() is False
     monkeypatch.setattr(check, "fetched", lambda _n, _u, _r: None)

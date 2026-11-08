@@ -347,29 +347,39 @@ HEADER = re.compile(
 IMPORT = re.compile(r"import\s+(?:all\s+)?([\w.]+)")
 
 
+CHAR = re.compile(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'\n])'")  # a char literal
+RAW = re.compile(r'r(#*)"')  # a raw string opens
+
+
 def lean_code(text: str) -> str:
-    """Lean source with its comments and string literals blanked, lines and columns kept."""
+    """Lean source with its comments, string and char literals blanked, lines and columns kept."""
     out, depth, i = [], 0, 0
+
+    def blank(j: int) -> None:
+        nonlocal i
+        out.append("".join(c if c == "\n" else " " for c in text[i:j]))
+        i = j
+
     while i < len(text):
+        word = i > 0 and (text[i - 1].isalnum() or text[i - 1] in "_'!?")
         if text.startswith("/-", i) or (depth and text.startswith("-/", i)):
             depth += 1 if text[i] == "/" else -1  # block comments nest
-            out.append("  ")
-            i += 2
-        elif depth or text[i] == "\n":
-            out.append("\n" if text[i] == "\n" else " ")
-            i += 1
+            blank(i + 2)
+        elif depth:
+            blank(i + 1)
         elif text.startswith("--", i):
             end = text.find("\n", i)
-            end = len(text) if end < 0 else end
-            out.append(" " * (end - i))
-            i = end
+            blank(len(text) if end < 0 else end)
+        elif not word and (raw := RAW.match(text, i)):
+            end = text.find('"' + raw.group(1), raw.end())
+            blank(len(text) if end < 0 else end + 1 + len(raw.group(1)))
         elif text[i] == '"':
             j = i + 1
             while j < len(text) and text[j] != '"':
                 j += 2 if text[j] == "\\" else 1  # an escaped character
-            j = min(j + 1, len(text))
-            out.append(" " * (j - i))
-            i = j
+            blank(min(j + 1, len(text)))
+        elif not word and (char := CHAR.match(text, i)):
+            blank(char.end())
         else:
             out.append(text[i])
             i += 1

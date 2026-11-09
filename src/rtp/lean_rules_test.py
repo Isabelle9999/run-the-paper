@@ -1,10 +1,12 @@
 """Spec modules hold nothing that can pass off what the kernel did not check as checked.
 
 The constructs `CLAUDE.md` forbids in `lean/RunThePaper/Spec/` (its Lean rules): axioms, `unsafe`,
-`partial`, code the kernel never sees (`implemented_by`, `extern`, `csimp`), skipped kernel checks,
-and anything that defines or runs a metaprogram: commands and terms that run code, syntax, macro
-and simproc definitions, initializers, and elaborator, parser and initializer attributes, given
-with `@[...]` or `attribute [...]`. Comments, string and char literals do not count.
+`partial`, skipped kernel checks, and anything that defines or runs a metaprogram: commands and
+terms that run code, syntax, macro and simproc definitions and initializers. A spec module's
+attributes, given with `@[...]` or `attribute [...]`, are only those in `ALLOWED`: every other one
+(code the kernel never sees, as `implemented_by`, `extern` and `csimp`, elaborators, printers,
+parsers and initializers among them) is refused. Comments, string and char literals and quoted names
+do not count; the code in an interpolated string's braces does.
 """
 
 import re
@@ -16,17 +18,33 @@ from rtp import check
 
 SPEC = check.LEAN / "RunThePaper" / "Spec"
 WORDS = (
-    "axiom unsafe partial implemented_by extern debug.skipKernelTC initialize builtin_initialize "
+    "axiom unsafe partial debug.skipKernelTC initialize builtin_initialize "
     "run_cmd run_tac run_meta run_elab by_elab elab elab_rules macro macro_rules syntax "
     "declare_syntax_cat notation infix infixl infixr prefix postfix simproc dsimproc simproc_decl"
 )
-ATTRIBUTES = "command_elab term_elab tactic macro delab app_unexpander export init csimp"
 FORBIDDEN = re.compile(
-    rf"(?<![\w.'])({'|'.join(map(re.escape, WORDS.split()))})(?![\w.'])"
-    r"|#eval\b!?"
-    rf"|(?:@\[|(?<![\w.'])attribute\s*\[)[^\]]*(?<![\w.'])"
-    rf"({'|'.join(ATTRIBUTES.split())}|builtin_\w+|\w+_parser)(?![\w.'])"
+    rf"(?<![\w.'])({'|'.join(map(re.escape, WORDS.split()))})(?![\w.'])|#eval\b!?"
 )
+ALLOWED = {"simp", "reducible", "irreducible", "inline"}
+LIST = re.compile(r"@\[|(?<![\w.'])attribute\s*\[")  # an attribute list opens
+
+
+def attributes(code: str) -> list[tuple[int, str]]:
+    """Each attribute of each list in the code: the list's offset and the attribute's name."""
+    out = []
+    for m in LIST.finditer(code):
+        j, level, items = m.end(), 0, [""]
+        while j < len(code) and (level or code[j] != "]"):  # to the list's own closing bracket
+            level += {"[": 1, "]": -1}.get(code[j], 0)
+            if code[j] == "," and not level:
+                items.append("")
+            else:
+                items[-1] += code[j]
+            j += 1
+        for item in items:
+            words = [w for w in item.split() if w not in ("local", "scoped")]
+            out.append((m.start(), words[0] if words else ""))
+    return out
 
 
 def findings(root: Path) -> list[str]:
@@ -34,10 +52,11 @@ def findings(root: Path) -> list[str]:
     out = []
     for path in sorted(root.rglob("*.lean")):
         code = check.lean_code(path.read_text(encoding="utf-8"))
+        found = [(m.start(), m.group(0)) for m in FORBIDDEN.finditer(code)]
+        found += [(at, f"attribute {name}") for at, name in attributes(code) if name not in ALLOWED]
         out += [
-            f"{path.relative_to(root).as_posix()}:{code.count(chr(10), 0, m.start()) + 1}: "
-            + " ".join(m.group(0).split())
-            for m in FORBIDDEN.finditer(code)
+            f"{path.relative_to(root).as_posix()}:{code.count(chr(10), 0, at) + 1}: {what}"
+            for at, what in sorted(found)
         ]
     return out
 
@@ -52,8 +71,8 @@ def test_spec_modules_hold_no_forbidden_construct() -> None:
         ("axiom bad : False", "axiom"),
         ("unsafe def f : Nat := 1", "unsafe"),
         ("partial def f (n : Nat) : Nat := f n", "partial"),
-        ("@[implemented_by g] def f : Nat := 1", "implemented_by"),
-        ('@[extern "c_f"] opaque f : Nat', "extern"),
+        ("@[implemented_by g] def f : Nat := 1", "attribute implemented_by"),
+        ('@[extern "c_f"] opaque f : Nat', "attribute extern"),
         ("set_option debug.skipKernelTC true in", "debug.skipKernelTC"),
         ("#eval 1", "#eval"),
         ("#eval! 1", "#eval!"),
@@ -65,19 +84,26 @@ def test_spec_modules_hold_no_forbidden_construct() -> None:
         ("elab_rules : tactic | _ => pure ()", "elab_rules"),
         (
             "@[command_elab foo] def g : Lean.Elab.Command.CommandElab := fun _ => pure ()",
-            "@[command_elab",
+            "attribute command_elab",
         ),
-        ("@[simp, builtin_term_elab foo] def h := 1", "@[simp, builtin_term_elab"),
+        ("@[simp, builtin_term_elab foo] def h := 1", "attribute builtin_term_elab"),
         ("def x : Nat := by_elab return Lean.mkNatLit 1", "by_elab"),
-        ("attribute [command_elab foo] g", "attribute [command_elab"),
-        ("attribute [local term_elab foo] g", "attribute [local term_elab"),
-        ("@[init g] def f : IO Unit := pure ()", "@[init"),
-        ("@[command_parser] def p := 1", "@[command_parser"),
-        ("@[csimp] theorem f_eq : @f = @g := rfl", "@[csimp"),
+        ("attribute [command_elab foo] g", "attribute command_elab"),
+        ("attribute [local term_elab foo] g", "attribute term_elab"),
+        ("@[init g] def f : IO Unit := pure ()", "attribute init"),
+        ("@[command_parser] def p := 1", "attribute command_parser"),
+        ("@[csimp] theorem f_eq : @f = @g := rfl", "attribute csimp"),
         ("simproc reduceFoo (foo _) := fun _ => pure .continue", "simproc"),
         ("def c : Char := '\"' axiom bad : False", "axiom"),
         ("def c : Char := '\\'' axiom bad : False", "axiom"),
         ('def s : String := r#"say "hi""# axiom bad : False', "axiom"),
+        ("@[app_delab f] def d := 1", "attribute app_delab"),
+        ("@[simp (config := [x]), command_elab foo] def g := 1", "attribute command_elab"),
+        ("@[«command_elab» foo] def g := 1", "attribute foo"),
+        ('def «"» := 1 axiom bad : False', "axiom"),
+        ("def «a--» := 3 axiom bad : False", "axiom"),
+        ('def s : String := s!"{(by_elab pure (Lean.mkStrLit ""))}"', "by_elab"),
+        ('def s : String := s!"a {"{"} b {(1 : Nat)}" axiom bad : False', "axiom"),
     ],
 )
 def test_a_forbidden_construct_is_refused(tmp_path: Path, line: str, found: str) -> None:
@@ -97,6 +123,10 @@ def g' (x' : Nat) : Nat := x' + f'
 theorem t : partialSums 1 = 1 := rfl
 def notpartial : Nat := 1
 @[simp] theorem s : notpartial = 1 := rfl
+@[reducible, inline] def r : Nat := 1
+attribute [local simp] t
+def «axiom of choice» : Nat := 1
+def msg : String := s!"the {notpartial} of {"macro"} and «elab»"
 #guard_msgs in #print axioms t
 """
     (tmp_path / "Ok.lean").write_text(text, encoding="utf-8")
@@ -112,3 +142,5 @@ def test_lean_code_blanks_comments_and_strings_in_place() -> None:
     assert check.lean_code('"unterminated') == " " * len('"unterminated')
     assert check.lean_code('r#"open') == " " * len('r#"open')
     assert check.lean_code("x' 'y") == "x' 'y"  # primes of names are no literals
+    assert check.lean_code('s!"a {f {x}} b {"c"}" d').split() == ["s!", "f", "{x}", "d"]
+    assert check.lean_code("«a b» c").split() == ["c"]

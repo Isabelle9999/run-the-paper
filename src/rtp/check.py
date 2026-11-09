@@ -352,13 +352,22 @@ RAW = re.compile(r'r(#*)"')  # a raw string opens
 
 
 def lean_code(text: str) -> str:
-    """Lean source with its comments, string and char literals blanked, lines and columns kept."""
+    """Lean source with its comments, string and char literals and quoted names blanked, the code in
+    an interpolated string's braces kept, lines and columns kept."""
     out, depth, i = [], 0, 0
+    holes: list[int] = []  # brace depth in each interpolated string the code is in
 
     def blank(j: int) -> None:
         nonlocal i
         out.append("".join(c if c == "\n" else " " for c in text[i:j]))
         i = j
+
+    def string(j: int, interpolated: bool) -> None:
+        while j < len(text) and text[j] != '"' and not (interpolated and text[j] == "{"):
+            j += 2 if text[j] == "\\" else 1  # an escaped character
+        if interpolated and j < len(text) and text[j] == "{":
+            holes.append(0)
+        blank(min(j + 1, len(text)))
 
     while i < len(text):
         word = i > 0 and (text[i - 1].isalnum() or text[i - 1] in "_'!?")
@@ -374,13 +383,18 @@ def lean_code(text: str) -> str:
             end = text.find('"' + raw.group(1), raw.end())
             blank(len(text) if end < 0 else end + 1 + len(raw.group(1)))
         elif text[i] == '"':
-            j = i + 1
-            while j < len(text) and text[j] != '"':
-                j += 2 if text[j] == "\\" else 1  # an escaped character
-            blank(min(j + 1, len(text)))
+            string(i + 1, i > 0 and text[i - 1] == "!")
+        elif holes and text[i] == "}" and not holes[-1]:
+            holes.pop()
+            string(i + 1, True)
+        elif text[i] == "«":
+            end = text.find("»", i)
+            blank(len(text) if end < 0 else end + 1)
         elif not word and (char := CHAR.match(text, i)):
             blank(char.end())
         else:
+            if holes and text[i] in "{}":
+                holes[-1] += 1 if text[i] == "{" else -1
             out.append(text[i])
             i += 1
     return "".join(out)

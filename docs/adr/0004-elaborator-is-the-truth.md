@@ -33,7 +33,8 @@ export.
 - A clause names declared variants, each once; an ambiguous or inferred one
   names the variant that records the choice. Its realization is a name: the
   definition or a definition of its module the definition uses. It keeps
-  only the SHA-256 of the quoted text.
+  only the SHA-256 of the quoted text; a paper-supported or ambiguous clause
+  quotes something other than white space.
 - A proved or refuted property names a theorem whose statement mentions the
   definition or a definition it uses; a refuted one states a negation. A
   stated property gives its statement, a closed proposition that does. The

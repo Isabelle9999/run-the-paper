@@ -15,8 +15,9 @@ structure of variants, every other argument a type, an instance over the types o
 tensor, and the value a tensor. A variant is a field of that structure; its options are at least
 two distinct values of the field's type, distinct as the artifact encodes them, and its default is
 that field of the value `rtp_defaults` names, the paper's reading of every variant. A clause names
-declared variants, quotes the paper only by the SHA-256 of the quote, and names as its realization
-the definition or a definition of its module the definition uses. A proved or refuted property
+declared variants, quotes the paper only by the SHA-256 of the quote, a quote that a paper-supported
+or ambiguous clause cannot leave blank, and names as its realization the definition or a definition
+of its module the definition uses. A proved or refuted property
 names a theorem whose statement mentions one of those, a refuted one a negation; a stated property
 gives its statement, a proposition that does. The artifact's statement is the proposition as Lean
 prints it. `#rtp_entries` prints a declaration's records as the exporter writes them, with
@@ -240,6 +241,8 @@ def check (decl : Name) (before : Array Entry) : Entry → MetaM Unit
       throwError "a clause names each variant once"
     if (r.evidence == .ambiguous || r.evidence == .inferred) && r.variants.isEmpty then
       throwError "an {spelled r.evidence} clause names the variant that records the choice"
+    if (r.evidence == .paper_supported || r.evidence == .ambiguous) && r.quoteHash == Sha256.digest "" then
+      throwError "{spelled r.evidence} clauses quote the paper"
     if r.evidence == .unresolved && r.lean.isSome then
       throwError "an unresolved clause has no lean realization"
     if let some n := r.lean then
@@ -360,6 +363,8 @@ def add (d : Ident) (decl : Name) (r : Entry) : CommandElabM Unit := do
     let evidence ← choose "an evidence status" e
     let variants := (vs.map (·.getElems.toList)).getD [] |>.map (·.getId.toString)
     let lean ← l.mapM fun l => liftCoreM <| realizeGlobalConstNoOverloadWithInfo l
+    if (evidence == .paper_supported || evidence == .ambiguous) && q.getString.all Char.isWhitespace then
+      throwError "{spelled evidence} clauses quote the paper"
     add d decl (.clause ⟨kind, text.getString, src.getString, Sha256.digest q.getString, evidence,
       lean, variants⟩)
   | _ => throwUnsupportedSyntax

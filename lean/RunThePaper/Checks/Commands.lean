@@ -7,8 +7,8 @@ import RunThePaper.Artifact.Commands
 A fixture definition over tensors records three variants, the paper's reading of them, three
 clauses and four properties, pinned through `#rtp_entries`; each rule a command enforces refuses
 one case, and a refused command records nothing. A record no command added is checked when the
-records are read: `forged` names a theorem that does not mention it, and `forgedValue` has an
-ill-typed option.
+records are read: `forged` names a theorem that does not mention it, `forgedValue` has an
+ill-typed option, and `unquoted` has a paper-supported clause that quotes nothing.
 -/
 
 open Lean TorchLean RunThePaper.Artifact
@@ -131,6 +131,13 @@ def forged {g : Nat} (x : Tensor ℚ [g]) : Tensor ℚ [g] := x
 run_cmd Elab.Command.liftCoreM <| modifyEnv (addRecord · ``forged
   (.property { status := .proved, lean := some ``unrelated, statement := none }))
 
+/-- a definition whose clause no command added quotes nothing -/
+def unquoted {g : Nat} (x : Tensor ℚ [g]) : Tensor ℚ [g] := x
+
+run_cmd Elab.Command.liftCoreM <| modifyEnv (addRecord · ``unquoted
+  (.clause { kind := .step, text := "x", locator := "s", quoteHash := Sha256.digest "",
+             evidence := .paper_supported, lean := none, variants := [] }))
+
 rtp_variant fixture scale (options := [false, true]) (reason := ambiguous)
 rtp_defaults fixture fixturePaper
 rtp_clause fixture "the input passes through" (kind := equation) (source := "eq. 1")
@@ -199,6 +206,10 @@ rtp_clause poly "a type and an instance on it" (kind := step) (source := "s") (q
 #guard_msgs in rtp_clause fixture "x" (kind := step) (source := "s") (quote := "q") (evidence := paper_supported) (variants := [shift])
 /-- error: a clause names each variant once -/
 #guard_msgs in rtp_clause fixture "x" (kind := step) (source := "s") (quote := "q") (evidence := ambiguous) (variants := [scale, scale])
+/-- error: paper_supported clauses quote the paper -/
+#guard_msgs in rtp_clause fixture "x" (kind := step) (source := "s") (quote := "") (evidence := paper_supported)
+/-- error: ambiguous clauses quote the paper -/
+#guard_msgs in rtp_clause fixture "x" (kind := step) (source := "s") (quote := " \n\t") (evidence := ambiguous) (variants := [scale])
 /-- error: an inferred clause names the variant that records the choice -/
 #guard_msgs in rtp_clause fixture "x" (kind := step) (source := "s") (quote := "q") (evidence := inferred)
 /-- error: an unresolved clause has no lean realization -/
@@ -262,6 +273,9 @@ rtp_defaults stray fixturePaper
 
 /-- error: the statement of RunThePaper.Checks.unrelated mentions neither RunThePaper.Checks.forged nor a definition it uses -/
 #guard_msgs in #rtp_entries forged
+
+/-- error: paper_supported clauses quote the paper -/
+#guard_msgs in #rtp_entries unquoted
 
 /--
 error: Application type mismatch: The argument

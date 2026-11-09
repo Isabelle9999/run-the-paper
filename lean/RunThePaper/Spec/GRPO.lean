@@ -80,9 +80,9 @@ def grpoObjective (v : Variants) {g t : Nat} (logp logpOld logpRef : Tensor α [
       mask[(i, j)] * tokenTerm v logp[(i, j)] logpOld[(i, j)] logpRef[(i, j)] (advantage v reward i))
     if v.lengthNorm then s / Tensor.sumSpec (Tensor.ofFn fun j : Fin t => mask[(i, j)]) else s) / (g : α)
 
-/-- equation 3 as the paper writes it, at the reading of each variant `paper` takes: population
-standard deviation, `ε = 1/5`, which the paper does not state, and `β = 1/25` -/
-def paperObjective {g t : Nat} (logp logpOld logpRef : Tensor α [g, t]) (reward : Tensor α [g])
+/-- equation 3 as the paper writes it, with the clipping `ε` it leaves open, at the reading of the
+other variants `paper` takes: population standard deviation and `β = 1/25` -/
+def paperObjective (ε : ℚ) {g t : Nat} (logp logpOld logpRef : Tensor α [g, t]) (reward : Tensor α [g])
     (mask : Tensor α [g, t]) : Tensor α [] :=
   let m := Tensor.sumSpec reward / (g : α)
   let sd := MathFunctions.sqrt (Tensor.sumSpec (Tensor.ofFn fun i : Fin g => (reward[i] - m) * (reward[i] - m)) /
@@ -92,7 +92,7 @@ def paperObjective {g t : Nat} (logp logpOld logpRef : Tensor α [g, t]) (reward
       let a := (reward[i] - m) / sd
       let r := MathFunctions.exp (logp[(i, j)] - logpOld[(i, j)])
       let d := logpRef[(i, j)] - logp[(i, j)]
-      mask[(i, j)] * (min (r * a) (min (1 + ((1 / 5 : ℚ) : α)) (max (1 - ((1 / 5 : ℚ) : α)) r) * a) -
+      mask[(i, j)] * (min (r * a) (min (1 + (ε : α)) (max (1 - (ε : α)) r) * a) -
         ((1 / 25 : ℚ) : α) * (MathFunctions.exp d - d - 1))) /
     Tensor.sumSpec (Tensor.ofFn fun j : Fin t => mask[(i, j)])) / (g : α)
 
@@ -108,11 +108,11 @@ def drGrpoObjective (clip : Option ℚ) {g t : Nat} (logp logpOld : Tensor α [g
         | some ε => min (r * (reward[i] - m)) (min (1 + (ε : α)) (max (1 - (ε : α)) r) * (reward[i] - m))
         | none => r * (reward[i] - m))) / (g : α)
 
-/-- at `paper` the objective is equation 3 -/
-theorem paper_eq {g t : Nat} (logp logpOld logpRef : Tensor α [g, t]) (reward : Tensor α [g])
+/-- at `paper`, with any clipping `ε`, the objective is equation 3 -/
+theorem paper_eq (ε : ℚ) {g t : Nat} (logp logpOld logpRef : Tensor α [g, t]) (reward : Tensor α [g])
     (mask : Tensor α [g, t]) :
-    grpoObjective paper logp logpOld logpRef reward mask =
-      paperObjective logp logpOld logpRef reward mask := by
+    grpoObjective { paper with clip := some ε } logp logpOld logpRef reward mask =
+      paperObjective ε logp logpOld logpRef reward mask := by
   rfl
 
 /-- info: 'RunThePaper.GRPO.paper_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -167,10 +167,10 @@ rtp_clause grpoObjective "the advantage of every token of an output is its norma
   (quote := "of all tokens in the output as the normalized reward")
   (evidence := paper_supported) (variants := [stdNorm]) (lean := advantage)
 rtp_clause grpoObjective "the importance ratio of the current and the old policy" (kind := equation)
-  (source := "eq. 3") (quote := "are the current and old policy models")
+  (source := "sec. 4.1.1, eq. 1") (quote := "are the current and old policy models")
   (evidence := paper_supported) (lean := ratio)
 rtp_clause grpoObjective "the clipped surrogate" (kind := equation) (source := "eq. 3")
-  (quote := "is a clipping-related hyper-parameter introduced in PPO for stabilizing training")
+  (quote := "where ε and β are hyper-parameters")
   (evidence := paper_supported) (variants := [clip]) (lean := surrogate)
 rtp_clause grpoObjective "the clipping epsilon" (kind := hyperparameter) (source := "sec. 4.1.1")
   (quote := "is a clipping-related hyper-parameter introduced in PPO for stabilizing training")
@@ -185,13 +185,15 @@ rtp_clause grpoObjective "the KL term is subtracted from each token's surrogate"
 rtp_clause grpoObjective "the KL coefficient" (kind := hyperparameter) (source := "sec. 4.2")
   (quote := "The KL coefficient is 0.04.") (evidence := paper_supported) (variants := [kl])
 rtp_clause grpoObjective "the mean over an output's tokens" (kind := equation) (source := "eq. 3")
-  (quote := "") (evidence := paper_supported) (variants := [lengthNorm]) (lean := grpoObjective)
+  (quote := "then optimizes the policy model by maximizing the following objective")
+  (evidence := paper_supported) (variants := [lengthNorm]) (lean := grpoObjective)
 rtp_clause grpoObjective "the mean over the group's outputs" (kind := equation) (source := "eq. 3")
-  (quote := "GRPO samples a group of outputs") (evidence := paper_supported) (lean := grpoObjective)
+  (quote := "then optimizes the policy model by maximizing the following objective")
+  (evidence := paper_supported) (lean := grpoObjective)
 rtp_clause grpoObjective "a mask of ones and zeros marks each output's tokens, and its sum is the output's length"
   (kind := step) (source := "eq. 3") (quote := "") (evidence := inferred) (variants := [lengthNorm])
   (lean := grpoObjective)
-rtp_clause grpoObjective "a group whose rewards are all equal has standard deviation zero"
+rtp_clause grpoObjective "the advantage of a group whose rewards are all equal, which divides by a standard deviation of zero"
   (kind := constraint) (source := "sec. 4.1.2")
   (quote := "these rewards are normalized by subtracting the group average and dividing by the group standard deviation")
   (evidence := unresolved)

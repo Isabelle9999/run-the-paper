@@ -31,7 +31,9 @@ property names is followed by `#guard_msgs in #print axioms`.
 - `Artifact/Extension.lean`: the persistent environment extension, keyed by
   definition; each module's records keep their order, and the exporter reads
   only the spec module's.
-- `Artifact/Sha256.lean`: SHA-256 for clause quotes.
+- `Artifact/Sha256.lean`: SHA-256 for clause quotes, FIPS 180-4's definitions
+  on 32-bit vectors, and the proof that the digest is the hash value they give;
+  the constants, the UTF-8 encoding and the hex digits are outside the proof.
 - `Artifact/Commands.lean`: the commands, the rules every record is checked
   against when it is added and when it is exported, the signature of a
   definition, and the records as the artifact writes them.

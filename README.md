@@ -16,8 +16,9 @@ never a model's opinion.
 
 ## Status
 
-Scaffold. The contract, canonical hashing and the check command exist; no
-spec is exported yet.
+The spec machinery and the first spec, GRPO, exist: `uv run rtp export`
+writes its artifact to `artifacts/grpo/`. Vectors, conformance and cards
+come next. `docs/ARCHITECTURE.md` describes the layers.
 
 ## Build and check
 
@@ -52,7 +53,15 @@ stops at the first failure:
 | `lean-check` | a declaration the kernel rejects when every module, library and executables, is replayed |
 | `lean-axioms` | a declaration of the library or an executable depending on an axiom other than `propext`, `Classical.choice` and `Quot.sound` |
 | `lean-usage` | an executable that does not print its usage and exit 2 |
+| `lean-lint` | a finding of Batteries' environment linters (`lake lint`) |
+| `export` | a committed artifact that differs from a fresh export of `specs.json`, one not committed, or one no spec writes |
 | `mutation` | more than 20% of the substrate's mutants surviving its tests |
+
+`uv run check nanoda`, run only when named, has a second kernel, nanoda,
+check every module root as lean4export writes it, one root at a time, both
+at pinned commits; it needs cargo and runs on Linux. Each export is written
+to a file and then checked, so the two steps never hold memory at once, and
+each step prints its time and peak memory.
 
 `uv run check lint types` runs only the named gates; `uv run check --skip
 mutation` runs all the others. gitleaks and actionlint are fetched once into
@@ -61,14 +70,16 @@ They are pinned for x86-64 Linux and 64-bit Windows only; on any other
 platform the `secrets` and `workflows` gates fail and name the platform.
 
 Every check CI runs is a gate, so `uv run check` on a machine runs what CI
-runs. CI runs it on Linux and Windows. Mutation and the four gates that
-build Lean (`lean-build`, `lean-check`, `lean-axioms`, `lean-usage`) run on
-Linux only: the typed-tensor library the specs build on does not support
+runs. CI runs it on Linux and Windows. Mutation and the six gates that
+build Lean (`lean-build`, `lean-check`, `lean-axioms`, `lean-usage`,
+`lean-lint`, `export`) run on Linux only: the typed-tensor library the specs build on does not support
 native Windows. On Linux the `workflows` gate runs in a step of its own, the
 only one given `GH_TOKEN`, for zizmor's online audits. Before the check, CI
 installs uv at the version `pyproject.toml` requires and, on Linux, Lean
-through elan at a pinned release checked against its SHA-256; it runs
-nothing but `uv run check`. Dependabot proposes grouped updates weekly, a
+through elan at a pinned release checked against its SHA-256, then
+Mathlib's prebuilt cache (`lake exe cache get`); it runs nothing but
+`uv run check`. CI runs on every pull request, every push to main and on
+demand. Dependabot proposes grouped updates weekly, a
 week after each release.
 
 ## License

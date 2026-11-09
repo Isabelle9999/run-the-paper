@@ -102,7 +102,15 @@ def test_command_gates_follow_the_exit_code(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(check, "LEAN", tmp_path)  # no trace of this machine's build
-    simple = [check.lock, check.lint, check.types, check.tests, check.spelling, check.lean_axioms]
+    simple = [
+        check.lock,
+        check.lint,
+        check.types,
+        check.tests,
+        check.spelling,
+        check.lean_axioms,
+        check.lean_lint,
+    ]
     monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (0, ""))
     assert all(gate() for gate in simple)
     monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (1, ""))
@@ -898,3 +906,161 @@ def test_mutation_restores_a_mutant_left_in_place(
     with pytest.raises(KeyboardInterrupt):
         check.mutation()
     assert module.read_bytes() == b"x = 1\n"
+
+
+def test_main_runs_an_opt_in_gate_only_when_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(check, "GATES", gates(calls))
+    monkeypatch.setattr(check, "OPT_IN", {"c"})
+    assert check.main([]) == 0
+    assert check.main(["--skip", "a"]) == 0
+    assert check.main(["c"]) == 0
+    assert calls == ["a", "b", "b", "c"]
+
+
+SPEC_ENTRY = {
+    "id": "rtp:a",
+    "family": "a",
+    "title": "A",
+    "module": "RunThePaper.Spec.M",
+    "declaration": "M.f",
+    "papers": [],
+    "tags": [],
+}
+
+
+def test_export_current_refuses_what_a_fresh_export_would_not_write(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    (tmp_path / "specs.json").write_text(json.dumps([SPEC_ENTRY]), encoding="utf-8")
+    art = tmp_path / "artifacts" / "a"
+
+    def fresh(_ids: list[str]) -> int:
+        art.mkdir(parents=True, exist_ok=True)
+        (art / "spec.h.json").write_text("spec\n", encoding="utf-8")
+        (art / "latest.json").write_text('{"spec":"spec.h.json"}\n', encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(cli, "export", fresh)
+    assert check.export_current() is False
+    assert "artifacts/a/spec.h.json: not committed" in capsys.readouterr().out
+    assert not art.exists()  # what the export wrote is removed again, its folder too
+    fresh([])
+    assert check.export_current() is True
+    (art / "spec.h.json").write_text("tampered\n", encoding="utf-8")
+    assert check.export_current() is False
+    assert "artifacts/a/spec.h.json: differs from a fresh export" in capsys.readouterr().out
+    assert (art / "spec.h.json").read_text(encoding="utf-8") == "tampered\n"  # left as it was
+    fresh([])
+    (art / "spec.old.json").write_text("old\n", encoding="utf-8")
+    assert check.export_current() is False
+    assert "artifacts/a/spec.old.json: no spec exports it" in capsys.readouterr().out
+    (art / "spec.old.json").unlink()
+    monkeypatch.setattr(cli, "export", lambda _ids: 1)
+    assert check.export_current() is False
+
+    def unreadable(_ids: list[str]) -> int:
+        (art / "spec.new.json").write_text("half\n", encoding="utf-8")
+        raise ValueError("specs.json is not JSON")
+
+    monkeypatch.setattr(cli, "export", unreadable)
+    assert check.export_current() is False
+    assert "export: rtp export did not run\nspecs.json is not JSON" in capsys.readouterr().out
+    assert sorted(p.name for p in art.iterdir()) == ["latest.json", "spec.h.json"]
+
+    for x in (FileNotFoundError("no specs.json"), TypeError("specs.json is a JSON list")):
+
+        def fails(_ids: list[str], x: Exception = x) -> int:
+            raise x
+
+        monkeypatch.setattr(cli, "export", fails)
+        assert check.export_current() is False
+        assert f"export: rtp export did not run\n{x}" in capsys.readouterr().out
+
+
+def test_fetched_keeps_a_tree_at_its_pin_and_refetches_any_other(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    seen: list[list[str]] = []
+    head = "abc"
+
+    def fake(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
+        seen.append(cmd)
+        return (1 if cmd[:2] == ["git", "fetch"] and head == "bad" else 0), head + "\n"
+
+    monkeypatch.setattr(check, "run", fake)
+    tree = tmp_path / ".tools" / "x"
+    assert check.fetched("x", "u", "abc") == tree
+    assert [c[1] for c in seen] == ["init", "fetch", "checkout"]
+    seen.clear()
+    (tree / ".git").mkdir()
+    assert check.fetched("x", "u", "abc") == tree
+    assert [c[1] for c in seen] == ["rev-parse"]
+    head = "bad"
+    assert check.fetched("x", "u", "abc") is None
+
+
+class Child:
+    def __init__(self, out: bytes | None) -> None:
+        self.pid = len(out or b"")
+        self.stdout = None if out is None else io.BytesIO(out)
+
+
+def test_nanoda_exports_each_root_to_a_file_then_checks_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(check, "lean_build", lambda: True)
+    monkeypatch.setattr(check, "fetched", lambda name, _url, _rev: tmp_path / name)
+    monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (0, ""))
+    (tmp_path / ".tools").mkdir()
+    report = b"Checked 3 declarations with no typechecker errors"
+    statuses: dict[int, int] = {}
+    exports: list[list[str]] = []
+
+    def popen(cmd: list[str], **kw: object) -> Child:
+        if kw["stdout"] != subprocess.PIPE:
+            exports.append(cmd[3:])
+        return Child(report) if kw["stdout"] == subprocess.PIPE else Child(None)
+
+    class Use:
+        ru_maxrss = 2048
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    monkeypatch.setattr(
+        os, "wait4", lambda pid, _o: (pid, statuses.get(pid, 0), Use()), raising=False
+    )
+    assert check.nanoda() is True
+    assert exports == [[root] for root in check.ROOTS]  # one root per environment
+    config = json.loads((tmp_path / ".tools" / "nanoda.json").read_text(encoding="utf-8"))
+    assert config["export_file_path"] == str(tmp_path / ".tools" / "nanoda.export")
+    assert config["permitted_axioms"] == check.NANODA_AXIOMS
+    assert config["stack_size_bytes"] == check.NANODA_STACK
+    assert not (tmp_path / ".tools" / "nanoda.export").exists()  # removed after the check
+    out = capsys.readouterr().out
+    for root in check.ROOTS:
+        assert f"lean4export {root}: exit 0, peak 2 MB" in out
+        assert f"nanoda {root}: exit 0, peak 2 MB" in out
+    report = b"fatal runtime error: stack overflow, aborting"
+    statuses[len(report)] = 134  # aborted
+    assert check.nanoda() is False
+    assert "stack overflow" in capsys.readouterr().out
+    statuses[len(report)] = 0
+    assert check.nanoda() is False  # exit 0 without the success line
+    capsys.readouterr()
+    statuses[0] = 256  # every export fails
+    exports.clear()
+    assert check.nanoda() is False
+    assert len(exports) == len(check.ROOTS)  # a failing root does not stop the others
+    assert "nanoda RunThePaper: exit" not in capsys.readouterr().out
+    monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (1, ""))
+    assert check.nanoda() is False
+    monkeypatch.setattr(check, "fetched", lambda _n, _u, _r: None)
+    assert check.nanoda() is False
+    monkeypatch.setattr(check, "lean_build", lambda: False)
+    assert check.nanoda() is False
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert check.nanoda() is False

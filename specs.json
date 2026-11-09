@@ -1,0 +1,22 @@
+[
+  {
+    "id": "rtp:grpo",
+    "family": "grpo",
+    "title": "Group relative policy optimization",
+    "module": "RunThePaper.Spec.GRPO",
+    "declaration": "RunThePaper.GRPO.grpoObjective",
+    "papers": [
+      {
+        "title": "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models",
+        "url": "https://arxiv.org/abs/2402.03300",
+        "version": "v3"
+      },
+      {
+        "title": "Understanding R1-Zero-Like Training: A Critical Perspective",
+        "url": "https://arxiv.org/abs/2503.20783",
+        "version": "v2"
+      }
+    ],
+    "tags": ["policyGradient", "groupStatistics", "sequenceLoss"]
+  }
+]

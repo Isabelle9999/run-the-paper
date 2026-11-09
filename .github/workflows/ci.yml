@@ -4,8 +4,6 @@ on:
   pull_request:
   push:
     branches: [main]
-  schedule:
-    - cron: "17 6 * * *"
   workflow_dispatch:
 
 permissions: {}
@@ -50,6 +48,9 @@ jobs:
           "$HOME/.elan/bin/elan" toolchain install "$(cat lean/lean-toolchain)"
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: uv sync --locked
+      - name: Mathlib from its cache, so the build compiles only this package and what it adds
+        if: runner.os == 'Linux'
+        run: cd lean && lake exe cache get
       - name: every gate but workflows
         if: runner.os == 'Linux'
         run: uv run check --skip workflows
@@ -58,6 +59,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: uv run check workflows
-      - name: every gate but mutation and the four that build Lean, which run on Linux
+      - name: every gate but mutation and the six that build Lean, which run on Linux
         if: runner.os == 'Windows'
-        run: uv run check --skip lean-build lean-check lean-axioms lean-usage mutation
+        run: uv run check --skip lean-build lean-check lean-axioms lean-usage lean-lint export mutation

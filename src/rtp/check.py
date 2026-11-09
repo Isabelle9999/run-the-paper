@@ -19,13 +19,15 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import tomllib
 import urllib.request
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
+from typing import IO, cast
 
-from rtp import contract
+from rtp import cli, contract
 
 ROOT = Path(__file__).resolve().parents[2]
 LEAN = ROOT / "lean"
@@ -345,22 +347,67 @@ HEADER = re.compile(
 IMPORT = re.compile(r"import\s+(?:all\s+)?([\w.]+)")
 
 
-def header_imports(text: str) -> list[str]:
-    """The modules a Lean file imports; its header ends at the first other command."""
-    plain, depth, i = [], 0, 0
+CHAR = re.compile(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'\n])'")  # a char literal
+RAW = re.compile(r'r(#*)"')  # a raw string opens
+
+
+def lean_code(text: str) -> str:
+    """Lean source with its comments, string and char literals blanked and the code in an
+    interpolated string's braces kept, lines and columns kept; a quoted name is the name it quotes
+    when that is a plain name (`«debug»` reads `debug`), else blanked."""
+    out, depth, i = [], 0, 0
+    holes: list[int] = []  # brace depth in each interpolated string the code is in
+
+    def blank(j: int) -> None:
+        nonlocal i
+        out.append("".join(c if c == "\n" else " " for c in text[i:j]))
+        i = j
+
+    def string(j: int, interpolated: bool) -> None:
+        while j < len(text) and text[j] != '"' and not (interpolated and text[j] == "{"):
+            j += 2 if text[j] == "\\" else 1  # an escaped character
+        if interpolated and j < len(text) and text[j] == "{":
+            holes.append(0)
+        blank(min(j + 1, len(text)))
+
     while i < len(text):
+        word = i > 0 and (text[i - 1].isalnum() or text[i - 1] in "_'!?")
         if text.startswith("/-", i) or (depth and text.startswith("-/", i)):
             depth += 1 if text[i] == "/" else -1  # block comments nest
-            plain.append(" ")
-            i += 2
-        elif not depth and text.startswith("--", i):
+            blank(i + 2)
+        elif depth:
+            blank(i + 1)
+        elif text.startswith("--", i):
             end = text.find("\n", i)
-            i = len(text) if end < 0 else end
+            blank(len(text) if end < 0 else end)
+        elif not word and (raw := RAW.match(text, i)):
+            end = text.find('"' + raw.group(1), raw.end())
+            blank(len(text) if end < 0 else end + 1 + len(raw.group(1)))
+        elif text[i] == '"':
+            string(i + 1, i > 0 and text[i - 1] == "!")
+        elif holes and text[i] == "}" and not holes[-1]:
+            holes.pop()
+            string(i + 1, True)
+        elif text[i] == "«":
+            end = text.find("»", i)
+            if end > i + 1 and re.fullmatch(r"[\w']+", text[i + 1 : end]):
+                out.append(text[i + 1 : end])  # two columns short
+                i = end + 1
+            else:
+                blank(len(text) if end < 0 else end + 1)
+        elif not word and (char := CHAR.match(text, i)):
+            blank(char.end())
         else:
-            if not depth:
-                plain.append(text[i])
+            if holes and text[i] in "{}":
+                holes[-1] += 1 if text[i] == "{" else -1
+            out.append(text[i])
             i += 1
-    header = HEADER.match("".join(plain) + "\n")
+    return "".join(out)
+
+
+def header_imports(text: str) -> list[str]:
+    """The modules a Lean file imports; its header ends at the first other command."""
+    header = HEADER.match(lean_code(text) + "\n")
     return IMPORT.findall(header.group() if header else "")
 
 
@@ -490,6 +537,176 @@ def lean_usage() -> bool:
     return ok
 
 
+def lean_lint() -> bool:
+    """Batteries' environment linters over the default targets, through `lake lint`."""
+    return lean_build() and run(["lake", "lint"], LEAN)[0] == 0
+
+
+def export_current() -> bool:
+    """`artifacts/` holds exactly what a fresh export of every spec writes, byte for byte.
+
+    The export runs in place; what it changed is put back, so the gate leaves the tree as it was.
+    An export that cannot run (a `specs.json` it cannot open or read, a `lake` it cannot start)
+    fails the gate with its reason.
+    """
+    art = ROOT / "artifacts"
+    before = {p: p.read_bytes() for p in art.rglob("*") if p.is_file()}
+    folders = {p for p in art.rglob("*") if p.is_dir()}
+    try:
+        code = cli.export([])
+    except (OSError, ValueError, TypeError) as x:
+        print(f"export: rtp export did not run\n{x}")
+        code = 1
+    finally:
+        after = {p: p.read_bytes() for p in art.rglob("*") if p.is_file()}
+        for p in after.keys() - before.keys():
+            p.unlink()
+        for p in sorted({p for p in art.rglob("*") if p.is_dir()} - folders, reverse=True):
+            p.rmdir()
+        for p, data in before.items():
+            p.write_bytes(data)
+    if code != 0:
+        return False
+    written: set[Path] = set()
+    for e in contract.specs((ROOT / "specs.json").read_text(encoding="utf-8")):
+        latest = art / e.id.removeprefix("rtp:") / "latest.json"
+        written |= {latest, latest.with_name(json.loads(after[latest])["spec"])}
+    bad = [
+        f"{p.relative_to(ROOT).as_posix()}: not committed" for p in sorted(written - before.keys())
+    ]
+    bad += [
+        f"{p.relative_to(ROOT).as_posix()}: differs from a fresh export"
+        for p in sorted(written & before.keys())
+        if before[p] != after[p]
+    ]
+    bad += [
+        f"{p.relative_to(ROOT).as_posix()}: no spec exports it"
+        for p in sorted(before.keys() - written)
+    ]
+    for line in bad:
+        print(line)
+    return not bad
+
+
+NANODA = (  # a second kernel and its exporter, at pinned commits, fetched once into .tools
+    (
+        "lean4export",
+        "https://github.com/leanprover/lean4export",
+        "076e8e57707e813375e8f9da8bf989799ace9680",
+    ),
+    (
+        "nanoda_lib",
+        "https://github.com/ammkrn/nanoda_lib",
+        "8de7e0c4ed3052745a7f8725164efd9e76d84c56",
+    ),
+)
+NANODA_STACK = 1 << 30  # bytes per checking worker; the 32 MiB default overflows on the library
+NANODA_AXIOMS = [
+    "propext",
+    "Classical.choice",
+    "Quot.sound",
+    "Lean.trustCompiler",
+]  # core needs the last
+
+
+def fetched(name: str, url: str, rev: str) -> Path | None:
+    """A source tree at a pinned commit, fetched once into `.tools/`."""
+    d = ROOT / ".tools" / name
+    if (d / ".git").exists() and run(["git", "rev-parse", "HEAD"], d)[1].strip() == rev:
+        return d
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir(parents=True)
+    steps = [
+        ["git", "init", "-q"],
+        ["git", "fetch", "-q", "--depth", "1", url, rev],
+        ["git", "checkout", "-q", "FETCH_HEAD"],
+    ]
+    return d if all(run(step, d)[0] == 0 for step in steps) else None
+
+
+def nanoda() -> bool:
+    """nanoda checks each module root as lean4export writes it, one root at a time.
+
+    Opt-in, Linux only: it runs only when named, `uv run check nanoda`, and needs cargo. The export
+    is written to a file and checked after, so the two never hold memory at once. Each step prints
+    its exit code, peak memory and time. The axioms admitted are the three of `lean-axioms` and the
+    one core's own declarations need to load; `lean-axioms` still refuses it in this package.
+    """
+    if sys.platform == "win32":
+        print("nanoda runs on Linux only")
+        return False
+    else:  # noqa: RET505 (mypy skips the branch of another platform)
+        if not lean_build():
+            return False
+        export, checker = (fetched(*source) for source in NANODA)
+        if export is None or checker is None:
+            return False
+        if (
+            run(["lake", "build"], export)[0] != 0
+            or run(["cargo", "build", "--release", "--locked"], checker)[0] != 0
+        ):
+            return False
+        tools = ROOT / ".tools"
+        dump = tools / "nanoda.export"
+        config = tools / "nanoda.json"
+        config.write_text(
+            json.dumps(
+                {
+                    "export_file_path": str(dump),
+                    "use_stdin": False,
+                    "num_threads": os.cpu_count() or 1,
+                    "stack_size_bytes": NANODA_STACK,
+                    "permitted_axioms": NANODA_AXIOMS,
+                    "unpermitted_axiom_hard_error": False,
+                    "nat_extension": True,
+                    "string_extension": True,
+                    "print_success_message": True,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        def timed(name: str, cmd: list[str], cwd: Path, out: IO[bytes] | int) -> tuple[int, str]:
+            start = time.monotonic()
+            piped = out == subprocess.PIPE
+            err = subprocess.STDOUT if piped else None  # an export file holds only the export
+            p = subprocess.Popen(cmd, cwd=cwd, stdout=out, stderr=err)
+            text = cast("IO[bytes]", p.stdout).read().decode("utf-8", "replace") if piped else ""
+            _, status, use = os.wait4(p.pid, 0)
+            code = os.waitstatus_to_exitcode(status)
+            took = time.monotonic() - start
+            print(f"{name}: exit {code}, peak {use.ru_maxrss >> 10} MB, {took:.0f} s")
+            return code, text
+
+        dumper = export / ".lake" / "build" / "bin" / "lean4export"
+
+        def one(root: str) -> bool:
+            try:
+                with dump.open("wb") as f:
+                    written, _ = timed(
+                        f"lean4export {root}",
+                        ["lake", "env", str(dumper), root],
+                        LEAN,
+                        f,
+                    )
+                print(f"export of {root}: {dump.stat().st_size >> 20} MB")
+                if written != 0:
+                    return False
+                code, out = timed(
+                    f"nanoda {root}",
+                    [str(checker / "target" / "release" / "nanoda_bin"), str(config)],
+                    ROOT,
+                    subprocess.PIPE,
+                )
+            finally:
+                dump.unlink(missing_ok=True)
+            print(out[-4000:])
+            return code == 0 and "with no typechecker errors" in out
+
+        oks = [one(root) for root in ROOTS]  # one environment each (every executable has a main)
+        return all(oks)
+
+
 MUTATION_SURVIVAL_LIMIT = "20"  # percent; a score of 80 or more
 
 
@@ -531,8 +748,13 @@ GATES: list[tuple[str, Callable[[], bool]]] = [
     ("lean-check", lean_check),
     ("lean-axioms", lean_axioms),
     ("lean-usage", lean_usage),
+    ("lean-lint", lean_lint),
+    ("export", export_current),
+    ("nanoda", nanoda),
     ("mutation", mutation),
 ]
+
+OPT_IN = {"nanoda"}  # run only when named
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -546,7 +768,7 @@ def main(argv: list[str] | None = None) -> int:
         print("usage: uv run check [--skip] [" + "|".join(known) + "] ...")
         return USAGE_EXIT
     for name, gate in GATES:
-        if names and (name in names) == skip:
+        if not (name in names if names and not skip else name not in names and name not in OPT_IN):
             continue
         ok = gate()
         print(("PASS " if ok else "FAIL ") + name, flush=True)

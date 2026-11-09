@@ -1,6 +1,7 @@
 name = "RunThePaper"
 version = "0.1.0"
 defaultTargets = ["RunThePaper", "rtp_export", "rtp_vectors", "rtp_conform"]
+lintDriver = "batteries/runLinter"
 leanOptions = [{ name = "warningAsError", value = true }, { name = "autoImplicit", value = false }]
 
 [[lean_lib]]
@@ -9,6 +10,7 @@ name = "RunThePaper"
 [[lean_exe]]
 name = "rtp_export"
 root = "RtpExport"
+supportInterpreter = true
 
 [[lean_exe]]
 name = "rtp_vectors"

@@ -351,8 +351,11 @@ class SpecEntry(Base):
 
 
 def specs(text: str) -> list[SpecEntry]:
-    """The entries of `specs.json`, each id once."""
-    entries = [SpecEntry.model_validate(e) for e in json.loads(text)]
+    """The entries of `specs.json`, a JSON list, each id once."""
+    doc = json.loads(text)
+    if not isinstance(doc, list):
+        raise TypeError("specs.json is a JSON list")
+    entries = [SpecEntry.model_validate(e) for e in doc]
     ids = [e.id for e in entries]
     if len(set(ids)) != len(ids):
         raise ValueError("specs.json lists a spec id twice")

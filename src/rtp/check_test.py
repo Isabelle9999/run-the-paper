@@ -969,6 +969,15 @@ def test_export_current_refuses_what_a_fresh_export_would_not_write(
     assert "export: specs.json is not readable\nspecs.json is not JSON" in capsys.readouterr().out
     assert sorted(p.name for p in art.iterdir()) == ["latest.json", "spec.h.json"]
 
+    for x in (FileNotFoundError("no specs.json"), TypeError("specs.json is a JSON list")):
+
+        def fails(_ids: list[str], x: Exception = x) -> int:
+            raise x
+
+        monkeypatch.setattr(cli, "export", fails)
+        assert check.export_current() is False
+        assert f"export: specs.json is not readable\n{x}" in capsys.readouterr().out
+
 
 def test_fetched_keeps_a_tree_at_its_pin_and_refetches_any_other(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path

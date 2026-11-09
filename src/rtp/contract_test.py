@@ -453,6 +453,9 @@ def test_specs_lists_each_entry_once() -> None:
     assert [x.id for x in contract.specs(json.dumps([e]))] == ["rtp:grpo"]
     with pytest.raises(ValueError, match="lists a spec id twice"):
         contract.specs(json.dumps([e, e]))
+    for doc in (e, 1, "rtp:grpo", None):
+        with pytest.raises(TypeError, match="is a JSON list"):
+            contract.specs(json.dumps(doc))
     bads: list[dict[str, object]] = [
         {"module": "Run The Paper"},
         {"declaration": ".f"},

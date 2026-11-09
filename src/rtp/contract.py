@@ -154,9 +154,9 @@ class Property(Base):
     def proved_needs_lean(self) -> Self:
         if self.status == "proved" and self.lean is None:
             raise ValueError("proved property names no lean theorem")
-        if self.status == "proved" and not set(self.axioms) <= AXIOMS:
+        if self.status != "stated" and not set(self.axioms) <= AXIOMS:
             raise ValueError(
-                f"proved property uses axioms beyond the standard three: {self.axioms}"
+                f"{self.status} property uses axioms beyond the standard three: {self.axioms}"
             )
         return self
 
@@ -351,7 +351,8 @@ class SpecEntry(Base):
 
 
 def specs(text: str) -> list[SpecEntry]:
-    """The entries of `specs.json`, a JSON list, each id once."""
+    """The entries of `specs.json`, a JSON list, each id once, each a module of `RunThePaper.Spec`,
+    the modules the Lean rules test reads."""
     doc = json.loads(text)
     if not isinstance(doc, list):
         raise TypeError("specs.json is a JSON list")
@@ -359,6 +360,9 @@ def specs(text: str) -> list[SpecEntry]:
     ids = [e.id for e in entries]
     if len(set(ids)) != len(ids):
         raise ValueError("specs.json lists a spec id twice")
+    for e in entries:
+        if not e.module.startswith("RunThePaper.Spec."):
+            raise ValueError(f"{e.id} is not a module of RunThePaper.Spec: {e.module}")
     return entries
 
 

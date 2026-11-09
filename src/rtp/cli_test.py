@@ -93,7 +93,7 @@ def test_export_writes_the_artifact_by_its_hash_and_names_it_latest(
 
 
 def test_export_runs_only_the_named_specs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    project(tmp_path, monkeypatch, entry("rtp:a", "A"), entry("rtp:grpo"))
+    project(tmp_path, monkeypatch, entry("rtp:a", "RunThePaper.Spec.A"), entry("rtp:grpo"))
     seen: list[list[str]] = []
     monkeypatch.setattr(cli, "lake", lake(seen))
     assert cli.export(["rtp:grpo"]) == 0

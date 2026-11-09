@@ -352,8 +352,9 @@ RAW = re.compile(r'r(#*)"')  # a raw string opens
 
 
 def lean_code(text: str) -> str:
-    """Lean source with its comments, string and char literals and quoted names blanked, the code in
-    an interpolated string's braces kept, lines and columns kept."""
+    """Lean source with its comments, string and char literals blanked and the code in an
+    interpolated string's braces kept, lines and columns kept; a quoted name is the name it quotes
+    when that is a plain name (`«debug»` reads `debug`), else blanked."""
     out, depth, i = [], 0, 0
     holes: list[int] = []  # brace depth in each interpolated string the code is in
 
@@ -389,7 +390,11 @@ def lean_code(text: str) -> str:
             string(i + 1, True)
         elif text[i] == "«":
             end = text.find("»", i)
-            blank(len(text) if end < 0 else end + 1)
+            if end > i + 1 and re.fullmatch(r"[\w']+", text[i + 1 : end]):
+                out.append(text[i + 1 : end])  # two columns short
+                i = end + 1
+            else:
+                blank(len(text) if end < 0 else end + 1)
         elif not word and (char := CHAR.match(text, i)):
             blank(char.end())
         else:
@@ -541,7 +546,8 @@ def export_current() -> bool:
     """`artifacts/` holds exactly what a fresh export of every spec writes, byte for byte.
 
     The export runs in place; what it changed is put back, so the gate leaves the tree as it was.
-    A `specs.json` the export cannot open or read fails the gate with its reason.
+    An export that cannot run (a `specs.json` it cannot open or read, a `lake` it cannot start)
+    fails the gate with its reason.
     """
     art = ROOT / "artifacts"
     before = {p: p.read_bytes() for p in art.rglob("*") if p.is_file()}
@@ -549,7 +555,7 @@ def export_current() -> bool:
     try:
         code = cli.export([])
     except (OSError, ValueError, TypeError) as x:
-        print(f"export: specs.json is not readable\n{x}")
+        print(f"export: rtp export did not run\n{x}")
         code = 1
     finally:
         after = {p: p.read_bytes() for p in art.rglob("*") if p.is_file()}

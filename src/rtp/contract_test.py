@@ -158,16 +158,17 @@ def test_proved_property_names_its_theorem() -> None:
         contract.Property(id="rtp:g:p1", statement="s", status="proved", axioms=[], lean=None)
 
 
-def test_proved_claims_use_only_the_standard_axioms() -> None:
+def test_proved_and_refuted_claims_use_only_the_standard_axioms() -> None:
     std = ["propext", "Classical.choice", "Quot.sound"]
     contract.Property(id="rtp:g:p1", statement="s", status="proved", axioms=std, lean="t")
     contract.Property(id="rtp:g:p1", statement="s", status="proved", axioms=[], lean="t")
     contract.LeanRef(module="M", declaration="d", axioms=std)
     for extra in ["sorryAx", "Lean.ofReduceBool", "myAxiom"]:
-        with pytest.raises(ValidationError, match="beyond the standard three"):
-            contract.Property(
-                id="rtp:g:p1", statement="s", status="proved", axioms=[*std, extra], lean="t"
-            )
+        for status in ("proved", "refuted"):
+            with pytest.raises(ValidationError, match=f"{status} property uses axioms beyond"):
+                contract.Property(
+                    id="rtp:g:p1", statement="s", status=status, axioms=[*std, extra], lean="t"
+                )
         with pytest.raises(ValidationError, match="beyond the standard three"):
             contract.LeanRef(module="M", declaration="d", axioms=[extra])
     contract.Property(id="rtp:g:p1", statement="s", status="stated", axioms=["sorryAx"], lean=None)
@@ -453,6 +454,9 @@ def test_specs_lists_each_entry_once() -> None:
     assert [x.id for x in contract.specs(json.dumps([e]))] == ["rtp:grpo"]
     with pytest.raises(ValueError, match="lists a spec id twice"):
         contract.specs(json.dumps([e, e]))
+    for module in ("Probe.Spec", "RunThePaper.Checks.Commands", "RunThePaper.SpecX.A"):
+        with pytest.raises(ValueError, match=r"is not a module of RunThePaper\.Spec"):
+            contract.specs(json.dumps([{**e, "module": module}]))
     for doc in (e, 1, "rtp:grpo", None):
         with pytest.raises(TypeError, match="is a JSON list"):
             contract.specs(json.dumps(doc))

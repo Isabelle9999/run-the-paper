@@ -1,8 +1,11 @@
 """Spec modules hold nothing that can pass off what the kernel did not check as checked.
 
 The constructs `CLAUDE.md` forbids in `lean/RunThePaper/Spec/` (its Lean rules): axioms, `unsafe`,
-`partial`, skipped kernel checks, and anything that defines or runs a metaprogram: commands and
-terms that run code, syntax, macro and simproc definitions and initializers. A spec module's
+`partial`, skipped kernel checks, `sorry` and native evaluation, and anything that defines or runs a
+metaprogram: commands and terms that run code, syntax, macro and simproc definitions and
+initializers. A spec module imports only Lean, the pinned libraries and this repository's artifact
+and spec modules, so no helper outside `Spec/` brings notation in; it follows every theorem with its
+axioms guard and filters no message out of a `#guard_msgs`. A spec module's
 attributes, given with `@[...]` or `attribute [...]`, are only those in `ALLOWED`: every other one
 (code the kernel never sees, as `implemented_by`, `extern` and `csimp`, elaborators, printers,
 parsers and initializers among them) is refused. Comments, string and char literals and quoted names
@@ -20,11 +23,26 @@ SPEC = check.LEAN / "RunThePaper" / "Spec"
 WORDS = (
     "axiom unsafe partial debug.skipKernelTC initialize builtin_initialize "
     "run_cmd run_tac run_meta run_elab by_elab elab elab_rules macro macro_rules syntax "
-    "declare_syntax_cat notation infix infixl infixr prefix postfix simproc dsimproc simproc_decl"
+    "declare_syntax_cat notation infix infixl infixr prefix postfix simproc dsimproc simproc_decl "
+    "sorry admit native_decide"
 )
 FORBIDDEN = re.compile(
-    rf"(?<![\w.'])({'|'.join(map(re.escape, WORDS.split()))})(?![\w.'])|#eval\b!?"
+    rf"(?<![\w.'])({'|'.join(map(re.escape, WORDS.split()))})(?![\w.'])"
+    r"|#eval\b!?|#guard_msgs\s*\(|\+native\b|\bnative\s*:="
 )
+IMPORTS = [
+    "Init",
+    "Std",
+    "Lean",
+    "Batteries",
+    "Mathlib",
+    "NN",
+    "FloatLib",
+    "RunThePaper.Artifact",
+    "RunThePaper.Spec",
+]
+THEOREM = re.compile(r"(?<![\w.'])(?:theorem|lemma)\s+([\w.']+)")
+GUARD = re.compile(r"#guard_msgs\s+in\s+#print\s+axioms\s+([\w.']+)")
 ALLOWED = {"simp", "reducible", "irreducible", "inline"}
 LIST = re.compile(r"@\[|(?<![\w.'])attribute\s*\[")  # an attribute list opens
 
@@ -54,6 +72,18 @@ def findings(root: Path) -> list[str]:
         code = check.lean_code(path.read_text(encoding="utf-8"))
         found = [(m.start(), m.group(0)) for m in FORBIDDEN.finditer(code)]
         found += [(at, f"attribute {name}") for at, name in attributes(code) if name not in ALLOWED]
+        header = check.HEADER.match(code + "\n")
+        found += [
+            (m.start(), f"import {m.group(1)}")
+            for m in check.IMPORT.finditer(header.group() if header else "")
+            if not any(m.group(1) == r or m.group(1).startswith(r + ".") for r in IMPORTS)
+        ]
+        guarded = set(GUARD.findall(code))
+        found += [
+            (m.start(), f"theorem {m.group(1)} has no axioms guard")
+            for m in THEOREM.finditer(code)
+            if m.group(1) not in guarded
+        ]
         out += [
             f"{path.relative_to(root).as_posix()}:{code.count(chr(10), 0, at) + 1}: {what}"
             for at, what in sorted(found)
@@ -92,14 +122,21 @@ def test_spec_modules_hold_no_forbidden_construct() -> None:
         ("attribute [local term_elab foo] g", "attribute term_elab"),
         ("@[init g] def f : IO Unit := pure ()", "attribute init"),
         ("@[command_parser] def p := 1", "attribute command_parser"),
-        ("@[csimp] theorem f_eq : @f = @g := rfl", "attribute csimp"),
+        ("@[csimp] example : @f = @g := rfl", "attribute csimp"),
         ("simproc reduceFoo (foo _) := fun _ => pure .continue", "simproc"),
         ("def c : Char := '\"' axiom bad : False", "axiom"),
         ("def c : Char := '\\'' axiom bad : False", "axiom"),
         ('def s : String := r#"say "hi""# axiom bad : False', "axiom"),
         ("@[app_delab f] def d := 1", "attribute app_delab"),
         ("@[simp (config := [x]), command_elab foo] def g := 1", "attribute command_elab"),
-        ("@[«command_elab» foo] def g := 1", "attribute foo"),
+        ("@[«command_elab» foo] def g := 1", "attribute command_elab"),
+        ("set_option «debug».«skipKernelTC» true in", "debug.skipKernelTC"),
+        ("example : 1 = 1 := by native_decide", "native_decide"),
+        ("example : 1 = 1 := by decide +native", "+native"),
+        ("example : 1 = 1 := by decide (config := { native := true })", "native :="),
+        ("def f : Nat := sorry", "sorry"),
+        ("#guard_msgs (drop all) in def f : Nat := 1", "#guard_msgs ("),
+        ("theorem t : 1 = 1 := rfl", "theorem t has no axioms guard"),
         ('def «"» := 1 axiom bad : False', "axiom"),
         ("def «a--» := 3 axiom bad : False", "axiom"),
         ('def s : String := s!"{(by_elab pure (Lean.mkStrLit ""))}"', "by_elab"),
@@ -109,6 +146,23 @@ def test_spec_modules_hold_no_forbidden_construct() -> None:
 def test_a_forbidden_construct_is_refused(tmp_path: Path, line: str, found: str) -> None:
     (tmp_path / "Bad.lean").write_text(f"def ok : Nat := 1\n{line}\n", encoding="utf-8")
     assert [f.removeprefix("Bad.lean:2: ") for f in findings(tmp_path)] == [found]
+
+
+def test_a_spec_imports_only_lean_the_pinned_libraries_and_this_repository(tmp_path: Path) -> None:
+    text = """import Mathlib.Data.Real.Basic
+import NN.Tensor
+import RunThePaper.Artifact.Commands
+import RunThePaper.Spec.GRPO
+import Probe.Helper
+import RunThePaper.Checks.Commands
+import NNX
+"""
+    (tmp_path / "I.lean").write_text(text, encoding="utf-8")
+    assert findings(tmp_path) == [
+        "I.lean:5: import Probe.Helper",
+        "I.lean:6: import RunThePaper.Checks.Commands",
+        "I.lean:7: import NNX",
+    ]
 
 
 def test_comments_strings_and_names_are_not_constructs(tmp_path: Path) -> None:
@@ -128,6 +182,10 @@ attribute [local simp] t
 def «axiom of choice» : Nat := 1
 def msg : String := s!"the {notpartial} of {"macro"} and «elab»"
 #guard_msgs in #print axioms t
+#guard_msgs in #print axioms s
+def «sorry'» : Nat := 1
+theorem «u» : 1 = 1 := rfl
+#guard_msgs in #print axioms u
 """
     (tmp_path / "Ok.lean").write_text(text, encoding="utf-8")
     assert findings(tmp_path) == []
@@ -144,3 +202,4 @@ def test_lean_code_blanks_comments_and_strings_in_place() -> None:
     assert check.lean_code("x' 'y") == "x' 'y"  # primes of names are no literals
     assert check.lean_code('s!"a {f {x}} b {"c"}" d').split() == ["s!", "f", "{x}", "d"]
     assert check.lean_code("«a b» c").split() == ["c"]
+    assert check.lean_code("«debug».skipKernelTC «x y»") == "debug.skipKernelTC      "

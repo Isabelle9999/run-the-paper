@@ -47,6 +47,10 @@ export; only a quote's text is not kept to check again.
   in the card.
 - A record already declared is refused. Ids are positions: `c<k>` and `p<k>`
   count a definition's clauses and properties in declaration order.
+- A spec's module is a module of `RunThePaper.Spec`: `specs.json` names no
+  other, and the Lean rules test reads those modules, refuses imports beyond
+  Lean, the pinned libraries and this repository's artifact and spec modules,
+  and requires each theorem's axioms guard.
 - The exporter refuses a definition outside the module `specs.json` names, a
   field of the variants with no `rtp_variant`, a definition with variants
   and no `rtp_defaults`, and one with no proved property whose statement

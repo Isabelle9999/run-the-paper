@@ -11,8 +11,8 @@ Each command elaborates its arguments and records them against a definition of t
 in. Every record is checked against the environment when it is added, and every record of the
 spec's module again when the spec is exported (`records`), so a record no command added is held to
 the same rules. A definition's signature exports: every explicit argument a tensor or its one
-structure of variants, every other argument a type, an instance over the types or a dimension of a
-tensor, and the value a tensor. A variant is a field of that structure; its options are at least
+structure of variants, every other argument a type, a `Context` instance over the types or a
+dimension of a tensor, and the value a tensor. A variant is a field of that structure; its options are at least
 two distinct values of the field's type, distinct as the artifact encodes them, and its default is
 that field of the value `rtp_defaults` names, the paper's reading of every variant. A clause names
 declared variants, quotes the paper only by the SHA-256 of the quote, a quote that a paper-supported
@@ -20,7 +20,7 @@ or ambiguous clause cannot leave blank, and names as its realization the definit
 of its module the definition uses. A proved or refuted property
 names a theorem whose statement mentions one of those, a refuted one a negation; a stated property
 gives its statement, a proposition that does. The artifact's statement is the proposition as Lean
-prints it. `#rtp_entries` prints a declaration's records as the exporter writes them, with
+prints it, for a refuted property the one its theorem negates. `#rtp_entries` prints a declaration's records as the exporter writes them, with
 `rtp:<declaration>` for the spec id, so a check module can pin them under `#guard_msgs`.
 
 ```
@@ -59,6 +59,9 @@ syntax (name := rtpEntries) "#rtp_entries " ident : command
 /-- the tensor type, named without importing its library -/
 def tensorName : Name := `TorchLean.Tensor
 
+/-- the class of a tensor's scalars, the one class a definition's instances may have -/
+def contextName : Name := `Context
+
 /-- the constructor of an enumeration a name spells -/
 def choose {α : Type} [FromJson α] (what : String) (id : Ident) : CommandElabM α :=
   match fromJson? (Json.str id.getId.toString) with
@@ -88,9 +91,9 @@ def tensorShape? (t : Expr) : MetaM (Option Json) := do
   return none
 
 /-- the inputs and outputs of a definition, and its structure of variants: each explicit argument
-is a tensor, an input, or the one structure of variants; every other argument is a type, an
-instance whose type mentions only types, or a natural number some tensor's shape uses; the value,
-named `out`, is a tensor -/
+is a tensor, an input, or the one structure of variants; every other argument is a type, a
+`Context` instance on types, or a natural number some tensor's shape uses; the value, named `out`,
+is a tensor -/
 def signature (decl : Name) : MetaM (Json × Option Name) := do
   forallTelescopeReducing (← getConstInfo decl).type fun xs out => do
     let mut inputs := #[]
@@ -104,7 +107,10 @@ def signature (decl : Name) : MetaM (Json × Option Name) := do
         if t.isSort then continue
         let types ← (collectFVars {} d.type).fvarIds.allM fun f => return (← whnf (← f.getType)).isSort
         let tensor := (d.type.find? (·.isConstOf tensorName)).isSome
-        if d.binderInfo.isInstImplicit && d.type.hasFVar && types && !tensor then continue
+        if d.binderInfo.isInstImplicit && d.type.hasFVar && types && !tensor then
+          unless d.type.getAppFn.isConstOf contextName do
+            throwError "argument {d.userName.eraseMacroScopes} of {decl} is an instance of a class other than {contextName}"
+          continue
         if t.isConstOf ``Nat then
           dims := dims.push d
           continue
@@ -190,14 +196,20 @@ def parts (decl : Name) : CoreM NameSet := do
         todo := todo ++ (i.value.getUsedConstants.filter (env.getModuleIdxFor? · == home))
   return seen
 
+/-- a character that shows nothing: white space as Unicode defines it, or a zero-width character -/
+def blank (c : Char) : Bool :=
+  c.isWhitespace || (0x2000 ≤ c.toNat && c.toNat ≤ 0x200D) ||
+    [0x0B, 0x0C, 0x85, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x2060, 0x3000, 0xFEFF].contains
+      c.toNat
+
 /-- the names of the variants among a declaration's records -/
 def variantNames (es : Array Entry) : List String :=
   es.toList.filterMap fun
     | .variant r => some r.name
     | _ => none
 
-/-- a proposition as Lean prints it, on one line, every name in full and every numeral with its
-type, refused unless the text parses and elaborates back to the proposition itself -/
+/-- a proposition as Lean prints it, every name in full and every numeral with its type, refused
+unless the text parses and elaborates back to the proposition itself -/
 def printed (p : Expr) : MetaM String := do
   let opts := ({} : Options).setBool `pp.fullNames true |>.setBool `pp.numericTypes true
   let s := (← withOptions (fun _ => opts) (PrettyPrinter.ppExpr p)).pretty 100000
@@ -300,7 +312,9 @@ def records (decl : Name) (id : String) (es : Array Entry) :
         ("variants", toJson (r.variants.map fun n => s!"{id}:v:{n}"))]
     | .property r =>
       let (statement, axioms) ← match r.lean, r.statement with
-        | some n, _ => pure (← printed (← getConstInfo n).type, ← axiomsOf n)
+        | some n, _ =>
+          let t := (← getConstInfo n).type
+          pure (← printed (if r.status == .refuted then t.appArg! else t), ← axiomsOf n)
         | none, some p => pure (← printed p, [])
         | none, none => throwError "a property has neither a theorem nor a statement"
       properties := properties.push <| Json.mkObj [("id", s!"{id}:p{properties.size + 1}"),
@@ -363,7 +377,7 @@ def add (d : Ident) (decl : Name) (r : Entry) : CommandElabM Unit := do
     let evidence ← choose "an evidence status" e
     let variants := (vs.map (·.getElems.toList)).getD [] |>.map (·.getId.toString)
     let lean ← l.mapM fun l => liftCoreM <| realizeGlobalConstNoOverloadWithInfo l
-    if (evidence == .paper_supported || evidence == .ambiguous) && q.getString.all Char.isWhitespace then
+    if (evidence == .paper_supported || evidence == .ambiguous) && q.getString.all blank then
       throwError "{spelled evidence} clauses quote the paper"
     add d decl (.clause ⟨kind, text.getString, src.getString, Sha256.digest q.getString, evidence,
       lean, variants⟩)

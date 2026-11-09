@@ -1,3 +1,4 @@
+import NN.Spec.Core.Context
 import NN.Tensor
 import RunThePaper.Artifact.Commands
 
@@ -115,8 +116,12 @@ def lone {g n : Nat} (x : Tensor ℚ [g]) : Tensor ℚ [g] := if n = 0 then x el
 /-- a definition with an instance argument that carries a tensor -/
 def carried {g : Nat} [Inhabited (Tensor ℚ [g])] (_ : Tensor ℚ [g]) : Tensor ℚ [g] := default
 
-/-- a definition over a type with an instance on it -/
-def poly {α : Type} [Inhabited α] {g : Nat} (x : Tensor α [g]) : Tensor α [g] :=
+/-- a definition over a type with a `Context` instance on it -/
+def poly {α : Type} [Context α] {g : Nat} (x : Tensor α [g]) : Tensor α [g] :=
+  Tensor.ofFn fun i : Fin g => if i.val = 0 then 0 else x[i]
+
+/-- a definition whose instance carries a value the signature does not record -/
+def knob {α : Type} [Inhabited α] {g : Nat} (x : Tensor α [g]) : Tensor α [g] :=
   Tensor.ofFn fun i : Fin g => if i.val = 0 then default else x[i]
 
 /-- a definition whose paper reading is no option -/
@@ -210,6 +215,10 @@ rtp_clause poly "a type and an instance on it" (kind := step) (source := "s") (q
 #guard_msgs in rtp_clause fixture "x" (kind := step) (source := "s") (quote := "") (evidence := paper_supported)
 /-- error: ambiguous clauses quote the paper -/
 #guard_msgs in rtp_clause fixture "x" (kind := step) (source := "s") (quote := " \n\t") (evidence := ambiguous) (variants := [scale])
+/-- error: paper_supported clauses quote the paper -/
+#guard_msgs in rtp_clause fixture "x" (kind := step) (source := "s") (quote := "\u00a0\u200b\u3000") (evidence := paper_supported)
+/-- error: argument inst of RunThePaper.Checks.knob is an instance of a class other than Context -/
+#guard_msgs in rtp_clause knob "x" (kind := step) (source := "s") (quote := "q") (evidence := paper_supported)
 /-- error: an inferred clause names the variant that records the choice -/
 #guard_msgs in rtp_clause fixture "x" (kind := step) (source := "s") (quote := "q") (evidence := inferred)
 /-- error: an unresolved clause has no lean realization -/
@@ -300,7 +309,7 @@ info: {"default":"false","id":"rtp:RunThePaper.Checks.fixture:v:scale","options"
 {"axioms":["Classical.choice","Quot.sound","propext"],"id":"rtp:RunThePaper.Checks.fixture:p2","lean":"RunThePaper.Checks.fixture_paper","statement":"∀ {g : ℕ} (x : TorchLean.Tensor ℚ [g]), RunThePaper.Checks.fixture RunThePaper.Checks.fixturePaper x = x","status":"proved"}
 {"axioms":[],"id":"rtp:RunThePaper.Checks.fixture:p3","lean":null,"statement":"∀ (v : RunThePaper.Checks.Fixture.Variants) (x : TorchLean.Tensor ℚ [(2 : ℕ)]), RunThePaper.Checks.fixture v x = RunThePaper.Checks.keep x","status":"stated"}
 {"axioms":["Classical.choice","Quot.sound","propext"],"id":"rtp:RunThePaper.Checks.fixture:p4","lean":"RunThePaper.Checks.keep_eq","statement":"∀ {g : ℕ} (x : TorchLean.Tensor ℚ [g]), RunThePaper.Checks.keep x = x","status":"proved"}
-{"axioms":["Classical.choice","Quot.sound","propext"],"id":"rtp:RunThePaper.Checks.fixture:p5","lean":"RunThePaper.Checks.fixture_moves","statement":"¬∀ (v : RunThePaper.Checks.Fixture.Variants) (x : TorchLean.Tensor ℚ [(1 : ℕ)]), RunThePaper.Checks.fixture v x ≠ x","status":"refuted"}
+{"axioms":["Classical.choice","Quot.sound","propext"],"id":"rtp:RunThePaper.Checks.fixture:p5","lean":"RunThePaper.Checks.fixture_moves","statement":"∀ (v : RunThePaper.Checks.Fixture.Variants) (x : TorchLean.Tensor ℚ [(1 : ℕ)]), RunThePaper.Checks.fixture v x ≠ x","status":"refuted"}
 -/
 #guard_msgs in #rtp_entries fixture
 

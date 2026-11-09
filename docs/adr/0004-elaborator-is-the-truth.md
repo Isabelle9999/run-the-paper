@@ -15,15 +15,16 @@ the records that module added, the definition's type and the axioms the
 kernel reports. A record is checked against the environment when a command
 adds it and again, every one, when the spec is exported, its terms type
 checked, so a record no command added meets the same rules or fails the
-export.
+export; only a quote's text is not kept to check again.
 
 ## Rules
 
 - A record is added only from the module that declares its definition, and
   only for a definition whose signature exports: every explicit argument a
   named tensor or its one structure of variants, every other argument a
-  type, an instance over types that names no tensor, or a dimension of a
-  tensor, no two dimensions with one name, the value a tensor.
+  type, a `Context` instance over types (the class of a tensor's scalars;
+  an instance of any other class could carry a value the signature does not
+  record), or a dimension of a tensor, no two dimensions with one name, the value a tensor.
 - A variant is a field of that structure; its options are closed Lean values
   of the field's type, at least two, distinct as the artifact encodes them:
   a Boolean, a natural number, a rational in lowest terms, or an option of
@@ -33,10 +34,12 @@ export.
 - A clause names declared variants, each once; an ambiguous or inferred one
   names the variant that records the choice. Its realization is a name: the
   definition or a definition of its module the definition uses. It keeps
-  only the SHA-256 of the quoted text; a paper-supported or ambiguous clause
-  quotes something other than white space.
+  only the SHA-256 of the quoted text; the command refuses a paper-supported
+  or ambiguous clause whose quote is only white space or zero-width
+  characters, and the exporter one whose hash is the empty quote's.
 - A proved or refuted property names a theorem whose statement mentions the
-  definition or a definition it uses; a refuted one states a negation. A
+  definition or a definition it uses; a refuted one proves a negation, and
+  the artifact states the proposition it negates. A
   stated property gives its statement, a closed proposition that does. The
   artifact's statement is the proposition as Lean prints it, every name in
   full and every numeral with its type, and only when that text parses and

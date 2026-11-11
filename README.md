@@ -70,15 +70,19 @@ They are pinned for x86-64 Linux and 64-bit Windows only; on any other
 platform the `secrets` and `workflows` gates fail and name the platform.
 
 Every check CI runs is a gate, so `uv run check` on a machine runs what CI
-runs. CI runs it on Linux and Windows. Mutation and the six gates that
-build Lean (`lean-build`, `lean-check`, `lean-axioms`, `lean-usage`,
-`lean-lint`, `export`) run on Linux only: the typed-tensor library the specs build on does not support
-native Windows. On Linux the `workflows` gate runs in a step of its own, the
-only one given `GH_TOKEN`, for zizmor's online audits. Before the check, CI
-installs uv at the version `pyproject.toml` requires and, on Linux, Lean
-through elan at a pinned release checked against its SHA-256, then
-Mathlib's prebuilt cache (`lake exe cache get`); it runs nothing but
-`uv run check`. CI runs on every pull request, every push to main and on
+runs. CI shows one check per gate group, each on a fresh runner that runs
+nothing but `uv run check` with its gates: `lock`, `lint`, `types`, `tests`,
+`schema`, `policy`, `secrets`, `licenses`, `audit`, `spelling`, `workflows`,
+`lean-imports`, `lean` (the six gates that build Lean: `lean-build`,
+`lean-check`, `lean-axioms`, `lean-usage`, `lean-lint`, `export`),
+`mutation`, `other gates` (every gate the others do not name, so a new gate
+runs in CI as soon as it exists), and `windows` (every gate but mutation and
+the six that build Lean, on Windows: the typed-tensor library the specs build
+on does not support native Windows). Only the `workflows` check is given
+`GH_TOKEN`, for zizmor's online audits. Before its gates a check installs uv
+at the version `pyproject.toml` requires and, for `lean`, Lean through elan at
+a pinned release checked against its SHA-256, then Mathlib's prebuilt cache
+(`lake exe cache get`). CI runs on every pull request, every push to main and on
 demand. Dependabot proposes grouped updates weekly, a
 week after each release.
 

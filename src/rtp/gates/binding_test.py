@@ -1,0 +1,242 @@
+import json
+import shutil
+from collections import Counter
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from rtp import contract, hash
+from rtp.gates import binding, bundle
+
+ROOT = Path(__file__).resolve().parents[3]
+HEX = "a" * 64
+H = "0" * 64
+Edit = Callable[[Path], None]
+
+
+def entry() -> contract.SpecEntry:
+    """The first entry of specs.json: the spec whose committed artifacts the tampers copy."""
+    return contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))[0]
+
+
+def copied(tmp_path: Path) -> Path:
+    """The committed artifacts of that spec, in a tree of their own; artifacts/ is never edited."""
+    name = entry().id.removeprefix("rtp:")
+    folder = tmp_path / "artifacts" / name
+    shutil.copytree(ROOT / "artifacts" / name, folder)
+    return folder
+
+
+def put(folder: Path, name: str, doc: object) -> None:
+    """A file no producer would write: the text tampers and the unusable documents use it."""
+    (folder / name).write_text(json.dumps(doc), encoding="utf-8", newline="\n")
+
+
+def write(folder: Path, kind: str, doc: object) -> str:
+    """One document as a producer writes it: canonical text plus one newline, named by its hash."""
+    text = hash.canonical(doc) + "\n"
+    name = f"{kind}.{hash.sha256(hash.canonical(doc))}.json"
+    (folder / name).write_text(text, encoding="utf-8", newline="\n")
+    return name
+
+
+def hashed(name: str) -> str:
+    return name.split(".")[1]
+
+
+def spec_doc(folder: Path) -> tuple[str, dict[str, Any]]:
+    p = next(folder.glob("spec.*.json"))
+    doc: dict[str, Any] = json.loads(p.read_text(encoding="utf-8"))
+    return p.name, doc
+
+
+def vectors(h: str, **over: object) -> dict[str, object]:
+    doc: dict[str, object] = {
+        "schemaVersion": contract.SCHEMA_VERSION,
+        "specHash": h,
+        "assignment": {},
+        "format": "exact",
+        "cases": [],
+        "generator": {"grid": "g", "singular": [], "seed": 1},
+        "engine": "lean_exact",
+    }
+    doc.update(over)
+    return doc
+
+
+def verdict(h: str, **over: object) -> dict[str, object]:
+    doc: dict[str, object] = {
+        "schemaVersion": contract.SCHEMA_VERSION,
+        "specHash": h,
+        "vectorsHash": None,
+        "target": {
+            "repository": "r",
+            "commit": "c",
+            "entry": "e",
+            "framework": "f",
+            "version": "1",
+        },
+        "mode": "white",
+        "outcome": "consistent",
+        "assignment": None,
+        "localization": None,
+        "tolerance": {"source": "enclosure", "id": "w"},
+        "inputsHash": H,
+        "captureHash": H,
+    }
+    doc.update(over)
+    return doc
+
+
+def card(h: str, **over: object) -> dict[str, object]:
+    doc: dict[str, object] = {
+        "schemaVersion": contract.SCHEMA_VERSION,
+        "specHash": h,
+        "summary": "a summary",
+        "variantNotes": {},
+        "readingGuide": "a guide",
+        "proseStatus": "unreviewed",
+        "reviewHash": None,
+    }
+    doc.update(over)
+    return doc
+
+
+def bound(folder: Path) -> None:
+    """A bundle that binds: the committed spec, a suite, the verdict of that suite, a read card."""
+    h = hashed(spec_doc(folder)[0])
+    suite = write(folder, "vectors", vectors(h))
+    write(folder, "verdict", verdict(h, vectorsHash=hashed(suite)))
+    write(folder, "card", card(h, proseStatus="human-reviewed", reviewHash=h))
+
+
+def beside(kind: str, make: Callable[[str], dict[str, object]]) -> Edit:
+    """One more document of the spec, built from the hash the spec document has."""
+
+    def apply(folder: Path) -> None:
+        write(folder, kind, make(hashed(spec_doc(folder)[0])))
+
+    return apply
+
+
+def swap(kind: str, change: Callable[[dict[str, Any]], object]) -> Edit:
+    """The document of a kind, changed and written again under the hash of what it now holds."""
+
+    def apply(folder: Path) -> None:
+        p = next(folder.glob(f"{kind}.*.json"))
+        doc: dict[str, Any] = json.loads(p.read_text(encoding="utf-8"))
+        p.unlink()
+        change(doc)
+        write(folder, kind, doc)
+
+    return apply
+
+
+def relatest(make: Callable[[str], object]) -> Edit:
+    """latest.json written again, from the name the spec document has."""
+
+    def apply(folder: Path) -> None:
+        doc = make(spec_doc(folder)[0])
+        text = hash.canonical(doc) + "\n"
+        (folder / "latest.json").write_text(text, encoding="utf-8", newline="\n")
+
+    return apply
+
+
+def rename(folder: Path) -> None:
+    """The suite under a name that is no longer the hash of what the file holds."""
+    next(folder.glob("vectors.*.json")).rename(folder / f"vectors.{HEX}.json")
+
+
+def respace(folder: Path) -> None:
+    """The spec, indented: the same document, no longer its canonical text."""
+    name, doc = spec_doc(folder)
+    (folder / name).write_text(json.dumps(doc, indent=1), encoding="utf-8", newline="\n")
+
+
+def earlier(folder: Path) -> None:
+    """The card reviewed against a spec that is not the one the folder holds."""
+    doc = spec_doc(folder)[1]
+    doc["title"] = doc["title"] + ", again"
+    swap("card", lambda c: c.update(reviewHash=hash.sha256(hash.canonical(doc))))(folder)
+
+
+def test_the_committed_artifacts_raise_no_binding_finding() -> None:
+    for e in contract.specs((ROOT / "specs.json").read_text(encoding="utf-8")):
+        assert binding.gate(bundle.load(ROOT, e)) == []
+
+
+def test_a_document_without_a_canonical_form_raises_no_binding_exception(tmp_path: Path) -> None:
+    folder = tmp_path / "artifacts" / entry().id.removeprefix("rtp:")
+    folder.mkdir(parents=True)
+    put(folder, f"spec.{HEX}.json", {"versions": {"rtp": 1.5}})  # a float
+    put(folder, f"vectors.{HEX}.json", {"cases": [2**53]})  # an integer outside the safe range
+    put(folder, f"card.{HEX}.json", {"summary": "\ud800"})  # a lone surrogate
+    assert binding.gate(bundle.load(tmp_path, entry())) == []
+    assert binding.gate(bundle.load(tmp_path / "elsewhere", entry())) == []  # no spec document
+    odd: list[object] = [[], {"spec": 5}]  # a latest that is no object, and one naming no name
+    for doc in odd:
+        put(folder, "latest.json", doc)
+        found = binding.gate(bundle.load(tmp_path, entry()))
+        assert {f.code for f in found} == {"binding/content", "binding/latest"}
+
+
+TAMPERS: list[tuple[str, str, Edit]] = [
+    (
+        "binding/spec-hash",
+        "vectors name another spec hash",
+        beside("vectors", lambda _h: vectors(H)),
+    ),
+    (
+        "binding/spec-hash",
+        "card names another spec hash",
+        swap("card", lambda d: d.update(specHash=H)),
+    ),
+    (
+        "binding/vectors-hash",
+        "verdict names an unknown vectors hash",
+        swap("verdict", lambda d: d.update(vectorsHash=HEX)),
+    ),
+    (
+        "binding/vectors-hash",
+        "edited suite no longer hashes to the named one",
+        swap("vectors", lambda d: d["generator"].update(seed=2)),
+    ),
+    ("binding/content", "file name is not its content hash", rename),
+    ("binding/content", "text is not the canonical form", respace),
+    (
+        "binding/latest",
+        "latest names a missing file",
+        relatest(lambda _n: {"spec": f"spec.{HEX}.json"}),
+    ),
+    ("binding/latest", "latest names no spec", relatest(lambda _n: {})),
+    ("binding/latest", "latest names an unknown kind", relatest(lambda n: {"spec": n, "notes": n})),
+    (
+        "binding/review",
+        "reviewed hash is not the spec hash",
+        swap("card", lambda d: d.update(reviewHash=H)),
+    ),
+    ("binding/review", "card reviewed against an earlier spec", earlier),
+]
+
+
+@pytest.mark.parametrize(
+    ("code", "edit"), [pytest.param(code, edit, id=how) for code, how, edit in TAMPERS]
+)
+def test_binding_tamper_raises_its_code(tmp_path: Path, code: str, edit: Edit) -> None:
+    folder = copied(tmp_path)
+    bound(folder)
+    before = binding.gate(bundle.load(tmp_path, entry()))
+    edit(folder)
+    found = binding.gate(bundle.load(tmp_path, entry()))
+    assert before == []
+    assert code in {f.code for f in found}
+    assert all(f.path.startswith(f"artifacts/{folder.name}") and f.message for f in found)
+
+
+def test_every_binding_code_has_a_hint_and_two_tampers() -> None:
+    counts = Counter(code for code, _, _ in TAMPERS)
+    assert set(counts) == set(binding.HINTS)
+    assert min(counts.values()) >= 2

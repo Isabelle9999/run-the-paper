@@ -1,0 +1,161 @@
+import json
+import shutil
+from collections import Counter
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from rtp import contract
+from rtp.gates import bundle, schema
+
+ROOT = Path(__file__).resolve().parents[3]
+HEX = "a" * 64
+Edit = Callable[[Path], None]
+
+
+def entry() -> contract.SpecEntry:
+    """The first entry of specs.json: the spec whose committed artifacts the tampers copy."""
+    return contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))[0]
+
+
+def copied(tmp_path: Path) -> Path:
+    """The committed artifacts of that spec, in a tree of their own; artifacts/ is never edited."""
+    name = entry().id.removeprefix("rtp:")
+    folder = tmp_path / "artifacts" / name
+    shutil.copytree(ROOT / "artifacts" / name, folder)
+    return folder
+
+
+def spec_path(folder: Path) -> Path:
+    return next(folder.glob("spec.*.json"))
+
+
+def retext(change: Callable[[str], str]) -> Edit:
+    def apply(folder: Path) -> None:
+        p = spec_path(folder)
+        p.write_text(change(p.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
+
+    return apply
+
+
+def rewrite(change: Callable[[dict[str, Any]], object]) -> Edit:
+    def apply(folder: Path) -> None:
+        p = spec_path(folder)
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        change(doc)
+        p.write_text(json.dumps(doc), encoding="utf-8", newline="\n")
+
+    return apply
+
+
+def put(name: str) -> Edit:
+    def apply(folder: Path) -> None:
+        (folder / name).write_text("{}\n", encoding="utf-8", newline="\n")
+
+    return apply
+
+
+def drop(folder: Path) -> None:
+    spec_path(folder).unlink()
+
+
+def wipe(folder: Path) -> None:
+    shutil.rmtree(folder)
+
+
+def test_load_classifies_every_top_level_file_of_a_spec_folder(tmp_path: Path) -> None:
+    folder = copied(tmp_path)
+    for name in (f"vectors.{HEX}.json", f"verdict.{HEX}.json", f"card.{HEX}.json"):
+        (folder / name).write_text("{}\n", encoding="utf-8", newline="\n")
+    for name in ("notes.json", "spec.json"):
+        (folder / name).write_text("{}\n", encoding="utf-8", newline="\n")
+    b = bundle.load(tmp_path, entry())
+    assert (b.id, b.entry, b.folder) == (entry().id, entry(), folder)
+    assert {bundle.kind(name) for name in b.texts} == {
+        "card",
+        "latest",
+        "spec",
+        "vectors",
+        "verdict",
+    }
+    assert b.unknown == ["notes.json", "spec.json"]
+    assert b.docs["latest.json"] == {"spec": spec_path(folder).name}
+    assert bundle.at(b, "latest.json") == f"artifacts/{folder.name}/latest.json"
+
+
+def test_load_ignores_a_subfolder_and_a_missing_folder(tmp_path: Path) -> None:
+    folder = copied(tmp_path)
+    (folder / "verdicts").mkdir()
+    (folder / "verdicts" / f"verdict.{HEX}.json").write_text("{}\n", encoding="utf-8", newline="\n")
+    (folder / f"card.{HEX}.json").mkdir()  # a folder named like a document
+    b = bundle.load(tmp_path, entry())
+    assert sorted(b.texts) == sorted(["latest.json", spec_path(folder).name])
+    assert b.unknown == []
+    gone = bundle.load(tmp_path / "elsewhere", entry())
+    assert (gone.texts, gone.docs, gone.unknown) == ({}, {}, [])
+
+
+def test_load_keeps_a_document_it_cannot_parse_as_text(tmp_path: Path) -> None:
+    folder = copied(tmp_path)
+    broken, repeated = f"card.{HEX}.json", f"vectors.{HEX}.json"
+    (folder / broken).write_text("{oops", encoding="utf-8", newline="\n")
+    (folder / repeated).write_text('{"a": 1, "a": 2}', encoding="utf-8", newline="\n")
+    (folder / "latest.json").write_bytes(b'{"spec": "none"}\r\n')
+    b = bundle.load(tmp_path, entry())
+    assert b.texts[broken] == "{oops"
+    assert broken not in b.docs
+    assert repeated not in b.docs
+    assert b.texts["latest.json"].endswith("\r\n")  # read with the file's own newlines
+
+
+def test_the_typed_readers_fall_back() -> None:
+    doc = {"o": {"k": "v"}, "l": [1], "t": "s", "n": None}
+    assert bundle.obj(doc, "o") == {"k": "v"}
+    assert bundle.lst(doc, "l") == [1]
+    assert bundle.txt(doc, "t") == "s"
+    for key in ("missing", "n", "t"):
+        assert bundle.obj(doc, key) == {}
+        assert bundle.lst(doc, key) == []
+    assert bundle.txt(doc, "o") is None
+    assert bundle.obj([], "o") == {}
+    assert bundle.lst("x", "l") == []
+    assert bundle.txt(None, "t") is None
+
+
+def test_the_committed_artifacts_raise_no_schema_finding() -> None:
+    for e in contract.specs((ROOT / "specs.json").read_text(encoding="utf-8")):
+        assert schema.gate(bundle.load(ROOT, e)) == []
+
+
+TAMPERS: list[tuple[str, str, Edit]] = [
+    ("schema/json", "not json", retext(lambda t: t.replace("{", "", 1))),
+    ("schema/json", "repeated key", retext(lambda t: t.replace('"id"', '"id":"x","id"', 1))),
+    ("schema/json", "json list", retext(lambda _t: "[]\n")),
+    ("schema/invalid", "wrong field type", rewrite(lambda d: d.update(family=5))),
+    ("schema/invalid", "unreadable major", rewrite(lambda d: d.update(schemaVersion="2.0.0"))),
+    ("schema/kind", "name without a kind", put("notes.json")),
+    ("schema/kind", "name without a hash", put("spec.json")),
+    ("schema/missing", "no spec document", drop),
+    ("schema/missing", "no spec folder", wipe),
+]
+
+
+@pytest.mark.parametrize(
+    ("code", "edit"), [pytest.param(code, edit, id=how) for code, how, edit in TAMPERS]
+)
+def test_schema_tamper_raises_its_code(tmp_path: Path, code: str, edit: Edit) -> None:
+    folder = copied(tmp_path)
+    before = schema.gate(bundle.load(tmp_path, entry()))
+    edit(folder)
+    found = schema.gate(bundle.load(tmp_path, entry()))
+    assert before == []
+    assert code in {f.code for f in found}
+    assert all(f.path.startswith(f"artifacts/{folder.name}") and f.message for f in found)
+
+
+def test_every_schema_code_has_a_hint_and_two_tampers() -> None:
+    counts = Counter(code for code, _, _ in TAMPERS)
+    assert set(counts) == set(schema.HINTS)
+    assert min(counts.values()) >= 2

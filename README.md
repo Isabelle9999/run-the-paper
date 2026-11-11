@@ -55,7 +55,7 @@ stops at the first failure:
 | `lean-usage` | an executable that does not print its usage and exit 2 |
 | `lean-lint` | a finding of Batteries' environment linters (`lake lint`) |
 | `export` | a committed artifact that differs from a fresh export of `specs.json`, one not committed, or one no spec writes |
-| `gates` | a finding of any gate on a committed artifact: a document its model refuses, a part that does not belong or resolve, an axiom or a pin the tree does not hold, a name or a hash that does not bind; the corpus report names the coverage values no spec carries yet and fails nothing |
+| `gates` | a finding of any gate on a committed artifact: a document its model refuses, a part that does not belong or resolve, an axiom a record claims beyond the kernel's three or a pin this repository does not hold, a name or a hash that does not bind, or a committed gate report that is not the one a fresh run writes; the corpus report names the coverage values no spec carries yet and fails nothing |
 | `mutation` | more than 20% of the substrate's mutants surviving its tests |
 
 `uv run check nanoda`, run only when named, has a second kernel, nanoda,

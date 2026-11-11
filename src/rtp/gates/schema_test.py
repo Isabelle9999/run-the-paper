@@ -61,6 +61,14 @@ def drop(folder: Path) -> None:
     spec_path(folder).unlink()
 
 
+def twin(folder: Path) -> None:
+    """A second spec document beside the committed one: no gate knows which one to read."""
+    p = spec_path(folder)
+    (folder / f"spec.{HEX}.json").write_text(
+        p.read_text(encoding="utf-8"), encoding="utf-8", newline="\n"
+    )
+
+
 def wipe(folder: Path) -> None:
     shutil.rmtree(folder)
 
@@ -139,6 +147,7 @@ TAMPERS: list[tuple[str, str, Edit]] = [
     ("schema/kind", "name without a hash", put("spec.json")),
     ("schema/missing", "no spec document", drop),
     ("schema/missing", "no spec folder", wipe),
+    ("schema/missing", "a second spec document", twin),
 ]
 
 

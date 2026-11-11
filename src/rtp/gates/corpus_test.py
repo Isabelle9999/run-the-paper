@@ -3,7 +3,7 @@ import shutil
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 
@@ -71,6 +71,22 @@ MISSING: dict[str, tuple[str, ...]] = {
     "mode": ("white", "black"),
     "port": ("batched", "state"),
 }
+
+
+def test_every_axis_reads_the_contract() -> None:
+    """The axes are the contract's own values, so a value added there is an axis without a list."""
+    assert corpus.AXES["evidence"] == get_args(contract.Evidence)
+    assert corpus.AXES["outcome"] == get_args(contract.Outcome)
+    assert set(corpus.LEVEL) == set(corpus.values(contract.Vectors, "engine"))
+    assert corpus.AXES["level"] == tuple(corpus.LEVEL.values())
+    for axis, model in (
+        ("kind", contract.Clause),
+        ("reason", contract.Variant),
+        ("status", contract.Property),
+        ("format", contract.Vectors),
+        ("mode", contract.Verdict),
+    ):
+        assert corpus.AXES[axis] == corpus.values(model, axis)
 
 
 def test_the_corpus_reports_the_values_no_spec_covers() -> None:

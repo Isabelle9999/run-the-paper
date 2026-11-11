@@ -88,7 +88,11 @@ def test_a_document_of_any_shape_raises_no_provenance_exception(tmp_path: Path) 
     folder.mkdir(parents=True)
     put(folder, f"spec.{HEX}.json", ODD_SPEC)
     found = provenance.gate(bundle.load(tmp_path, entry()))
-    assert {f.code for f in found} == {"provenance/definition", "provenance/versions"}
+    assert {f.code for f in found} == {
+        "provenance/axioms",  # a list holding what is no axiom name is no axiom list
+        "provenance/definition",
+        "provenance/versions",
+    }
     assert len([f for f in found if f.code == "provenance/versions"]) == 4  # every pin unnamed
     assert provenance.gate(bundle.load(tmp_path / "elsewhere", entry())) == []  # no spec document
 
@@ -103,6 +107,16 @@ TAMPERS: list[tuple[str, str, Edit]] = [
         "provenance/axioms",
         "definition names an extra axiom",
         on_spec(lambda d: d["lean"]["axioms"].append("Lean.trustCompiler")),
+    ),
+    (
+        "provenance/axioms",
+        "definition names no axiom list",
+        on_spec(lambda d: d["lean"].pop("axioms")),
+    ),
+    (
+        "provenance/axioms",
+        "proved property names no axiom list",
+        on_spec(lambda d: d["properties"][0].update(axioms="propext")),
     ),
     (
         "provenance/proof",

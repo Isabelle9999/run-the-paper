@@ -1,4 +1,4 @@
-"""The schema gate: a spec has a folder, every file in it names a kind, and its model accepts it.
+"""The schema gate: a folder with one spec, every file in it naming a kind its model accepts.
 
 This is the exporter's own reading of an artifact, re-done over the raw document: the text parses
 to one object, the name says which model to read it with, and `migrate.load` is that model's
@@ -15,7 +15,7 @@ HINTS = {
     "schema/json": "write one JSON object per file, no key twice; regenerate it instead of editing",
     "schema/invalid": "the document is not what its model takes: export it again",
     "schema/kind": "name a document <kind>.<content hash>.json, or remove it",
-    "schema/missing": "run `uv run rtp export <id>` to write the spec of this folder",
+    "schema/missing": "run `uv run rtp export <id>`: it writes the one spec of this folder",
 }
 
 
@@ -36,8 +36,11 @@ def gate(b: bundle.Bundle) -> list[Finding]:
         Finding("schema/kind", bundle.at(b, name), "the name names no artifact kind")
         for name in b.unknown
     ]
-    if not any(bundle.kind(name) == "spec" for name in b.texts):
-        out.append(Finding("schema/missing", folder, f"{b.id} has no spec document"))
+    specs = [name for name in b.texts if bundle.kind(name) == "spec"]
+    if len(specs) != 1:  # the other gates read the one spec of a folder, or none of it
+        out.append(
+            Finding("schema/missing", folder, f"{b.id} has {len(specs)} spec documents, not one")
+        )
     for name in sorted(b.texts):
         if not isinstance(b.docs.get(name), dict):
             out.append(Finding("schema/json", bundle.at(b, name), why(b.texts[name])))

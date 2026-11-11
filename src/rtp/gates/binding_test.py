@@ -145,6 +145,12 @@ def relatest(make: Callable[[str], object]) -> Edit:
     return apply
 
 
+def miskind(folder: Path) -> None:
+    """latest naming the card under its spec key: a reader starting there reads no spec."""
+    text = hash.canonical({"spec": next(folder.glob("card.*.json")).name}) + "\n"
+    (folder / "latest.json").write_text(text, encoding="utf-8", newline="\n")
+
+
 def rename(folder: Path) -> None:
     """The suite under a name that is no longer the hash of what the file holds."""
     next(folder.glob("vectors.*.json")).rename(folder / f"vectors.{HEX}.json")
@@ -213,6 +219,8 @@ TAMPERS: list[tuple[str, str, Edit]] = [
     ),
     ("binding/latest", "latest names no spec", relatest(lambda _n: {})),
     ("binding/latest", "latest names an unknown kind", relatest(lambda n: {"spec": n, "notes": n})),
+    ("binding/latest", "latest names a card as the spec", miskind),
+    ("binding/latest", "latest names itself", relatest(lambda _n: {"spec": bundle.LATEST})),
     (
         "binding/review",
         "reviewed hash is not the spec hash",

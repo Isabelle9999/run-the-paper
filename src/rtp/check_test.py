@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from rtp import check, cli
+from rtp.gates import store
 
 
 def test_run_returns_code_and_output() -> None:
@@ -1018,17 +1019,55 @@ def test_export_current_refuses_what_a_fresh_export_would_not_write(
     assert check.export_current() is True  # a run's report under verdicts/ no export writes
 
 
-def test_the_gates_gate_runs_rtp_gate_on_every_spec(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_gates_gate_runs_rtp_gate_on_every_spec_and_judges_the_committed_report(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    art = tmp_path / "artifacts" / "a"
+    report = art / store.STORE / "gate.h.json"
     calls: list[list[str]] = []
 
     def gate(ids: list[str]) -> int:
         calls.append(ids)
-        return len(calls) - 1  # the first run finds nothing, the second a finding
+        report.parent.mkdir(parents=True, exist_ok=True)
+        for old in report.parent.glob("gate.*.json"):
+            old.unlink()  # the store replaces the spec's earlier report
+        report.write_text("a run\n", encoding="utf-8")
+        return 0
 
     monkeypatch.setattr(cli, "gate", gate)
-    assert check.gates_current() is True
     assert check.gates_current() is False
-    assert calls == [[], []]  # every spec of specs.json, never a subset
+    assert "artifacts/a/verdicts/gate.h.json: not committed" in capsys.readouterr().out
+    assert not art.exists()  # what the run wrote is removed again, its folders too
+    report.parent.mkdir(parents=True)
+    report.write_text("a run\n", encoding="utf-8")
+    assert check.gates_current() is True
+    report.write_text("tampered\n", encoding="utf-8")
+    assert check.gates_current() is False
+    assert "artifacts/a/verdicts/gate.h.json: differs from a fresh run" in capsys.readouterr().out
+    assert report.read_text(encoding="utf-8") == "tampered\n"  # left as it was
+    stale = report.with_name("gate.old.json")
+    stale.write_text("a run\n", encoding="utf-8")
+    report.write_text("a run\n", encoding="utf-8")
+    assert check.gates_current() is False
+    out = capsys.readouterr().out
+    assert "artifacts/a/verdicts/gate.old.json: no run of the gates writes it" in out
+    stale.unlink()
+    assert calls == [[]] * 4  # every spec of specs.json, never a subset
+
+    def found(_ids: list[str]) -> int:
+        return 1  # a finding of a gate, with the committed report the one it writes
+
+    monkeypatch.setattr(cli, "gate", found)
+    assert check.gates_current() is False
+
+    def unreadable(_ids: list[str]) -> int:
+        raise ValueError("specs.json is not JSON")
+
+    monkeypatch.setattr(cli, "gate", unreadable)
+    assert check.gates_current() is False
+    assert "gates: rtp gate did not run\nspecs.json is not JSON" in capsys.readouterr().out
+    assert report.read_text(encoding="utf-8") == "a run\n"
 
 
 def test_fetched_keeps_a_tree_at_its_pin_and_refetches_any_other(

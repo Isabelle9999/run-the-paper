@@ -2,9 +2,12 @@
 
 The exporter reads the axioms of the definition and of every theorem from the kernel, the module a
 declaration lives in from the environment, and the version pins from three files of this
-repository; in the artifact all four are only text. This gate reads those files again and
-re-applies the rules the exporter applied, so a spec whose axioms, whose declaration or whose pins
-no longer match the tree it was exported from is a finding instead of a claim nothing supports.
+repository; in the artifact all four are only text. This gate judges that text: every record names
+an axiom list and names no axiom beyond the kernel's three, a claimed property names its theorem,
+the module and the declaration are the ones `specs.json` names, and the recorded versions are the
+pins this repository holds, read from the same three files. Whether a named theorem exists and
+which axioms it really used is the kernel's answer, which the `export` check re-reads by exporting
+the spec again; this gate never runs Lean.
 """
 
 import json
@@ -18,7 +21,7 @@ from rtp.gates.bundle import Finding
 ROOT = Path(__file__).resolve().parents[3]
 
 HINTS = {
-    "provenance/axioms": "prove it from the kernel's three axioms, or state the property instead",
+    "provenance/axioms": "list the axioms it used, the kernel's three, or state it instead",
     "provenance/proof": "name the lean theorem, or state the property instead of proving it",
     "provenance/definition": "export the spec again, or correct its entry in specs.json",
     "provenance/versions": "export the spec again, against the pins this repository holds",
@@ -45,10 +48,18 @@ def beyond(doc: object) -> list[str]:
     return [a for a in bundle.lst(doc, "axioms") if isinstance(a, str) and a not in contract.AXIOMS]
 
 
+def unlisted(doc: object) -> bool:
+    """The record names no axiom list: no `axioms` key, or one holding anything but strings."""
+    axioms = doc.get("axioms") if isinstance(doc, dict) else None
+    return not isinstance(axioms, list) or not all(isinstance(a, str) for a in axioms)
+
+
 def definition(spec: object, entry: contract.SpecEntry, path: str) -> list[Finding]:
     """The definition the spec names is the one its entry in `specs.json` names."""
     lean = bundle.obj(spec, "lean")
     out = [Finding("provenance/axioms", path, f"the definition names {a}") for a in beyond(lean)]
+    if unlisted(lean):
+        out.append(Finding("provenance/axioms", path, "the definition names no axiom list"))
     for key, held in (("module", entry.module), ("declaration", entry.declaration)):
         says = bundle.txt(lean, key)
         if says != held:
@@ -57,7 +68,7 @@ def definition(spec: object, entry: contract.SpecEntry, path: str) -> list[Findi
 
 
 def properties(spec: object, path: str) -> list[Finding]:
-    """A proved or refuted property names its theorem and the axioms that theorem used."""
+    """A proved or refuted property names its theorem and a list of the axioms it used."""
     out = []
     for p in bundle.lst(spec, "properties"):
         status = bundle.txt(p, "status")
@@ -67,6 +78,10 @@ def properties(spec: object, path: str) -> list[Finding]:
         out += [
             Finding("provenance/axioms", path, f"{i} is {status} and names {a}") for a in beyond(p)
         ]
+        if unlisted(p):
+            out.append(
+                Finding("provenance/axioms", path, f"{i} is {status} and names no axiom list")
+            )
         if bundle.txt(p, "lean") is None:
             out.append(Finding("provenance/proof", path, f"{i} is {status} and names no theorem"))
     return out
@@ -88,7 +103,7 @@ def versions(spec: object, path: str) -> list[Finding]:
 
 def gate(b: bundle.Bundle) -> list[Finding]:
     specs = [name for name in sorted(b.docs) if bundle.kind(name) == "spec"]
-    if len(specs) != 1:  # the schema and the binding gate judge a folder without one spec
+    if len(specs) != 1:  # the schema gate reports a folder without one spec
         return []
     spec, path = b.docs[specs[0]], bundle.at(b, specs[0])
     return definition(spec, b.entry, path) + properties(spec, path) + versions(spec, path)

@@ -591,8 +591,44 @@ def export_current() -> bool:
 
 
 def gates_current() -> bool:
-    """Every gate on every committed artifact, each run's report written to its store."""
-    return cli.gate([]) == 0
+    """Every gate on every committed artifact, and each store holds the report of that run.
+
+    The run writes into the stores; what it changed is put back, so the gate leaves the tree as it
+    was and a committed report that is not the one a fresh run writes is a finding of its own.
+    """
+    art = ROOT / "artifacts"
+    reports = f"*/{store.STORE}/gate.*.json"
+    before = {p: p.read_bytes() for p in art.glob(reports)}
+    folders = {p for p in art.rglob("*") if p.is_dir()}
+    try:
+        code = cli.gate([])
+    except (OSError, ValueError, TypeError) as x:
+        print(f"gates: rtp gate did not run\n{x}")
+        code = 1
+    finally:
+        after = {p: p.read_bytes() for p in art.glob(reports)}
+        for p in after.keys() - before.keys():
+            p.unlink()
+        for p in sorted({p for p in art.rglob("*") if p.is_dir()} - folders, reverse=True):
+            p.rmdir()
+        for p, data in before.items():
+            p.write_bytes(data)
+    bad = [
+        f"{p.relative_to(ROOT).as_posix()}: not committed"
+        for p in sorted(after.keys() - before.keys())
+    ]
+    bad += [
+        f"{p.relative_to(ROOT).as_posix()}: no run of the gates writes it"
+        for p in sorted(before.keys() - after.keys())
+    ]
+    bad += [
+        f"{p.relative_to(ROOT).as_posix()}: differs from a fresh run"
+        for p in sorted(before.keys() & after.keys())
+        if before[p] != after[p]
+    ]
+    for line in bad:
+        print(line)
+    return code == 0 and not bad
 
 
 NANODA = (  # a second kernel and its exporter, at pinned commits, fetched once into .tools

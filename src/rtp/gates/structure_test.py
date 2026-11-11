@@ -128,6 +128,33 @@ def test_the_committed_artifacts_raise_no_structure_finding() -> None:
         assert structure.gate(bundle.load(ROOT, e)) == []
 
 
+def test_only_a_property_naming_the_whole_variant_id_keeps_it_off_the_orphan_list(
+    tmp_path: Path,
+) -> None:
+    """A statement is a pretty-printed term, so a short name in it is no mention of a variant."""
+    folder = copied(tmp_path)
+    name, doc = spec_doc(folder)
+    first = doc["variants"][0]["id"]
+    for c in doc["clauses"]:
+        c["variants"] = []
+    doc["properties"] = [
+        {
+            "id": doc["id"] + ":p1",
+            "statement": f"it holds at {first}, for {first.rpartition(':')[2]} alone",
+            "status": "stated",
+            "axioms": [],
+            "lean": None,
+        }
+    ]
+    put(folder, name, doc)
+    found = structure.gate(bundle.load(tmp_path, entry()))
+    orphans = {f.message for f in found if f.code == "structure/orphan"}
+    assert orphans == {
+        f"{v['id']} is named by no clause and no property" for v in doc["variants"][1:]
+    }
+    assert orphans  # the spec declares more than one variant, so the rule did fire
+
+
 ODD_SPEC: dict[str, object] = {
     "id": 5,  # not a string: the rule about belonging has nothing to compare with
     "variants": [

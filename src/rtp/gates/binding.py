@@ -15,7 +15,7 @@ HINTS = {
     "binding/spec-hash": "make the document from the current spec again, against its hash",
     "binding/vectors-hash": "name a vector suite of this folder, or run the vectors again",
     "binding/content": "write the canonical form plus one newline, in a file named by its hash",
-    "binding/latest": "name the current spec, and one file of this folder per kind",
+    "binding/latest": "name the current spec, and under each key a document of that kind",
     "binding/review": "review the prose against the current spec, or drop the review",
 }
 
@@ -36,7 +36,10 @@ def differs(doc: object, key: str, of_spec: str | None) -> bool:
 
 
 def latest(b: bundle.Bundle, doc: object, path: str) -> list[Finding]:
-    """`latest.json` names one file of this folder per kind, the current spec among them."""
+    """`latest.json` names per key a file of this folder of that kind, the current spec among them.
+
+    A client starts at a key, so a key naming a document of another kind hands it the wrong one.
+    """
     named: list[tuple[str, object]] = list(doc.items()) if isinstance(doc, dict) else []
     out = []
     for key, value in named:
@@ -44,6 +47,9 @@ def latest(b: bundle.Bundle, doc: object, path: str) -> list[Finding]:
             out.append(Finding("binding/latest", path, f"{key} is no kind of artifact"))
         elif not isinstance(value, str) or value not in b.texts:
             out.append(Finding("binding/latest", path, f"{key} names {value}, no document here"))
+        elif bundle.kind(value) != key:
+            says = bundle.kind(value)
+            out.append(Finding("binding/latest", path, f"{key} names {value}, a {says} document"))
     if not isinstance(doc, dict) or "spec" not in doc:
         out.append(Finding("binding/latest", path, "no spec document is named"))
     return out

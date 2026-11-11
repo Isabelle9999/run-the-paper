@@ -110,6 +110,19 @@ def test_a_report_without_a_spec_document_names_no_spec_hash(tmp_path: Path) -> 
     assert store.Report.model_validate_json(p.read_text(encoding="utf-8")) == r
 
 
+def test_a_second_spec_document_is_a_finding_of_the_run(tmp_path: Path) -> None:
+    """The other gates read the one spec of a folder, so a run over two of them still finds it."""
+    folder = copied(tmp_path)
+    p = spec_path(folder)
+    (folder / f"spec.{HEX}.json").write_text(
+        p.read_text(encoding="utf-8").replace("Group", "group", 1), encoding="utf-8", newline="\n"
+    )
+    b = bundle.load(tmp_path, entry())
+    found = [f for g in store.GATES for f in g(b)]
+    assert "schema/missing" in {f.code for f in found}
+    assert store.report(b, found).specHash is None
+
+
 MODULES = {
     "schema": schema.HINTS,
     "structure": structure.HINTS,

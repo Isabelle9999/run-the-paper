@@ -95,13 +95,17 @@ def clauses(spec: object, path: str) -> list[Finding]:
 
 
 def orphans(spec: object, path: str) -> list[Finding]:
-    """Every declared variant is named by a clause or by a property's statement."""
+    """Every declared variant is named by a clause or by a property's statement.
+
+    A statement names a variant by its whole id, so no short name of a pretty-printed term
+    passes for a mention.
+    """
     said = " ".join(bundle.txt(p, "statement") or "" for p in bundle.lst(spec, "properties"))
     used = {v for c in bundle.lst(spec, "clauses") for v in named(c)}
     return [
         Finding("structure/orphan", path, f"{v} is named by no clause and no property")
         for v in options(spec)
-        if v not in used and v.rpartition(":")[2] not in said
+        if v not in used and v not in said
     ]
 
 
@@ -160,7 +164,7 @@ def prose(doc: object, spec: object, path: str) -> list[Finding]:
 
 def gate(b: bundle.Bundle) -> list[Finding]:
     specs = [name for name in sorted(b.docs) if bundle.kind(name) == "spec"]
-    if len(specs) != 1:  # the schema and the binding gate judge a folder without one spec
+    if len(specs) != 1:  # the schema gate reports a folder without one spec
         return []
     spec = b.docs[specs[0]]
     where = bundle.at(b, specs[0])

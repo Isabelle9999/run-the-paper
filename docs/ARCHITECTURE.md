@@ -50,6 +50,38 @@ spec's earlier artifact removed. The
 executable imports the module rather than linking it, so it links neither
 the tensor library nor its native code.
 
+## Vectors
+
+- `Vectors/Grid.lean`: what a spec declares for its vectors next to the
+  definition (`rtp_vectors_inputs`): the grid, one size list per symbolic
+  dimension and the rationals each port's entries are drawn from under a
+  seed, the singular inputs the paper leaves open, and the definition
+  applied to one case at an assignment of its variants.
+- `Vectors/Exact.lean`: the rational engine. A value is a rational the
+  arithmetic determines or nothing; a transcendental and a division by zero
+  leave nothing, so a definition that uses one has no exact suite rather
+  than a widened one. Its level is `certified`.
+- `Vectors/Enclosed.lean`: the enclosure engine, over the enclosure
+  library's intervals of rationals, with `exp`, `log` and `sqrt` at the
+  degree and the dyadic precision stated there, every bound widened one
+  step outward. Its level is `enclosed`. Both engines state `Encloses`, what
+  a value of the carrier claims about the real value, with one theorem per
+  operation.
+
+`lake exe rtp_vectors <spec> [<assignment>]` links the spec modules rather
+than importing them, prints the suite of the assignment
+`name=option[,name=option]` names or, with no argument, the default
+assignment's suite and then one per single-variant deviation, one `Vectors`
+document per line. A suite is bound to the spec document `latest.json`
+names: the executable checks the hash the document's file name says against
+the digest of its text, takes the variants and their defaults and the
+signature's input ports from that document, and refuses a case that does
+not name those ports. `uv run rtp vectors [<id>]` loads every line through
+its model, writes each as `artifacts/<name>/vectors.<hash>.json` with the
+spec's earlier suites removed, names the default assignment's suite in
+`latest.json`, and prints each suite's assignment, engine, number of cases
+and widest enclosure. An export removes the suites it no longer binds.
+
 ## Gates
 
 `src/rtp/gates/` holds one module per gate, each a function from one spec's

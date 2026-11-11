@@ -16,9 +16,21 @@ never a model's opinion.
 
 ## Status
 
-The spec machinery and the first spec, GRPO, exist: `uv run rtp export`
-writes its artifact to `artifacts/grpo/`. Vectors, conformance and cards
-come next. `docs/ARCHITECTURE.md` describes the layers.
+The spec machinery and the first spec, GRPO, exist, with the two evaluation
+engines and the vector suites they write:
+
+```powershell
+uv run rtp export [<id>]    # artifacts/<name>/spec.<hash>.json, named by latest.json
+uv run rtp vectors [<id>]   # artifacts/<name>/vectors.<hash>.json, one suite per assignment
+uv run rtp gate [<id>]      # every gate over a spec's artifacts, as a report in its store
+```
+
+`uv run rtp vectors` writes one suite per variant assignment, the default
+assignment and each single-variant deviation from it: every case's inputs
+as rationals and its output as an enclosure, bound to the hash of the spec
+document the suite was made from, with `latest.json` naming the default
+assignment's suite. Conformance and cards come next.
+`docs/ARCHITECTURE.md` describes the layers.
 
 ## Build and check
 

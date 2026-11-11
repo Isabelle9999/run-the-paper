@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 
 from rtp import cli, contract, hash
-from rtp.contract_test import spec
+from rtp.contract_test import H, spec
+from rtp.contract_test import vectors as suite
 from rtp.gates import store
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,8 +27,8 @@ def test_unknown_command_is_usage(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_unimplemented_command_names_what_is_missing(capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main(["vectors"]) == 2
-    assert "the vector suite is missing" in capsys.readouterr().out
+    assert cli.main(["capture"]) == 2
+    assert "graph capture is missing" in capsys.readouterr().out
 
 
 def test_schema_writes_one_file_per_model(tmp_path: Path) -> None:
@@ -141,6 +142,132 @@ def test_export_writes_nothing_when_a_step_fails(
     out = project(tmp_path, monkeypatch, entry())
     monkeypatch.setattr(cli, "lake", lake([], build, exe))
     assert cli.main(["export"]) == 1
+    assert why in capsys.readouterr().out
+    assert not out.exists()
+
+
+def printed(*bounds: tuple[str, str]) -> str:
+    """What rtp_vectors prints: one suite per line, each with its own enclosure, none for `("")`."""
+    out = []
+    for lo, hi in bounds:
+        v = suite()
+        enc = {"loss": {"shape": [], "lo": [lo], "hi": [hi]}} if lo or hi else {}
+        v["cases"] = [{"inputs": {"logp": {"shape": [1], "data": ["1/2"]}}, "outputs": enc}]
+        out.append(json.dumps(v) + "\n")
+    return "".join(out)
+
+
+def written(lines: str) -> list[tuple[str, contract.Vectors]]:
+    """The suites of those lines, by the file name each is written as."""
+    read = [contract.Vectors.model_validate_json(line) for line in lines.splitlines()]
+    return [(f"vectors.{hash.hash_of(v)}.json", v) for v in read]
+
+
+def test_vectors_writes_one_suite_per_assignment_and_names_the_default_latest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = project(tmp_path, monkeypatch, entry())
+    seen: list[list[str]] = []
+    lines = printed(("-1/3", "7"), ("0", "1/2"))
+    monkeypatch.setattr(cli, "lake", lake(seen, exe=(0, lines, "")))
+    assert cli.vectors([]) == 0
+    assert seen == [["build", "RunThePaper.Spec.GRPO"], ["exe", "rtp_vectors", "rtp:grpo"]]
+    (first, v), (second, _) = written(lines)
+    assert sorted(p.name for p in (out / "grpo").iterdir()) == sorted(
+        ["latest.json", first, second]
+    )
+    text = (out / "grpo" / first).read_bytes()
+    assert text == (hash.canonical(v.model_dump(mode="json")) + "\n").encode()
+    assert json.loads((out / "grpo" / "latest.json").read_text()) == {
+        "spec": f"spec.{H}.json",  # the document the suites name, by their own spec hash
+        "vectors": first,  # the default assignment, which the executable prints first
+    }
+
+
+def test_vectors_replaces_the_suites_of_an_earlier_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = project(tmp_path, monkeypatch, entry())
+    monkeypatch.setattr(cli, "lake", lake([], exe=(0, printed(("0", "1/2")), "")))
+    assert cli.vectors([]) == 0
+    name = written(printed(("0", "1/2")))[0][0]
+    before = (out / "grpo" / name).read_bytes()
+    assert cli.vectors([]) == 0  # again: byte for byte the same file
+    assert (out / "grpo" / name).read_bytes() == before
+    monkeypatch.setattr(cli, "lake", lake([], exe=(0, printed(("0", "3")), "")))
+    assert cli.vectors([]) == 0  # a changed suite replaces the earlier one
+    assert [p.name for p in (out / "grpo").glob("vectors.*.json")] == [
+        written(printed(("0", "3")))[0][0]
+    ]
+
+
+def test_exporting_a_spec_removes_the_suites_of_its_earlier_artifact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = project(tmp_path, monkeypatch, entry())
+    monkeypatch.setattr(cli, "lake", lake([], exe=(0, printed(("0", "1/2")), "")))
+    assert cli.vectors([]) == 0
+    monkeypatch.setattr(cli, "lake", lake([]))
+    assert cli.export([]) == 0
+    assert list((out / "grpo").glob("vectors.*.json")) == []
+    assert json.loads((out / "grpo" / "latest.json").read_text()) == {
+        "spec": f"spec.{hash.hash_of(spec())}.json"
+    }
+
+
+def test_vectors_prints_the_maximal_width_of_every_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project(tmp_path, monkeypatch, entry())
+    lines = printed(("-1/3", "7"), ("0", "1/2"), ("", ""))
+    monkeypatch.setattr(cli, "lake", lake([], exe=(0, lines, "")))
+    assert cli.vectors([]) == 0
+    said = capsys.readouterr().out.splitlines()
+    assert [line.split(" cases width ")[1] for line in said] == ["22/3", "1/2", "0"]
+    assert all("lengthNorm=token lean_interval 1 cases" in line for line in said)
+
+
+def test_vectors_runs_only_the_named_specs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project(tmp_path, monkeypatch, entry("rtp:a", "RunThePaper.Spec.A"), entry())
+    seen: list[list[str]] = []
+    monkeypatch.setattr(cli, "lake", lake(seen, exe=(0, printed(("0", "1/2")), "")))
+    assert cli.vectors(["rtp:grpo"]) == 0
+    assert [args[1] for args in seen] == ["RunThePaper.Spec.GRPO", "rtp_vectors"]
+
+
+def test_vectors_refuses_an_unknown_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project(tmp_path, monkeypatch, entry())
+    seen: list[list[str]] = []
+    monkeypatch.setattr(cli, "lake", lake(seen))
+    assert cli.main(["vectors", "rtp:nope"]) == 2
+    assert "specs.json lists no spec rtp:nope" in capsys.readouterr().out
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("build", "exe", "why"),
+    [
+        (1, None, "lake build RunThePaper.Spec.GRPO failed"),
+        (0, (1, "", "rtp_vectors: rtp_vectors links no spec"), "rtp_vectors rtp:grpo failed"),
+        (0, (0, "not json\n", ""), "is not a valid Vectors"),
+        (0, (0, json.dumps({**suite(), "engine": "lean_float"}) + "\n", ""), "not a valid Vectors"),
+        (0, (0, "", ""), "printed no suite"),
+    ],
+    ids=["build fails", "executable fails", "not json", "not a suite", "no line printed"],
+)
+def test_vectors_writes_nothing_when_a_step_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    build: int,
+    exe: tuple[int, str, str] | None,
+    why: str,
+) -> None:
+    out = project(tmp_path, monkeypatch, entry())
+    monkeypatch.setattr(cli, "lake", lake([], build, exe))
+    assert cli.main(["vectors"]) == 1
     assert why in capsys.readouterr().out
     assert not out.exists()
 

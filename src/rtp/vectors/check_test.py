@@ -1,0 +1,308 @@
+from collections.abc import Callable
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+
+from rtp import contract, hash
+from rtp.contract_test import H, spec
+from rtp.vectors import check
+
+
+def row(data: list[str], lo: str, hi: str) -> dict[str, object]:
+    """one case: one input row and the enclosure of the sum of it"""
+    return {
+        "inputs": {"logp": {"shape": [len(data)], "data": data}},
+        "outputs": {"loss": {"shape": [], "lo": [lo], "hi": [hi]}},
+    }
+
+
+def suite(cases: list[dict[str, object]], **over: object) -> dict[str, object]:
+    doc: dict[str, object] = {
+        "schemaVersion": contract.SCHEMA_VERSION,
+        "specHash": H,
+        "assignment": {"rtp:grpo:v:lengthNorm": "token"},
+        "format": "exact",
+        "cases": cases,
+        "generator": {"grid": "g", "singular": [], "seed": 1},
+        "engine": "lean_exact",
+    }
+    doc.update(over)
+    return doc
+
+
+def written(folder: Path, doc: dict[str, object]) -> Path:
+    """one suite as a producer writes it: canonical text plus one newline, named by its hash"""
+    v = contract.Vectors.model_validate(doc)
+    p = folder / f"vectors.{hash.hash_of(v)}.json"
+    p.write_text(hash.canonical(v.model_dump(mode="json")) + "\n", encoding="utf-8", newline="\n")
+    return p
+
+
+def total(logp: object) -> object:
+    """the implementation under test: the sum of one row, in the arithmetic it was fed"""
+    assert isinstance(logp, list)
+    xs: list[Fraction | float] = logp
+    return sum(xs)
+
+
+def gives(got: object) -> Callable[..., object]:
+    """an implementation that gives the same value for every case"""
+
+    def fn(**_ins: object) -> object:
+        return got
+
+    return fn
+
+
+def test_a_suite_loads_only_under_the_hash_its_name_gives(tmp_path: Path) -> None:
+    p = written(tmp_path, suite([row(["1/2"], "1/2", "1/2")]))
+    assert check.load(p).engine == "lean_exact"
+    assert check.load(str(p)).format == "exact"  # a string path too
+    moved = p.rename(tmp_path / f"vectors.{'a' * 64}.json")
+    with pytest.raises(ValueError, match=f"{moved.name} holds the suite {p.name}"):
+        check.load(moved)
+    plain = tmp_path / "suite.json"
+    plain.write_text(moved.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+    with pytest.raises(ValueError, match="holds the suite"):
+        check.load(plain)
+
+
+def test_every_case_of_an_exact_suite_passes_its_own_values(tmp_path: Path) -> None:
+    cases = [row(["1/3", "1/6"], "1/2", "1/2"), row(["-7/3", "1/3"], "-2", "-2")]
+    r = check.run(written(tmp_path, suite(cases)), total)
+    assert r.code == 0
+    assert [(j.case, j.status, j.width, j.reason) for j in r.cases] == [
+        (0, "inside", Fraction(0), None),
+        (1, "inside", Fraction(0), None),
+    ]
+
+
+def test_a_value_outside_the_enclosure_fails_with_its_case_and_width(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cases = [row(["1/2"], "0", "1/4"), row(["1/2"], "0", "1")]
+    r = check.run(written(tmp_path, suite(cases)), total)
+    assert r.code == 1
+    first = r.cases[0]
+    assert (first.status, first.width, first.clauses) == ("outside", Fraction(1, 4), [])
+    assert first.reason == "loss: entry 0 is 1/2, outside [0, 1/4]"
+    assert r.cases[1].status == "inside"
+    assert "case 0: loss: entry 0 is 1/2, outside [0, 1/4]\n" in capsys.readouterr().out
+
+
+def test_the_report_names_the_singular_case_the_generator_lists(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cases = [row(["1/2"], "1/2", "1/2"), row(["0"], "1", "1")]
+    doc = suite(cases, generator={"grid": "g", "singular": ["zero mask"], "seed": 1})
+    r = check.run(written(tmp_path, doc), total)
+    assert [(j.case, j.singular, j.status) for j in r.cases] == [
+        (0, None, "inside"),
+        (1, "zero mask", "outside"),
+    ]
+    assert "case 1 zero mask: loss: entry 0 is 0, outside [1, 1]\n" in capsys.readouterr().out
+
+
+def test_a_case_with_no_expected_output_is_counted_unjudged(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    blank: dict[str, object] = {
+        "inputs": {"logp": {"shape": [1], "data": ["1/2"]}},
+        "outputs": {},
+    }
+    seen: list[object] = []
+
+    def fed(logp: object) -> object:
+        seen.append(logp)
+        return total(logp)
+
+    r = check.run(written(tmp_path, suite([blank, row(["1/3"], "1/3", "1/3")])), fed)
+    assert r.code == 0
+    assert [(j.status, j.reason, j.width) for j in r.cases] == [
+        ("unjudged", None, Fraction(0)),
+        ("inside", None, Fraction(0)),
+    ]
+    assert seen == [[Fraction(1, 3)]]  # the unjudged case feeds nothing
+    assert "judged 1 unjudged 1 outside 0" in capsys.readouterr().out
+
+
+def test_the_float_formats_feed_floats_and_compare_them_exactly(tmp_path: Path) -> None:
+    kinds: list[str] = []
+
+    def fed(logp: object) -> object:
+        assert isinstance(logp, list)
+        kinds.extend(type(x).__name__ for x in logp)
+        return total(logp)
+
+    # a quarter is a float exactly; a tenth is not, and the comparison says so
+    cases = [row(["1/4", "1/4"], "1/2", "1/2"), row(["1/10"], "1/10", "1/10")]
+    for fmt in ("binary32", "binary64"):
+        doc = suite(cases, format=fmt, engine="lean_interval")
+        r = check.run(written(tmp_path, doc), fed)
+        assert r.code == 1
+        assert r.cases[0].status == "inside"
+        assert r.cases[1].reason == (
+            "loss: entry 0 is 3602879701896397/36028797018963968, outside [1/10, 1/10]"
+        )
+    assert kinds == ["float"] * 6
+
+
+class Arr:
+    """what a thin adapter builds; `numpy.asarray` and `torch.tensor` stand here for this"""
+
+    def __init__(self, rows: object) -> None:
+        self.rows = rows
+
+
+def test_an_adapter_builds_the_arrays_the_function_takes(tmp_path: Path) -> None:
+    def fed(logp: object) -> object:
+        assert isinstance(logp, Arr)
+        return total(logp.rows)
+
+    p = written(tmp_path, suite([row(["1/3", "1/6"], "1/2", "1/2")]))
+    assert check.run(p, fed, adapt=Arr).code == 0
+
+
+def test_the_inputs_arrive_as_nested_rows_in_row_major_order(tmp_path: Path) -> None:
+    case: dict[str, object] = {
+        "inputs": {
+            "logp": {"shape": [2, 2], "data": ["1", "2", "3", "4"]},
+            "mask": {"shape": [], "data": ["1/2"]},
+            "none": {"shape": [0, 2], "data": []},
+        },
+        "outputs": {"loss": {"shape": [0], "lo": [], "hi": []}},
+    }
+    seen: dict[str, object] = {}
+
+    def fed(**ins: object) -> object:
+        seen.update(ins)
+        return []
+
+    r = check.run(written(tmp_path, suite([case])), fed)
+    assert (r.code, r.cases[0].status, r.cases[0].width) == (0, "inside", Fraction(0))
+    assert seen == {
+        "logp": [[Fraction(1), Fraction(2)], [Fraction(3), Fraction(4)]],
+        "mask": Fraction(1, 2),
+        "none": [],
+    }
+
+
+def test_an_output_of_another_shape_fails_its_case(tmp_path: Path) -> None:
+    case: dict[str, object] = {
+        "inputs": {"logp": {"shape": [2], "data": ["1", "2"]}},
+        "outputs": {"loss": {"shape": [2, 1], "lo": ["1", "2"], "hi": ["1", "2"]}},
+    }
+    p = written(tmp_path, suite([case]))
+    for got in (3, [[1], [2], [3]], [[1], [2, 2]], [1, 2]):
+        r = check.run(p, gives(got))
+        assert r.code == 1
+        assert r.cases[0].reason == "loss: no value of shape [2, 1]"
+    assert check.run(p, gives([[1], [2]])).code == 0
+
+
+def test_a_function_that_raises_fails_its_case_with_the_reason(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def broken(**_ins: object) -> object:
+        raise ValueError("no sum here")
+
+    r = check.run(written(tmp_path, suite([row(["1/2"], "0", "1")])), broken)
+    assert r.code == 1
+    assert (r.cases[0].reason, r.cases[0].width) == ("ValueError: no sum here", Fraction(0))
+    assert "case 0: ValueError: no sum here\n" in capsys.readouterr().out
+
+
+def test_the_summary_line_reports_the_level_and_the_maximal_width(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    blank: dict[str, object] = {"inputs": {}, "outputs": {}}
+    cases = [row(["1/2"], "0", "1"), row(["1/2"], "1/4", "1/2"), blank]
+    doc = suite(
+        cases,
+        engine="lean_interval",
+        assignment={"rtp:grpo:v:lengthNorm": "token", "rtp:grpo:v:clip": "none"},
+    )
+    p = written(tmp_path, doc)
+    assert check.run(p, total).code == 0
+    assert capsys.readouterr().out == (
+        f"{p.name} clip=none,lengthNorm=token enclosed judged 2 unjudged 1 outside 0 width 1\n"
+    )
+    exact = written(tmp_path, suite([row(["1/2"], "1/2", "1/2")]))
+    assert check.run(exact, total).code == 0
+    assert "lengthNorm=token certified judged 1" in capsys.readouterr().out
+
+
+def spec_beside(folder: Path) -> tuple[Path, str]:
+    """the spec a suite can name, where a client reads it: beside the suite, named by its hash"""
+    s = spec()
+    h = hash.hash_of(s)
+    p = folder / f"spec.{h}.json"
+    p.write_text(hash.canonical(s.model_dump(mode="json")) + "\n", encoding="utf-8", newline="\n")
+    return p, h
+
+
+def test_a_failure_names_the_clauses_of_the_variants_the_assignment_deviates_on(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    at, h = spec_beside(tmp_path)
+    cases = [row(["1/2"], "0", "1/4"), row(["1/2"], "0", "1")]
+    off = suite(cases, specHash=h, assignment={"rtp:grpo:v:lengthNorm": "none"})
+    r = check.run(written(tmp_path, off), total)
+    assert r.code == 1
+    assert [j.clauses for j in r.cases] == [["rtp:grpo:c1"], []]  # a case inside names nothing
+    assert "clauses rtp:grpo:c1\n" in capsys.readouterr().out
+    paper = suite(cases, specHash=h, assignment={"rtp:grpo:v:lengthNorm": "token"})
+    r = check.run(written(tmp_path, paper), total, spec=at)
+    assert [j.clauses for j in r.cases] == [[], []]  # the default reads against nothing
+    assert "clauses" not in capsys.readouterr().out
+
+
+def test_a_failure_names_no_clause_without_a_spec_document(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    r = check.run(written(tmp_path, suite([row(["1/2"], "0", "1/4")])), total)
+    assert r.code == 1
+    assert r.cases[0].clauses == []
+    assert "clauses" not in capsys.readouterr().out
+
+
+def test_a_spec_that_is_not_the_one_the_suite_names_is_refused(tmp_path: Path) -> None:
+    at, _ = spec_beside(tmp_path)
+    p = written(tmp_path, suite([row(["1/2"], "0", "1")]))  # its specHash is another spec's
+    with pytest.raises(ValueError, match="is not the spec"):
+        check.run(p, total, spec=at)
+
+
+def test_two_outputs_are_read_by_name_and_a_bare_value_judges_neither(tmp_path: Path) -> None:
+    case: dict[str, object] = {
+        "inputs": {"logp": {"shape": [1], "data": ["1/2"]}},
+        "outputs": {
+            "loss": {"shape": [], "lo": ["1/2"], "hi": ["1/2"]},
+            "kl": {"shape": [], "lo": ["0"], "hi": ["0"]},
+        },
+    }
+    p = written(tmp_path, suite([case]))
+
+    def both(logp: object) -> object:
+        return {"loss": total(logp), "kl": 0}
+
+    assert check.run(p, both).code == 0
+    r = check.run(p, total)  # one value where the case has two outputs
+    assert r.code == 1
+    assert r.cases[0].reason == (
+        "kl: nothing came back under this name; loss: nothing came back under this name"
+    )
+
+
+def test_a_scalar_of_an_array_library_and_a_value_that_is_no_number(tmp_path: Path) -> None:
+    class Cell:
+        """what an array library gives for one entry: the number behind `item`"""
+
+        def item(self) -> object:
+            return 0.25
+
+    p = written(tmp_path, suite([row(["1/4"], "1/4", "1/4")]))
+    assert check.run(p, gives(Cell())).code == 0
+    r = check.run(p, gives("a quarter"))
+    assert r.cases[0].reason == "loss: no value of shape []"

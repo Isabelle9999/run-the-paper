@@ -4,10 +4,12 @@ The exporter reads the axioms of the definition and of every theorem from the ke
 declaration lives in from the environment, and the version pins from three files of this
 repository; in the artifact all four are only text. This gate judges that text: every record names
 an axiom list and names no axiom beyond the kernel's three, a claimed property names its theorem,
-the module and the declaration are the ones `specs.json` names, and the recorded versions are the
-pins this repository holds, read from the same three files. Whether a named theorem exists and
-which axioms it really used is the kernel's answer, which the `export` check re-reads by exporting
-the spec again; this gate never runs Lean.
+the spec, the module and the declaration are the ones `specs.json` names, and the recorded
+versions are the pins this repository holds, read from the same three files. A folder is found
+from its entry's id, so without the first of those a document describing another spec would sit
+in it unchallenged and a report would stamp it with this entry's id. Whether a named theorem
+exists and which axioms it really used is the kernel's answer, which the `export` check re-reads
+by exporting the spec again; this gate never runs Lean.
 """
 
 import json
@@ -55,13 +57,23 @@ def unlisted(doc: object) -> bool:
 
 
 def definition(spec: object, entry: contract.SpecEntry, path: str) -> list[Finding]:
-    """The definition the spec names is the one its entry in `specs.json` names."""
+    """The spec and the definition it names are the ones its entry in `specs.json` names.
+
+    The id and the family identify the spec; a title or a paper that drifted from the entry is a
+    difference about how the spec reads, which the `export` check catches by exporting it again.
+    """
     lean = bundle.obj(spec, "lean")
     out = [Finding("provenance/axioms", path, f"the definition names {a}") for a in beyond(lean)]
     if unlisted(lean):
         out.append(Finding("provenance/axioms", path, "the definition names no axiom list"))
-    for key, held in (("module", entry.module), ("declaration", entry.declaration)):
-        says = bundle.txt(lean, key)
+    named = (
+        ("id", spec, entry.id),
+        ("family", spec, entry.family),
+        ("module", lean, entry.module),
+        ("declaration", lean, entry.declaration),
+    )
+    for key, doc, held in named:
+        says = bundle.txt(doc, key)
         if says != held:
             out.append(Finding("provenance/definition", path, f"the {key} is {says}, not {held}"))
     return out

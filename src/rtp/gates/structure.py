@@ -3,8 +3,10 @@
 The rules the elaborator applies to a clause before it records it (a locator, a quote of the
 paper, the variant an open reading chooses) are re-expressed here over the raw documents, and
 extended to what the other documents say about a spec: an assignment names declared variants and
-one of their options, a verdict localizes at a clause the spec has, and a card's prose carries no
-number and no reference the spec cannot resolve.
+one of their options, a suite one option for every declared variant, a verdict localizes at a
+clause the spec has, and a card's prose carries no number and no reference the spec cannot
+resolve. One rule is about the spec as a whole rather than its parts: a spec declares at least one
+clause, since an export that traces nothing to a paper satisfies every other rule here vacuously.
 """
 
 import re
@@ -15,10 +17,11 @@ from rtp.gates import bundle
 from rtp.gates.bundle import Finding
 
 HINTS = {
+    "structure/empty": "declare with rtp_clause what the definition takes from the paper",
     "structure/id": "every part id is <spec id>:... and names one part",
     "structure/variant": "declare the variant in the spec, or name a declared one",
     "structure/orphan": "name the variant in the clause it decides, or drop the variant",
-    "structure/option": "assign one of the variant's options, and default to one of them",
+    "structure/option": "assign every variant one of its options, and default to one of them",
     "structure/source": "give the clause a locator, and quote the paper where the paper states it",
     "structure/evidence": "an open reading names its variant; an unresolved clause has no lean",
     "structure/reference": "point at a part the spec declares, or export the spec again",
@@ -121,16 +124,25 @@ def defaults(spec: object, path: str) -> list[Finding]:
     ]
 
 
-def assignment(doc: object, spec: object, path: str) -> list[Finding]:
-    """An assignment names declared variants and one of each variant's options."""
+def assignment(doc: object, spec: object, path: str, every: bool) -> list[Finding]:
+    """An assignment names declared variants and one of each variant's options.
+
+    A vector suite pins every declared variant: its expected enclosures are the values of one
+    reading, so a variant it leaves open is a number no reading of the spec determines.
+    """
     out = []
     declared = options(spec)
-    for v, value in bundle.obj(doc, "assignment").items():
+    assigned = bundle.obj(doc, "assignment")
+    for v, value in assigned.items():
         if v not in declared:
             out.append(Finding("structure/variant", path, f"{v} is assigned and is not declared"))
         elif isinstance(value, str) and value not in declared[v]:
             out.append(Finding("structure/option", path, f"{v} is assigned {value}"))
-    return out
+    return out + [
+        Finding("structure/option", path, f"{v} is declared and is not assigned")
+        for v in declared
+        if every and v not in assigned
+    ]
 
 
 def prose(doc: object, spec: object, path: str) -> list[Finding]:
@@ -169,10 +181,12 @@ def gate(b: bundle.Bundle) -> list[Finding]:
     spec = b.docs[specs[0]]
     where = bundle.at(b, specs[0])
     out = ids(spec, where) + clauses(spec, where) + orphans(spec, where) + defaults(spec, where)
+    if not part_ids(spec, "clauses"):  # traceability is the claim: a spec traces at least one
+        out.append(Finding("structure/empty", where, "the spec declares no clause"))
     for name in sorted(b.docs):
         doc, path, of = b.docs[name], bundle.at(b, name), bundle.kind(name)
         if of in ("vectors", "verdict"):
-            out += assignment(doc, spec, path)
+            out += assignment(doc, spec, path, of == "vectors")
         if of == "verdict":
             clause = bundle.txt(bundle.obj(doc, "localization"), "clause")
             if clause is not None and clause not in part_ids(spec, "clauses"):

@@ -130,6 +130,16 @@ TAMPERS: list[tuple[str, str, Edit]] = [
     ),
     (
         "provenance/definition",
+        "the spec document names another spec",
+        on_spec(lambda d: d.update(id="rtp:elsewhere")),
+    ),
+    (
+        "provenance/definition",
+        "family differs from specs.json",
+        on_spec(lambda d: d.update(family=d["family"] + "x")),
+    ),
+    (
+        "provenance/definition",
         "module differs from specs.json",
         on_spec(lambda d: d["lean"].update(module="RunThePaper.Spec.Elsewhere")),
     ),

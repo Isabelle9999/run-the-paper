@@ -55,9 +55,10 @@ the tensor library nor its native code.
 `src/rtp/gates/` holds one module per gate, each a function from one spec's
 folder, as `bundle.load` read it, to findings: a code, the file the finding
 is in, and what is wrong. `schema` reads every document with its model
-through `migrate.load`, `structure` checks that the parts belong and
-resolve, `provenance` judges what a spec claims about the kernel's axioms
-and about its declaration and re-reads the version pins from the three
+through `migrate.load`, `structure` checks that the spec declares a clause
+and that the parts belong and resolve, `provenance` judges what a spec
+claims about the kernel's axioms and about the spec and the declaration its
+entry names, and re-reads the version pins from the three
 files the exporter read them from, `binding` rehashes every document and
 every name. `corpus` is the fifth and reads the whole corpus at once: one
 report per coverage value no spec carries yet.

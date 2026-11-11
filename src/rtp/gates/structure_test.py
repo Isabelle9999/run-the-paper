@@ -71,6 +71,14 @@ def silence(folder: Path) -> None:
     put(folder, name, doc)
 
 
+def anonymous(folder: Path) -> None:
+    """Every clause without its id: the spec then declares no clause any part of it can name."""
+    name, doc = spec_doc(folder)
+    for c in doc["clauses"]:
+        c.pop("id")
+    put(folder, name, doc)
+
+
 def vectors(**over: object) -> dict[str, object]:
     doc: dict[str, object] = {
         "schemaVersion": contract.SCHEMA_VERSION,
@@ -193,6 +201,8 @@ def test_a_document_of_any_shape_raises_no_structure_exception(tmp_path: Path) -
 
 
 TAMPERS: list[tuple[str, str, Edit]] = [
+    ("structure/empty", "a spec declaring no clause", on_spec(lambda d: d.update(clauses=[]))),
+    ("structure/empty", "clauses, none of them with an id", anonymous),
     (
         "structure/id",
         "foreign clause id",
@@ -234,6 +244,21 @@ TAMPERS: list[tuple[str, str, Edit]] = [
         beside(
             "verdict",
             lambda d: verdict(outcome="variant", assignment={d["variants"][0]["id"]: "nothing"}),
+        ),
+    ),
+    (
+        "structure/option",
+        "suite leaving every declared variant open",
+        beside("vectors", lambda _d: vectors()),
+    ),
+    (
+        "structure/option",
+        "suite pinning all but one declared variant",
+        beside(
+            "vectors",
+            lambda d: vectors(
+                assignment={v["id"]: v["options"][0] for v in d["variants"][1:]},
+            ),
         ),
     ),
     (

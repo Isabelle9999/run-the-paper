@@ -125,11 +125,9 @@ def prop(draw: st.DrawFn, pid: str, claimed: bool) -> dict[str, Any]:
     }
 
 
-def assign(draw: st.DrawFn, vs: list[dict[str, Any]], every: bool) -> dict[str, str]:
-    """One of its options per variant, a subset of the variants unless every one is wanted."""
-    return {
-        v["id"]: draw(st.sampled_from(v["options"])) for v in vs if every or draw(st.booleans())
-    }
+def assign(draw: st.DrawFn, vs: list[dict[str, Any]]) -> dict[str, str]:
+    """One of its options per declared variant: a suite that leaves one open is a finding."""
+    return {v["id"]: draw(st.sampled_from(v["options"])) for v in vs}
 
 
 def suite(draw: st.DrawFn, of_spec: str, assignment: dict[str, str]) -> dict[str, Any]:
@@ -181,7 +179,7 @@ def verdict(
         },
         "mode": mode,
         "outcome": outcome,
-        "assignment": assign(draw, vs, True) if outcome == "variant" else None,
+        "assignment": assign(draw, vs) if outcome == "variant" else None,
         "localization": where,
         "tolerance": {
             "source": draw(st.sampled_from(("proved_bound", "enclosure"))),
@@ -255,7 +253,7 @@ def folders(draw: st.DrawFn, full: bool = False) -> Folder:
     of_spec = hash.sha256(hash.canonical(spec))
     docs: dict[str, dict[str, Any]] = {"spec": spec}
     if full or draw(st.booleans()):
-        docs["vectors"] = suite(draw, of_spec, assign(draw, vs, full))
+        docs["vectors"] = suite(draw, of_spec, assign(draw, vs))
     if full or draw(st.booleans()):
         suites = [hash.sha256(hash.canonical(docs["vectors"]))] if "vectors" in docs else []
         docs["verdict"] = verdict(draw, of_spec, suites, vs, cs, full)
@@ -306,6 +304,11 @@ def reassign(folder: Path) -> None:
     on("vectors", lambda d: d["assignment"].update({next(iter(d["assignment"])): NOWHERE}))(folder)
 
 
+def unassign(folder: Path) -> None:
+    """The suite with one declared variant left open."""
+    on("vectors", lambda d: d["assignment"].pop(next(iter(d["assignment"]))))(folder)
+
+
 def rename(folder: Path) -> None:
     """The spec under a name that is no longer the hash of what the file holds."""
     doc_at(folder, "spec")[0].rename(folder / f"spec.{HEX}.json")
@@ -327,6 +330,8 @@ MUTATIONS: list[tuple[str, Edit]] = [
     ("structure", on("spec", lambda d: d["clauses"].append(d["clauses"][0]))),
     ("structure", unmention),
     ("structure", reassign),
+    ("structure", unassign),
+    ("structure", on("spec", lambda d: d.update(clauses=[]))),
     ("structure", on("spec", lambda d: d["clauses"][0]["source"].update(locator=" "))),
     (
         "structure",
@@ -334,6 +339,8 @@ MUTATIONS: list[tuple[str, Edit]] = [
     ),
     ("structure", on("spec", lambda d: d["clauses"][0].update(evidence="unresolved"))),
     ("structure", on("card", lambda d: d.update(summary="divide by 2"))),
+    ("provenance", on("spec", lambda d: d.update(id="rtp:" + NOWHERE))),
+    ("provenance", on("spec", lambda d: d.update(family=NOWHERE))),
     ("provenance", on("spec", lambda d: d["lean"]["axioms"].append("sorryAx"))),
     ("provenance", on("spec", lambda d: d["properties"][0]["axioms"].append("sorryAx"))),
     ("provenance", on("spec", lambda d: d["properties"][0].update(lean=None))),

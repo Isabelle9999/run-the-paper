@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from rtp import contract, hash, migrate
+from rtp.gates import bundle, corpus, store
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -83,6 +84,35 @@ def export(ids: list[str]) -> int:
     return 0
 
 
+def gate(ids: list[str]) -> int:
+    """Gate the named specs, or every spec, and write each run to `artifacts/<name>/verdicts/`.
+
+    Every finding prints its code, the file it is in, what is wrong, and the hint of its code; the
+    corpus report prints after them, over every spec, and fails nothing. A judged spec with a
+    finding exits 1, an unknown id 2.
+    """
+    entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
+    unknown = sorted(set(ids) - {e.id for e in entries})
+    if unknown:
+        print(f"rtp gate: specs.json lists no spec {', '.join(unknown)}")
+        return 2
+    bundles = [bundle.load(ROOT, e) for e in entries]
+    found = 0
+    for b in bundles:
+        if ids and b.id not in ids:
+            continue
+        findings = [f for g in store.GATES for f in g(b)]
+        for f in findings:
+            print(f"{f.code} {f.path}: {f.message}")
+            print(f"  hint: {store.hint(f.code)}")
+        found += len(findings)
+        print(f"wrote {store.write(b, findings).relative_to(ROOT).as_posix()}")
+    for f in corpus.gate(bundles):
+        print(f"report {f.code} {f.path}: {f.message}")
+        print(f"  hint: {store.hint(f.code)}")
+    return 1 if found else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if not args or args[0] not in COMMANDS:
@@ -92,6 +122,8 @@ def main(argv: list[str] | None = None) -> int:
         return schema(ROOT / "schema")
     if args[0] == "export":
         return export(args[1:])
+    if args[0] == "gate":
+        return gate(args[1:])
     print(f"rtp {args[0]}: not implemented yet ({COMMANDS[args[0]]} is missing)")
     return 2
 

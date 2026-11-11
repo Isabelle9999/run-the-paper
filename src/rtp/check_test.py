@@ -1012,6 +1012,24 @@ def test_export_current_refuses_what_a_fresh_export_would_not_write(
         assert check.export_current() is False
         assert f"export: rtp export did not run\n{x}" in capsys.readouterr().out
 
+    (art / "verdicts").mkdir()
+    (art / "verdicts" / "gate.h.json").write_text("a run\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "export", fresh)
+    assert check.export_current() is True  # a run's report under verdicts/ no export writes
+
+
+def test_the_gates_gate_runs_rtp_gate_on_every_spec(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+
+    def gate(ids: list[str]) -> int:
+        calls.append(ids)
+        return len(calls) - 1  # the first run finds nothing, the second a finding
+
+    monkeypatch.setattr(cli, "gate", gate)
+    assert check.gates_current() is True
+    assert check.gates_current() is False
+    assert calls == [[], []]  # every spec of specs.json, never a subset
+
 
 def test_fetched_keeps_a_tree_at_its_pin_and_refetches_any_other(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path

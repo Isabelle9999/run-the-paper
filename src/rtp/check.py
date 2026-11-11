@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import IO, cast
 
 from rtp import cli, contract
+from rtp.gates import store
 
 ROOT = Path(__file__).resolve().parents[2]
 LEAN = ROOT / "lean"
@@ -582,10 +583,16 @@ def export_current() -> bool:
     bad += [
         f"{p.relative_to(ROOT).as_posix()}: no spec exports it"
         for p in sorted(before.keys() - written)
+        if not (p.parent.name == store.STORE and p.parent.parent.parent == art)  # a run's report
     ]
     for line in bad:
         print(line)
     return not bad
+
+
+def gates_current() -> bool:
+    """Every gate on every committed artifact, each run's report written to its store."""
+    return cli.gate([]) == 0
 
 
 NANODA = (  # a second kernel and its exporter, at pinned commits, fetched once into .tools
@@ -750,6 +757,7 @@ GATES: list[tuple[str, Callable[[], bool]]] = [
     ("lean-usage", lean_usage),
     ("lean-lint", lean_lint),
     ("export", export_current),
+    ("gates", gates_current),
     ("nanoda", nanoda),
     ("mutation", mutation),
 ]

@@ -87,7 +87,7 @@ def test_load_classifies_every_top_level_file_of_a_spec_folder(tmp_path: Path) -
 
 def test_load_ignores_a_subfolder_and_a_missing_folder(tmp_path: Path) -> None:
     folder = copied(tmp_path)
-    (folder / "verdicts").mkdir()
+    (folder / "verdicts").mkdir(exist_ok=True)  # the committed artifacts hold the gate's store
     (folder / "verdicts" / f"verdict.{HEX}.json").write_text("{}\n", encoding="utf-8", newline="\n")
     (folder / f"card.{HEX}.json").mkdir()  # a folder named like a document
     b = bundle.load(tmp_path, entry())

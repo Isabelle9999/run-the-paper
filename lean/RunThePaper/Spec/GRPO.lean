@@ -2,6 +2,7 @@ import NN.Tensor
 import NN.Spec.Core.Context.Real
 import NN.Spec.Core.TensorReductionShape.Reductions
 import RunThePaper.Artifact.Commands
+import RunThePaper.Vectors.Grid
 
 /-!
 # GRPO
@@ -147,12 +148,94 @@ theorem kl_nonneg (logp logpRef : ℝ) : 0 ≤ klEstimate logp logpRef := by
 /-- info: 'RunThePaper.GRPO.kl_nonneg' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms kl_nonneg
 
+/-- the reading of a variant an assignment names, as the spec's options spell it, refusing an
+option the variant does not offer -/
+def choice {β : Type} (opt : String → Option String) (name : String)
+    (options : List (String × β)) : Except String β :=
+  match opt name with
+  | none => .error s!"the assignment names no option of {name}"
+  | some o =>
+    match List.lookup o options with
+    | some b => .ok b
+    | none => .error s!"{o} is no option of {name}"
+
+/-- the reading of every variant an assignment names -/
+def reading (opt : String → Option String) : Except String Variants := do
+  let flag := [("false", false), ("true", true)]
+  return {
+    lengthNorm := ← choice opt "lengthNorm" flag
+    stdNorm := ← choice opt "stdNorm" flag
+    stdSample := ← choice opt "stdSample" flag
+    clip := ← choice opt "clip" [("1/5", some (1 / 5)), ("none", none)]
+    kl := ← choice opt "kl" [("1/25", some (1 / 25)), ("none", none)] }
+
+/-- the entries of one port of a case, refused unless the case has the port and its shape and its
+number of entries are the ones asked for -/
+def entries (ins : List (String × Vectors.Dense α)) (name : String) (shape : List Nat) :
+    Except String (Array α) :=
+  match List.lookup name ins with
+  | none => .error s!"the case has no input {name}"
+  | some d =>
+    if d.shape ≠ shape then .error s!"the input {name} has shape {d.shape}, not {shape}"
+    else if d.data.size ≠ shape.foldl (· * ·) 1 then
+      .error s!"the input {name} has {d.data.size} entries, not {shape.foldl (· * ·) 1}"
+    else .ok d.data
+
+/-- the objective on one case at an assignment of the variants: the group size and the sequence
+length are the shapes of `reward` and `logp`, every port read in row-major order, and the value
+the one entry of a tensor of rank zero -/
+def evalCase (opt : String → Option String) (ins : List (String × Vectors.Dense α)) :
+    Except String (Vectors.Dense α) := do
+  let v ← reading opt
+  let some [g] := (List.lookup "reward" ins).map (·.shape)
+    | .error "the case has no input reward of one dimension"
+  let some [_, t] := (List.lookup "logp" ins).map (·.shape)
+    | .error "the case has no input logp of two dimensions"
+  let logp ← entries ins "logp" [g, t]
+  let logpOld ← entries ins "logpOld" [g, t]
+  let logpRef ← entries ins "logpRef" [g, t]
+  let reward ← entries ins "reward" [g]
+  let mask ← entries ins "mask" [g, t]
+  let mat (a : Array α) : Tensor α [g, t] :=
+    Tensor.matrix fun i j => a.getD (i.val * t + j.val) default
+  return ⟨[], #[Tensor.item (grpoObjective v (mat logp) (mat logpOld) (mat logpRef)
+    (Tensor.ofFn fun i : Fin g => reward.getD i.val default) (mat mask))]⟩
+
+/-- the inputs the vectors use: a grid of small groups over short sequences, every token present,
+and the degenerate cases the paper leaves open -/
+def vectors : Vectors.Inputs where
+  grid := {
+    name := "small groups"
+    sizes := [("g", [2, 3]), ("t", [1, 2])]
+    ports := [
+      { name := "logp", shape := ["g", "t"], values := [-2, -1, -1 / 2, 0] },
+      { name := "logpOld", shape := ["g", "t"], values := [-2, -1, -1 / 2, 0] },
+      { name := "logpRef", shape := ["g", "t"], values := [-2, -1, -1 / 2, 0] },
+      { name := "reward", shape := ["g"], values := [0, 1, 2, 3] },
+      { name := "mask", shape := ["g", "t"], values := [1] }]
+    seed := 1 }
+  singular := [
+    ("zero mask", [("logp", ⟨[2, 2], #[-1, -1, -1, -1]⟩),
+      ("logpOld", ⟨[2, 2], #[-1, -2, -1, -2]⟩), ("logpRef", ⟨[2, 2], #[-2, -1, -2, -1]⟩),
+      ("reward", ⟨[2], #[1, 2]⟩), ("mask", ⟨[2, 2], #[0, 0, 0, 0]⟩)]),
+    ("equal rewards", [("logp", ⟨[2, 2], #[-1, -1, -1, -1]⟩),
+      ("logpOld", ⟨[2, 2], #[-1, -2, -1, -2]⟩), ("logpRef", ⟨[2, 2], #[-2, -1, -2, -1]⟩),
+      ("reward", ⟨[2], #[1, 1]⟩), ("mask", ⟨[2, 2], #[1, 1, 1, 1]⟩)]),
+    ("one token", [("logp", ⟨[2, 1], #[-1, -2]⟩), ("logpOld", ⟨[2, 1], #[-2, -1]⟩),
+      ("logpRef", ⟨[2, 1], #[0, -1]⟩), ("reward", ⟨[2], #[1, 2]⟩),
+      ("mask", ⟨[2, 1], #[1, 1]⟩)]),
+    ("extreme ratios", [("logp", ⟨[2, 2], #[0, 0, 0, 0]⟩),
+      ("logpOld", ⟨[2, 2], #[-10, 10, -10, 10]⟩), ("logpRef", ⟨[2, 2], #[-10, 10, -10, 10]⟩),
+      ("reward", ⟨[2], #[0, 3]⟩), ("mask", ⟨[2, 2], #[1, 1, 1, 1]⟩)])]
+  eval := fun {_} [_] => evalCase
+
 rtp_variant grpoObjective lengthNorm (options := [false, true]) (reason := implementation)
 rtp_variant grpoObjective stdNorm (options := [false, true]) (reason := implementation)
 rtp_variant grpoObjective stdSample (options := [false, true]) (reason := ambiguous)
 rtp_variant grpoObjective clip (options := [some (1 / 5), none]) (reason := ambiguous)
 rtp_variant grpoObjective kl (options := [some (1 / 25), none]) (reason := implementation)
 rtp_defaults grpoObjective paper
+rtp_vectors_inputs grpoObjective vectors
 
 rtp_clause grpoObjective "the group mean of the rewards" (kind := equation)
   (source := "sec. 4.1.2")

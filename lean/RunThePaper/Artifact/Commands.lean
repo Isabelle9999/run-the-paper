@@ -20,12 +20,16 @@ or ambiguous clause cannot leave blank, and names as its realization the definit
 of its module the definition uses. A proved or refuted property
 names a theorem whose statement mentions one of those, a refuted one a negation; a stated property
 gives its statement, a proposition that does. The artifact's statement is the proposition as Lean
-prints it, for a refuted property the one its theorem negates. `#rtp_entries` prints a declaration's records as the exporter writes them, with
+prints it, for a refuted property the one its theorem negates. The inputs of a definition's vectors
+are a safe definition of its module whose type is `RunThePaper.Vectors.Inputs`, declared once; the
+exporter skips the record, as the spec's artifact holds no inputs.
+`#rtp_entries` prints a declaration's records as the exporter writes them, with
 `rtp:<declaration>` for the spec id, so a check module can pin them under `#guard_msgs`.
 
 ```
 rtp_variant grpoObjective stdNorm (options := [false, true]) (reason := implementation)
 rtp_defaults grpoObjective paper
+rtp_vectors_inputs grpoObjective vectors
 rtp_clause grpoObjective "advantage" (kind := equation) (source := "eq. 3") (quote := "...")
   (evidence := ambiguous) (variants := [stdNorm]) (lean := advantage)
 rtp_property grpoObjective (status := proved) (lean := clip_bounds)
@@ -44,6 +48,9 @@ syntax (name := rtpVariant) "rtp_variant " ident ident " (" &"options" " := " "[
 /-- record the value of the variants structure that is the paper's reading of every variant -/
 syntax (name := rtpDefaults) "rtp_defaults " ident ident : command
 
+/-- record the declaration that gives the definition's grid and singular inputs -/
+syntax (name := rtpVectorsInputs) "rtp_vectors_inputs " ident ident : command
+
 /-- record a clause: a statement of the paper the definition realizes -/
 syntax (name := rtpClause) "rtp_clause " ident str " (" &"kind" " := " ident ")"
   " (" &"source" " := " str ")" " (" &"quote" " := " str ")" " (" &"evidence" " := " ident ")"
@@ -61,6 +68,9 @@ def tensorName : Name := `TorchLean.Tensor
 
 /-- the class of a tensor's scalars, the one class a definition's instances may have -/
 def contextName : Name := `Context
+
+/-- the type of a definition's grid and singular inputs, named without importing its module -/
+def inputsName : Name := `RunThePaper.Vectors.Inputs
 
 /-- the constructor of an enumeration a name spells -/
 def choose {α : Type} [FromJson α] (what : String) (id : Ident) : CommandElabM α :=
@@ -246,6 +256,15 @@ def check (decl : Name) (before : Array Entry) : Entry → MetaM Unit
     let some (.defnInfo i) := (← getEnv).find? n | throwError "{n} is not a definition"
     unless i.safety == .safe do throwError "{n} is not a safe definition"
     unless ← isDefEq i.type (.const s []) do throwError "{n} is not a value of {s}"
+  | .inputs n => do
+    if before.any (· matches .inputs _) then
+      throwError "the inputs of the vectors of {decl} are already declared"
+    let some (.defnInfo i) := (← getEnv).find? n | throwError "{n} is not a definition"
+    unless i.safety == .safe do throwError "{n} is not a safe definition"
+    unless (← getEnv).getModuleIdxFor? n == (← getEnv).getModuleIdxFor? decl do
+      throwError "{n} is not declared in the module of {decl}"
+    unless i.type.getAppFn.isConstOf inputsName do
+      throwError "{n} is not a value of {inputsName}"
   | .clause r => do
     for v in r.variants do
       unless (variantNames before).contains v do throwError "variant {v} of {decl} is not declared"
@@ -320,7 +339,7 @@ def records (decl : Name) (id : String) (es : Array Entry) :
       properties := properties.push <| Json.mkObj [("id", s!"{id}:p{properties.size + 1}"),
         ("statement", statement), ("status", toJson r.status), ("axioms", toJson axioms),
         ("lean", toJson (r.lean.map toString))]
-    | .paper _ => pure ()
+    | .paper _ | .inputs _ => pure ()
   return (variants, clauses, properties)
 
 /-- the records of a declaration, from the module that declares it -/
@@ -366,6 +385,13 @@ def add (d : Ident) (decl : Name) (r : Entry) : CommandElabM Unit := do
   | `(rtp_defaults $d $v) => do
     let decl ← definition d
     add d decl (.paper (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo v))
+  | _ => throwUnsupportedSyntax
+
+/-- elaborate `rtp_vectors_inputs` -/
+@[command_elab rtpVectorsInputs] def elabVectorsInputs : CommandElab
+  | `(rtp_vectors_inputs $d $v) => do
+    let decl ← definition d
+    add d decl (.inputs (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo v))
   | _ => throwUnsupportedSyntax
 
 /-- elaborate `rtp_clause` -/

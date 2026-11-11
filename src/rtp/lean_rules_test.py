@@ -3,9 +3,9 @@
 The constructs `CLAUDE.md` forbids in `lean/RunThePaper/Spec/` (its Lean rules): axioms, `unsafe`,
 `partial`, skipped kernel checks, `sorry` and native evaluation, and anything that defines or runs a
 metaprogram: commands and terms that run code, syntax, macro and simproc definitions and
-initializers. A spec module imports only Lean, the pinned libraries and this repository's artifact
-and spec modules, so no helper outside `Spec/` brings notation in; it follows every theorem with its
-axioms guard and filters no message out of a `#guard_msgs`. A spec module's
+initializers. A spec module imports only Lean, the pinned libraries and this repository's artifact,
+vectors and spec modules, so no helper outside `Spec/` brings notation in; it follows every theorem
+with its axioms guard and filters no message out of a `#guard_msgs`. A spec module's
 attributes, given with `@[...]` or `attribute [...]`, are only those in `ALLOWED`: every other one
 (code the kernel never sees, as `implemented_by`, `extern` and `csimp`, elaborators, printers,
 parsers and initializers among them) is refused. Comments, string and char literals and quoted names
@@ -39,6 +39,7 @@ IMPORTS = [
     "NN",
     "FloatLib",
     "RunThePaper.Artifact",
+    "RunThePaper.Vectors",
     "RunThePaper.Spec",
 ]
 THEOREM = re.compile(r"(?<![\w.'])(?:theorem|lemma)\s+([\w.']+)")
@@ -152,6 +153,7 @@ def test_a_spec_imports_only_lean_the_pinned_libraries_and_this_repository(tmp_p
     text = """import Mathlib.Data.Real.Basic
 import NN.Tensor
 import RunThePaper.Artifact.Commands
+import RunThePaper.Vectors.Grid
 import RunThePaper.Spec.GRPO
 import Probe.Helper
 import RunThePaper.Checks.Commands
@@ -159,9 +161,9 @@ import NNX
 """
     (tmp_path / "I.lean").write_text(text, encoding="utf-8")
     assert findings(tmp_path) == [
-        "I.lean:5: import Probe.Helper",
-        "I.lean:6: import RunThePaper.Checks.Commands",
-        "I.lean:7: import NNX",
+        "I.lean:6: import Probe.Helper",
+        "I.lean:7: import RunThePaper.Checks.Commands",
+        "I.lean:8: import NNX",
     ]
 
 

@@ -1,15 +1,17 @@
 import NN.Spec.Core.Context
 import NN.Tensor
 import RunThePaper.Artifact.Commands
+import RunThePaper.Vectors.Grid
 
 /-!
 # Checks of the `rtp_*` commands
 
-A fixture definition over tensors records three variants, the paper's reading of them, three
-clauses and four properties, pinned through `#rtp_entries`; each rule a command enforces refuses
-one case, and a refused command records nothing. A record no command added is checked when the
-records are read: `forged` names a theorem that does not mention it, `forgedValue` has an
-ill-typed option, and `unquoted` has a paper-supported clause that quotes nothing.
+A fixture definition over tensors records three variants, the paper's reading of them, the inputs
+of its vectors, three clauses and four properties, pinned through `#rtp_entries`; each rule a
+command enforces refuses one case, and a refused command records nothing. A record no command
+added is checked when the records are read: `forged` names a theorem that does not mention it,
+`forgedValue` has an ill-typed option, and `unquoted` has a paper-supported clause that quotes
+nothing.
 -/
 
 open Lean TorchLean RunThePaper.Artifact
@@ -78,6 +80,13 @@ theorem fixture_paper {g : Nat} (x : Tensor ℚ [g]) : fixture fixturePaper x = 
 /-- a reading of the variants the compiler alone may run -/
 unsafe def unsafePaper : Fixture.Variants := fixturePaper
 
+/-- the inputs of the fixture's vectors -/
+def fixtureInputs : Vectors.Inputs where
+  grid := { name := "one", sizes := [("g", [1])],
+            ports := [{ name := "x", shape := ["g"], values := [1] }], seed := 0 }
+  singular := []
+  eval := fun {_} [_] _ _ => .error "the fixture evaluates nothing"
+
 /-- a definition with an instance argument that carries a tensor of a fixed shape -/
 @[nolint unusedArguments]
 def boxed {α : Type} [Inhabited (Tensor α [3])] {g : Nat} (x : Tensor α [g]) : Tensor α [g] := x
@@ -145,6 +154,7 @@ run_cmd Elab.Command.liftCoreM <| modifyEnv (addRecord · ``unquoted
 
 rtp_variant fixture scale (options := [false, true]) (reason := ambiguous)
 rtp_defaults fixture fixturePaper
+rtp_vectors_inputs fixture fixtureInputs
 rtp_clause fixture "the input passes through" (kind := equation) (source := "eq. 1")
   (quote := "y = x") (evidence := ambiguous) (variants := [scale]) (lean := fixture)
 rtp_clause fixture "nothing settles the clip" (kind := step) (source := "sec. 2")
@@ -203,6 +213,16 @@ rtp_clause poly "a type and an instance on it" (kind := step) (source := "s") (q
 #guard_msgs in rtp_defaults fixture nothing
 /-- error: the paper's reading of the variants of RunThePaper.Checks.fixture is already declared -/
 #guard_msgs in rtp_defaults fixture fixturePaper
+/-- error: the inputs of the vectors of RunThePaper.Checks.fixture are already declared -/
+#guard_msgs in rtp_vectors_inputs fixture fixtureInputs
+/-- error: RunThePaper.Checks.fixturePaper is not a value of RunThePaper.Vectors.Inputs -/
+#guard_msgs in rtp_vectors_inputs unproved fixturePaper
+/-- error: RunThePaper.Checks.fixture_eq is not a definition -/
+#guard_msgs in rtp_vectors_inputs unproved fixture_eq
+/-- error: RunThePaper.Checks.unsafePaper is not a safe definition -/
+#guard_msgs in rtp_vectors_inputs unproved unsafePaper
+/-- error: Nat.add is not declared in the module of RunThePaper.Checks.unproved -/
+#guard_msgs in rtp_vectors_inputs unproved Nat.add
 /-- error: remark is not a kind -/
 #guard_msgs in rtp_clause fixture "x" (kind := remark) (source := "s") (quote := "q") (evidence := paper_supported)
 /-- error: obvious is not an evidence status -/

@@ -1,0 +1,421 @@
+"""Property-based fuzzing of the gates: drawn spec folders and drawn single-field edits.
+
+A tamper test breaks what its author thought of; a generator does not know what it drew, so a
+drawn folder is evidence that no gate invents a finding, and a drawn edit is evidence that the
+gate the plan assigns to that edit catches it. Every document is drawn valid and written the way
+a producer writes it, canonical text named by its own hash, so the folder a gate reads here has
+the shape of a folder of `artifacts/`.
+
+Each test carries its own settings instead of registering a profile: property_test.py already
+registers `check` for the suite, and cosmic-ray runs this folder under a 60 s timeout per mutant,
+so the draws are few and the same every run.
+"""
+
+import json
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, NamedTuple
+
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from rtp import contract, hash, migrate
+from rtp.gates import binding, bundle, provenance, store, structure
+
+PINS = provenance.pins(provenance.ROOT)  # the pins a spec records to pass provenance
+HEX = "a" * 64
+NOWHERE = "nowhere"  # longer than any drawn name: no part and no option is ever this
+Edit = Callable[[Path], None]
+
+NAMES = st.text("abcxyz", min_size=1, max_size=4)
+WORDS = st.text("lmno pq", min_size=1, max_size=8)  # prose: no digit, and no drawn name in it
+UPPER = st.text("ABZ", min_size=1, max_size=2)
+IDS = st.lists(st.text("abz09", min_size=1, max_size=3), min_size=1, max_size=2).map("-".join)
+LEAN_TERMS = st.builds(lambda u, n: f"RunThePaper.{u}.{n}", UPPER, NAMES)
+LOCATORS = st.builds(lambda w: "sec. " + w, WORDS)
+HASHES = st.sampled_from("0123456789abcdef").map(lambda c: c * 64)  # never an empty quote's hash
+PAPERS = st.builds(lambda t, u, v: {"title": t, "url": u, "version": v}, WORDS, WORDS, WORDS)
+AXIOMS = st.lists(st.sampled_from(sorted(contract.AXIOMS)), max_size=3, unique=True)
+
+OPTIONS = ("true", "false", "none", "token", "1/5")
+KINDS = ("definition", "equation", "constraint", "step", "hyperparameter")
+EVIDENCE = ("paper_supported", "inferred", "ambiguous", "unresolved", "delegated")
+OUTCOMES = ("consistent", "numerical", "structural", "variant", "unsupported")
+
+
+class Folder(NamedTuple):
+    """One drawn spec: the entry a runner reads it through, and its documents by kind."""
+
+    entry: contract.SpecEntry
+    docs: dict[str, dict[str, Any]]
+
+
+def put(path: Path, doc: object) -> None:
+    """One document as a producer writes it: the canonical text plus one newline."""
+    path.write_text(hash.canonical(doc) + "\n", encoding="utf-8", newline="\n")
+
+
+def write(root: Path, drawn: Folder) -> Path:
+    """A drawn folder on disk: each document named by its content hash, all named by latest."""
+    folder = root / "artifacts" / drawn.entry.id.removeprefix("rtp:")
+    folder.mkdir(parents=True)
+    named: dict[str, str] = {}
+    for of, doc in drawn.docs.items():
+        named[of] = f"{of}.{hash.sha256(hash.canonical(doc))}.json"
+        put(folder / named[of], doc)
+    put(folder / bundle.LATEST, named)
+    return folder
+
+
+def port(draw: st.DrawFn, name: str, role: str) -> dict[str, Any]:
+    return {
+        "name": name,
+        "shape": draw(st.lists(st.integers(0, 4) | NAMES, max_size=3)),
+        "role": role,
+    }
+
+
+def signature(draw: st.DrawFn) -> dict[str, Any]:
+    """Port names unique across the inputs and the parameters, every role in its own list."""
+    ins = draw(st.lists(NAMES, min_size=1, max_size=3, unique=True))
+    outs = draw(st.lists(NAMES, min_size=1, max_size=2, unique=True))
+    params = [n for n in draw(st.lists(NAMES, max_size=2, unique=True)) if n not in ins]
+    return {
+        "inputs": [port(draw, n, draw(st.sampled_from(("input", "state")))) for n in ins],
+        "parameters": [port(draw, n, "parameter") for n in params],
+        "outputs": [port(draw, n, draw(st.sampled_from(("output", "state")))) for n in outs],
+    }
+
+
+def variant(draw: st.DrawFn, vid: str) -> dict[str, Any]:
+    options = draw(st.lists(st.sampled_from(OPTIONS), min_size=2, max_size=3, unique=True))
+    return {
+        "id": vid,
+        "options": options,
+        "default": draw(st.none() | st.sampled_from(options)),
+        "reason": draw(st.sampled_from(("ambiguous", "stated", "implementation"))),
+    }
+
+
+def clause(draw: st.DrawFn, cid: str, quoting: bool) -> dict[str, Any]:
+    """One clause; a spec's first quotes the paper and names a term, for the edits that need one."""
+    evidence = "paper_supported" if quoting else draw(st.sampled_from(EVIDENCE))
+    lean = draw(LEAN_TERMS) if quoting else draw(st.none() | LEAN_TERMS)
+    return {
+        "id": cid,
+        "kind": draw(st.sampled_from(KINDS)),
+        "text": draw(WORDS),
+        "source": {"locator": draw(LOCATORS), "quoteHash": draw(HASHES)},
+        "evidence": evidence,
+        "lean": None if evidence == "unresolved" else lean,
+        "variants": [],
+    }
+
+
+def prop(draw: st.DrawFn, pid: str, claimed: bool) -> dict[str, Any]:
+    """One property; a spec's first is proved, so the edits about a proof have one to work on."""
+    status = "proved" if claimed else draw(st.sampled_from(("proved", "stated", "refuted")))
+    return {
+        "id": pid,
+        "statement": draw(WORDS),
+        "status": status,
+        "axioms": draw(AXIOMS),
+        "lean": draw(st.none() | LEAN_TERMS) if status == "stated" else draw(LEAN_TERMS),
+    }
+
+
+def assign(draw: st.DrawFn, vs: list[dict[str, Any]], every: bool) -> dict[str, str]:
+    """One of its options per variant, a subset of the variants unless every one is wanted."""
+    return {
+        v["id"]: draw(st.sampled_from(v["options"])) for v in vs if every or draw(st.booleans())
+    }
+
+
+def suite(draw: st.DrawFn, of_spec: str, assignment: dict[str, str]) -> dict[str, Any]:
+    """A vector suite of the drawn spec; no gate rule reads a case, so it carries none."""
+    return {
+        "schemaVersion": contract.SCHEMA_VERSION,
+        "specHash": of_spec,
+        "assignment": assignment,
+        "format": draw(st.sampled_from(("exact", "binary32", "binary64"))),
+        "cases": [],
+        "generator": {
+            "grid": draw(WORDS),
+            "singular": draw(st.lists(WORDS, max_size=2)),
+            "seed": draw(st.integers(0, 99)),
+        },
+        "engine": draw(st.sampled_from(("lean_exact", "lean_interval"))),
+    }
+
+
+def verdict(
+    draw: st.DrawFn,
+    of_spec: str,
+    suites: list[str],
+    vs: list[dict[str, Any]],
+    cs: list[dict[str, Any]],
+    full: bool,
+) -> dict[str, Any]:
+    """A verdict of the drawn spec, localized and assigned only where its outcome allows it."""
+    mode = draw(st.sampled_from(("white", "black")))
+    outcome = draw(st.sampled_from(OUTCOMES))
+    where = None
+    if outcome == "structural" and mode == "white":
+        where = {
+            "node": draw(st.integers(0, 9)),
+            "clause": draw(st.sampled_from([c["id"] for c in cs])),
+            "code": draw(WORDS),
+        }
+    ran = suites and (full or draw(st.booleans()))
+    return {
+        "schemaVersion": contract.SCHEMA_VERSION,
+        "specHash": of_spec,
+        "vectorsHash": suites[0] if ran else None,
+        "target": {
+            "repository": draw(WORDS),
+            "commit": draw(WORDS),
+            "entry": draw(WORDS),
+            "framework": draw(WORDS),
+            "version": draw(WORDS),
+        },
+        "mode": mode,
+        "outcome": outcome,
+        "assignment": assign(draw, vs, True) if outcome == "variant" else None,
+        "localization": where,
+        "tolerance": {
+            "source": draw(st.sampled_from(("proved_bound", "enclosure"))),
+            "id": draw(WORDS),
+        },
+        "inputsHash": draw(HASHES),
+        "captureHash": draw(HASHES) if mode == "white" else None,
+    }
+
+
+def prose(draw: st.DrawFn, parts: list[str]) -> str:
+    """Prose with no number, and at most one template naming a part the spec declares."""
+    return (draw(WORDS) + " " + draw(st.just("") | st.sampled_from(parts))).strip()
+
+
+def card(
+    draw: st.DrawFn,
+    of_spec: str,
+    vs: list[dict[str, Any]],
+    cs: list[dict[str, Any]],
+    ps: list[dict[str, Any]],
+    full: bool,
+) -> dict[str, Any]:
+    """A card of the drawn spec, reviewed against its hash or not reviewed at all."""
+    parts = [f"{{clause:{c['id']}}}" for c in cs]
+    parts += [f"{{prop:{p['id']}}}" for p in ps] + [f"{{variant:{v['id']}}}" for v in vs]
+    reviewed = full or draw(st.booleans())
+    return {
+        "schemaVersion": contract.SCHEMA_VERSION,
+        "specHash": of_spec,
+        "summary": prose(draw, parts),
+        "variantNotes": {v["id"]: prose(draw, parts) for v in vs if full or draw(st.booleans())},
+        "readingGuide": prose(draw, parts),
+        "proseStatus": "human-reviewed" if reviewed else "unreviewed",
+        "reviewHash": of_spec if reviewed else None,
+    }
+
+
+@st.composite
+def folders(draw: st.DrawFn, full: bool = False) -> Folder:
+    """A spec folder: the spec, and the suite, the verdict and the card when they are drawn.
+
+    `full` draws every document, assigns every variant and reviews the card, so that each edit of
+    MUTATIONS finds the document and the field it changes.
+    """
+    sid = "rtp:" + draw(IDS)
+    module, declaration = "RunThePaper.Spec." + draw(UPPER), draw(LEAN_TERMS)
+    names = draw(st.lists(NAMES, min_size=1, max_size=3, unique=True))
+    vs = [variant(draw, f"{sid}:v:{n}") for n in names]
+    cs = [clause(draw, f"{sid}:c{k + 1}", k == 0) for k in range(draw(st.integers(1, 4)))]
+    for k, v in enumerate(vs):  # every variant is named by a clause, so none is an orphan
+        cs[k % len(cs)]["variants"].append(v["id"])
+    for c in cs:  # an open reading names the variant that records the choice
+        if c["evidence"] in structure.CHOOSING and not c["variants"]:
+            c["variants"].append(vs[0]["id"])
+    ps = [prop(draw, f"{sid}:p{k + 1}", k == 0) for k in range(draw(st.integers(1, 3)))]
+    papers, title, family = draw(st.lists(PAPERS, max_size=2)), draw(WORDS), draw(NAMES)
+    spec: dict[str, Any] = {
+        "schemaVersion": contract.SCHEMA_VERSION,
+        "id": sid,
+        "family": family,
+        "title": title,
+        "papers": papers,
+        "versions": dict(PINS),
+        "signature": signature(draw),
+        "variants": vs,
+        "clauses": cs,
+        "properties": ps,
+        "lean": {"module": module, "declaration": declaration, "axioms": draw(AXIOMS)},
+    }
+    of_spec = hash.sha256(hash.canonical(spec))
+    docs: dict[str, dict[str, Any]] = {"spec": spec}
+    if full or draw(st.booleans()):
+        docs["vectors"] = suite(draw, of_spec, assign(draw, vs, full))
+    if full or draw(st.booleans()):
+        suites = [hash.sha256(hash.canonical(docs["vectors"]))] if "vectors" in docs else []
+        docs["verdict"] = verdict(draw, of_spec, suites, vs, cs, full)
+    if full or draw(st.booleans()):
+        docs["card"] = card(draw, of_spec, vs, cs, ps, full)
+    entry = contract.SpecEntry.model_validate(
+        {
+            "id": sid,
+            "family": family,
+            "title": title,
+            "module": module,
+            "declaration": declaration,
+            "papers": papers,
+            "tags": draw(st.lists(NAMES, max_size=2, unique=True)),
+        }
+    )
+    return Folder(entry, docs)
+
+
+def doc_at(folder: Path, of: str) -> tuple[Path, dict[str, Any]]:
+    p = next(folder.glob(f"{of}.*.json"))
+    doc: dict[str, Any] = json.loads(p.read_text(encoding="utf-8"))
+    return p, doc
+
+
+def on(of: str, change: Callable[[dict[str, Any]], object]) -> Edit:
+    """One field of one document changed, the document written again where it stood."""
+
+    def apply(folder: Path) -> None:
+        p, doc = doc_at(folder, of)
+        change(doc)
+        put(p, doc)
+
+    return apply
+
+
+def unmention(folder: Path) -> None:
+    """One variant taken out of every clause that names it: it is then named nowhere."""
+    p, doc = doc_at(folder, "spec")
+    gone = doc["variants"][-1]["id"]
+    for c in doc["clauses"]:
+        c["variants"] = [v for v in c["variants"] if v != gone]
+    put(p, doc)
+
+
+def reassign(folder: Path) -> None:
+    """The suite assigned an option its variant does not offer."""
+    on("vectors", lambda d: d["assignment"].update({next(iter(d["assignment"])): NOWHERE}))(folder)
+
+
+def rename(folder: Path) -> None:
+    """The spec under a name that is no longer the hash of what the file holds."""
+    doc_at(folder, "spec")[0].rename(folder / f"spec.{HEX}.json")
+
+
+def relatest(folder: Path) -> None:
+    """latest.json pointing at a spec document this folder does not hold."""
+    put(folder / bundle.LATEST, {"spec": f"spec.{HEX}.json"})
+
+
+BY_NAME: dict[str, store.Gate] = {
+    "structure": structure.gate,
+    "provenance": provenance.gate,
+    "binding": binding.gate,
+}
+
+MUTATIONS: list[tuple[str, Edit]] = [
+    ("structure", on("spec", lambda d: d["clauses"][0].update(id=f"rtp:{NOWHERE}:c1"))),
+    ("structure", on("spec", lambda d: d["clauses"].append(d["clauses"][0]))),
+    ("structure", unmention),
+    ("structure", reassign),
+    ("structure", on("spec", lambda d: d["clauses"][0]["source"].update(locator=" "))),
+    (
+        "structure",
+        on("spec", lambda d: d["clauses"][0]["source"].update(quoteHash=structure.EMPTY)),
+    ),
+    ("structure", on("spec", lambda d: d["clauses"][0].update(evidence="unresolved"))),
+    ("structure", on("card", lambda d: d.update(summary="divide by 2"))),
+    ("provenance", on("spec", lambda d: d["lean"]["axioms"].append("sorryAx"))),
+    ("provenance", on("spec", lambda d: d["properties"][0]["axioms"].append("sorryAx"))),
+    ("provenance", on("spec", lambda d: d["properties"][0].update(lean=None))),
+    ("provenance", on("spec", lambda d: d["lean"].update(module=d["lean"]["module"] + "X"))),
+    (
+        "provenance",
+        on("spec", lambda d: d["lean"].update(declaration=d["lean"]["declaration"] + "'")),
+    ),
+    ("provenance", on("spec", lambda d: d["versions"].update(rtp="99.0.0"))),
+    ("provenance", on("spec", lambda d: d["versions"].update(lean="leanprover/lean4:v4.0.0"))),
+    ("binding", on("card", lambda d: d.update(specHash=HEX))),
+    ("binding", on("verdict", lambda d: d.update(vectorsHash=HEX))),
+    ("binding", on("card", lambda d: d.update(reviewHash=HEX))),
+    ("binding", rename),
+    ("binding", relatest),
+]
+
+ANY_DOC = st.recursive(
+    st.none() | st.booleans() | st.integers(-9, 9) | st.text("ab{}:", max_size=4),
+    lambda inner: (
+        st.lists(inner, max_size=3)
+        | st.dictionaries(st.text("abid", max_size=4), inner, max_size=3)
+    ),
+    max_leaves=8,
+)
+
+
+@settings(derandomize=True, deadline=None, max_examples=25)
+@given(folders())
+def test_a_drawn_spec_folder_raises_no_finding(drawn: Folder) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        write(root, drawn)
+        b = bundle.load(root, drawn.entry)
+        assert len(b.docs) == len(drawn.docs) + 1  # every document read, latest.json among them
+        for gate in store.GATES:
+            assert gate(b) == []
+
+
+@settings(derandomize=True, deadline=None, max_examples=25)
+@given(folders())
+def test_a_drawn_spec_document_passes_the_contract(drawn: Folder) -> None:
+    for of, doc in drawn.docs.items():
+        read = migrate.load(hash.canonical(doc) + "\n", contract.MODELS[of])
+        assert read.schemaVersion == contract.SCHEMA_VERSION
+    assert contract.Spec.model_validate(drawn.docs["spec"]).id == drawn.entry.id
+
+
+@settings(derandomize=True, deadline=None, max_examples=25)
+@given(folders(full=True), st.permutations(MUTATIONS))
+def test_a_drawn_mutation_is_caught_by_the_gate_the_plan_names(
+    drawn: Folder, mutations: list[tuple[str, Edit]]
+) -> None:
+    """The whole table in a drawn order, each mutation on a folder of its own: drawing one
+    mutation per example would leave some of them undrawn at 25 examples."""
+    for name, edit in mutations:
+        gate = BY_NAME[name]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = write(root, drawn)
+            assert gate(bundle.load(root, drawn.entry)) == []
+            edit(folder)
+            found = gate(bundle.load(root, drawn.entry))
+        assert found, name
+        assert all(f.code.startswith(name + "/") and f.message for f in found)
+
+
+@settings(derandomize=True, deadline=None, max_examples=25)
+@given(folders(), st.lists(ANY_DOC, min_size=1, max_size=5))
+def test_a_drawn_document_of_any_shape_raises_no_exception(
+    drawn: Folder, docs: list[object]
+) -> None:
+    kinds = ("spec", "vectors", "verdict", "card", "latest")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = root / "artifacts" / drawn.entry.id.removeprefix("rtp:")
+        folder.mkdir(parents=True)
+        for of, doc in zip(kinds, docs, strict=False):
+            name = bundle.LATEST if of == "latest" else f"{of}.{HEX}.json"
+            (folder / name).write_text(json.dumps(doc), encoding="utf-8", newline="\n")
+        b = bundle.load(root, drawn.entry)
+        found = [f for gate in store.GATES for f in gate(b)]
+    assert found  # a name that is no content hash is a finding of every folder drawn here
+    assert all(store.hint(f.code) and f.message for f in found)  # a registered code, with a hint
+    assert all(f.path.startswith(f"artifacts/{folder.name}") for f in found)

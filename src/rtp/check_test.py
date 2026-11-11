@@ -99,18 +99,37 @@ def test_main_runs_the_named_gates_or_skips_them(
     assert "usage: uv run check [--skip] [a|b|c]" in capsys.readouterr().out
 
 
-ROW = re.compile(r"os:\s*(\S+?),\s*gates:\s*(.*?)\s*(?:,\s*\w+:|\})")  # one matrix row of ci.yml
+ROW = re.compile(r"^ +- \{(.+)\}$", re.MULTILINE)  # one matrix row, not a commented one
+LEAN_GATES = {"lean-build", "lean-check", "lean-axioms", "lean-usage", "lean-lint", "export"}
+
+
+def matrix() -> list[dict[str, str]]:
+    text = (check.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    rows: list[dict[str, str]] = []
+    for body in ROW.findall(text):
+        row: dict[str, str] = {}
+        for field in body.split(","):
+            k, _, v = field.partition(":")
+            row[k.strip()] = v.strip()
+        rows.append(row)
+    return rows
 
 
 def test_the_ci_matrix_runs_every_gate_that_is_not_opt_in() -> None:
-    text = (check.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     want = {name for name, _ in check.GATES} - check.OPT_IN
-    ran: set[str] = set()
-    for os_, row in ROW.findall(text):
-        names = row.split()
-        if os_ == "ubuntu-latest":  # a windows row's wide --skip hides a linux-only drop
-            ran |= want - set(names[1:]) if names[:1] == ["--skip"] else set(names)
-    assert ran == want, f"no ci check runs {sorted(want - ran)}"
+    ran: dict[str, set[str]] = {}
+    for row in matrix():
+        names = row["gates"].split()
+        got = want - set(names[1:]) if names[:1] == ["--skip"] else set(names)
+        ran.setdefault(row["os"], set()).update(got)
+    linux, windows = ran.get("ubuntu-latest", set()), ran.get("windows-latest", set())
+    assert linux == want, f"linux: missing {sorted(want - linux)}, extra {sorted(linux - want)}"
+    assert windows == want - LEAN_GATES - {"mutation"}, f"windows runs {sorted(windows)}"
+
+
+def test_only_the_workflows_check_is_given_the_token() -> None:
+    token = [row["name"] for row in matrix() if row.get("token") == "true"]
+    assert token == ["workflows"], f"GH_TOKEN goes to {token}"
 
 
 def test_command_gates_follow_the_exit_code(

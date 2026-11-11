@@ -13,3 +13,6 @@ import RunThePaper.Spec.GRPO
 import RunThePaper.Checks.GRPO
 import RunThePaper.Vectors.Grid
 import RunThePaper.Checks.Grid
+import RunThePaper.Vectors.Exact
+import RunThePaper.Vectors.Enclosed
+import RunThePaper.Checks.Engines

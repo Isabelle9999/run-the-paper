@@ -5,6 +5,7 @@ import io
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -96,6 +97,20 @@ def test_main_runs_the_named_gates_or_skips_them(
     assert check.main(["nope"]) == check.USAGE_EXIT
     assert calls == []
     assert "usage: uv run check [--skip] [a|b|c]" in capsys.readouterr().out
+
+
+ROW = re.compile(r"os:\s*(\S+?),\s*gates:\s*(.*?)\s*(?:,\s*\w+:|\})")  # one matrix row of ci.yml
+
+
+def test_the_ci_matrix_runs_every_gate_that_is_not_opt_in() -> None:
+    text = (check.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    want = {name for name, _ in check.GATES} - check.OPT_IN
+    ran: set[str] = set()
+    for os_, row in ROW.findall(text):
+        names = row.split()
+        if os_ == "ubuntu-latest":  # a windows row's wide --skip hides a linux-only drop
+            ran |= want - set(names[1:]) if names[:1] == ["--skip"] else set(names)
+    assert ran == want, f"no ci check runs {sorted(want - ran)}"
 
 
 def test_command_gates_follow_the_exit_code(

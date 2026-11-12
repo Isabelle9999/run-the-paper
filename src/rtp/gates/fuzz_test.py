@@ -203,19 +203,21 @@ def card(
     ps: list[dict[str, Any]],
     full: bool,
 ) -> dict[str, Any]:
-    """A card of the drawn spec, reviewed against its hash or not reviewed at all."""
+    """A card of the drawn spec, reviewed as it reads unreviewed or not reviewed at all."""
     parts = [f"{{clause:{c['id']}}}" for c in cs]
     parts += [f"{{prop:{p['id']}}}" for p in ps] + [f"{{variant:{v['id']}}}" for v in vs]
-    reviewed = full or draw(st.booleans())
-    return {
+    doc: dict[str, Any] = {
         "schemaVersion": contract.SCHEMA_VERSION,
         "specHash": of_spec,
         "summary": prose(draw, parts),
         "variantNotes": {v["id"]: prose(draw, parts) for v in vs if full or draw(st.booleans())},
         "readingGuide": prose(draw, parts),
-        "proseStatus": "human-reviewed" if reviewed else "unreviewed",
-        "reviewHash": of_spec if reviewed else None,
+        "proseStatus": "unreviewed",
+        "reviewHash": None,
     }
+    if full or draw(st.booleans()):  # the review names the card as it was read
+        doc.update(proseStatus="human-reviewed", reviewHash=hash.sha256(hash.canonical(doc)))
+    return doc
 
 
 @st.composite

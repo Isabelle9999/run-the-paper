@@ -87,7 +87,7 @@ log_level = "INFO"
 [tool.coverage.run]
 branch = true
 source = ["rtp"]
-omit = ["src/rtp/*_test.py"]
+omit = ["src/rtp/*_test.py"]  # gates tests stay measured on purpose
 
 [tool.coverage.report]
 fail_under = 100

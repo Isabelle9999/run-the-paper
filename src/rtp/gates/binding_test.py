@@ -109,7 +109,12 @@ def bound(folder: Path) -> None:
     h = hashed(spec_doc(folder)[0])
     suite = write(folder, "vectors", vectors(h))
     write(folder, "verdict", verdict(h, vectorsHash=hashed(suite)))
-    write(folder, "card", card(h, proseStatus="human-reviewed", reviewHash=h))
+    write(folder, "card", card(h, proseStatus="human-reviewed", reviewHash=read(card(h))))
+
+
+def read(doc: dict[str, object]) -> str:
+    """The hash a review names: the card as the person read it, before the review."""
+    return hash.sha256(hash.canonical(dict(doc, proseStatus="unreviewed", reviewHash=None)))
 
 
 def beside(kind: str, make: Callable[[str], dict[str, object]]) -> Edit:
@@ -163,10 +168,17 @@ def respace(folder: Path) -> None:
 
 
 def earlier(folder: Path) -> None:
-    """The card reviewed against a spec that is not the one the folder holds."""
+    """The card read when it named an earlier spec, its spec hash moved on since the review."""
     doc = spec_doc(folder)[1]
     doc["title"] = doc["title"] + ", again"
-    swap("card", lambda c: c.update(reviewHash=hash.sha256(hash.canonical(doc))))(folder)
+    old = hash.sha256(hash.canonical(doc))
+    swap("card", lambda c: c.update(reviewHash=read(dict(c, specHash=old))))(folder)
+
+
+def spec_reviewed(folder: Path) -> None:
+    """The review naming the spec hash: the spec was read, not the prose of the card."""
+    h = hashed(spec_doc(folder)[0])
+    swap("card", lambda c: c.update(reviewHash=h))(folder)
 
 
 def test_the_committed_artifacts_raise_no_binding_finding() -> None:
@@ -243,10 +255,16 @@ TAMPERS: list[tuple[str, str, Edit]] = [
     ("binding/latest", "no latest document", lambda f: (f / bundle.LATEST).unlink()),
     (
         "binding/review",
-        "reviewed hash is not the spec hash",
+        "review names no card",
         swap("card", lambda d: d.update(reviewHash=H)),
     ),
     ("binding/review", "card reviewed against an earlier spec", earlier),
+    (
+        "binding/review",
+        "prose changed after the review",
+        swap("card", lambda d: d.update(summary="other words")),
+    ),
+    ("binding/review", "review names the spec hash", spec_reviewed),
 ]
 
 

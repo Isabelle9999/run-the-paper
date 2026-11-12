@@ -2,7 +2,7 @@
 
 A content hash is the only thing that holds a bundle together: a file is named by the hash of what
 it holds, a vector suite, a verdict and a card name the spec they were made from, a verdict names
-the suite it ran, a reviewed card names the spec whose prose a person read, and `latest.json`
+the suite it ran, a reviewed card names the card a person read, and `latest.json`
 names the files a reader starts at. Rehashing each document is the whole of this gate, so an
 edited artifact stops binding and no reader follows a name to content that is not what it names.
 """
@@ -16,7 +16,7 @@ HINTS = {
     "binding/vectors-hash": "name a vector suite of this folder, or run the vectors again",
     "binding/content": "write the canonical form plus one newline, in a file named by its hash",
     "binding/latest": "name the current spec, and under each key a document of that kind",
-    "binding/review": "review the prose against the current spec, or drop the review",
+    "binding/review": "review the prose again: it changed since the review",
 }
 
 BOUND = ("vectors", "verdict", "card")  # the kinds that name the spec they were made from
@@ -81,8 +81,14 @@ def gate(b: bundle.Bundle) -> list[Finding]:
         ran = bundle.txt(doc, "vectorsHash")
         if of == "verdict" and ran is not None and ran not in suites:
             out.append(Finding("binding/vectors-hash", path, f"no suite here hashes to {ran}"))
-        reviewed = bundle.txt(doc, "proseStatus") == "human-reviewed"
-        if of == "card" and reviewed and differs(doc, "reviewHash", of_spec):
-            read = bundle.txt(doc, "reviewHash")
-            out.append(Finding("binding/review", path, f"the review names {read}, not {of_spec}"))
+        if of == "card" and isinstance(doc, dict) and doc.get("proseStatus") == "human-reviewed":
+            read = unreviewed(doc)
+            if bundle.txt(doc, "reviewHash") != read:
+                names = bundle.txt(doc, "reviewHash")
+                out.append(Finding("binding/review", path, f"the review names {names}, not {read}"))
     return out
+
+
+def unreviewed(card: dict[str, object]) -> str | None:
+    """The hash of the card a person read: the same card before the review, its spec hash in it."""
+    return content(dict(card, proseStatus="unreviewed", reviewHash=None))

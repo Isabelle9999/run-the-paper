@@ -5,7 +5,9 @@ import RunThePaper.Spec.GRPO
 # Checks of the engines
 
 A definition with no transcendental, its inputs, and the cases the exact engine writes for it,
-pinned as JSON: the suite the differential test reads out of this file. Then the two answers the
+pinned as JSON: the suite the differential test reads out of this file. Then the margin the
+enclosed engine widens a bound by, in grid steps: exactly one for a bound on the grid, more than one
+and less than two off it. Then the two answers the
 engines give a definition with transcendentals: the exact engine refuses the GRPO vectors, naming
 the first case it cannot evaluate, and the enclosed engine writes bounds, pinned here with the
 suite's widest enclosure, so a change to the Taylor degree, to the dyadic precision, to a bound or
@@ -57,6 +59,19 @@ info: [{"inputs":{"mask":{"data":["1","1"],"shape":[2,1]},"x":{"data":["2","0"],
   | .ok s => ((toJson s).getObjValD "cases").compress
   | .error e => e)
 
+/-- how far `coarse` moves each bound of a point, in steps of `2 ^ -prec` -/
+def margin (q : ℚ) : ℚ × ℚ :=
+  let I := Encl.coarse ⟨q, q⟩
+  ((q - I.lo) * 2 ^ Encl.prec, (I.hi - q) * 2 ^ Encl.prec)
+
+/-- info: (1, 1) -/
+#guard_msgs in
+#eval IO.println (margin 1)
+
+/-- info: (4/3, 5/3) -/
+#guard_msgs in
+#eval IO.println (margin (1 / 3))
+
 /-- the paper's reading of every GRPO variant, as the spec's options spell it -/
 def paperReading : List (String × String) :=
   [("lengthNorm", "true"), ("stdNorm", "true"), ("stdSample", "false"), ("clip", "1/5"),
@@ -71,13 +86,13 @@ def paperReading : List (String × String) :=
 /-- the suite the enclosed engine writes for the GRPO vectors at the paper's reading -/
 def grpoEnclosed : Except String Suite := enclosedSuite GRPO.vectors paperReading
 
-/-- info: {"out":{"hi":["-1379903571/4294967296"],"lo":["-344975893/1073741824"],"shape":[]}} -/
+/-- info: {"out":{"hi":["-689951785/2147483648"],"lo":["-1379903573/4294967296"],"shape":[]}} -/
 #guard_msgs in
 #eval IO.println (match grpoEnclosed >>= fun s => ((toJson s).getObjValD "cases").getArrVal? 1 with
   | .ok j => (j.getObjValD "outputs").compress
   | .error e => e)
 
-/-- info: 3/4294967296 -/
+/-- info: 5/4294967296 -/
 #guard_msgs in
 #eval IO.println (match grpoEnclosed.map maxWidth with
   | .ok w => toString w

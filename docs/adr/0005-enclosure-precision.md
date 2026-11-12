@@ -18,8 +18,8 @@ has no exact suite rather than a widened one that claims to be exact.
 
 The *enclosed* engine carries a pair of rational bounds or nothing. It
 encloses `exp` and `log` by their series at degree 24 and `sqrt` on a dyadic
-grid of step `2^-32`, and it widens each final bound one step strictly
-outward onto that same grid.
+grid of step `2^-32`, and it widens each final bound outward onto that same
+grid, at least one full step beyond the bound it computed.
 
 ## Rules
 
@@ -28,22 +28,46 @@ outward onto that same grid.
   division by a range crossing zero, and every function neither engine
   evaluates. A case whose value is `none` is written with no output; it is
   never written with a bound nothing supports.
-- Every width is at least one grid step, `2^-32`, about `2.3e-10`: widening
-  each bound one step strictly outward makes a point enclosure one step wide
-  and keeps every number a multiple of `2^-32`, so a suite's numbers are
-  short whatever the series produced. The widest enclosure the GRPO vectors
-  reach at the paper's reading is three steps, about `7e-10`.
+- Every written bound lies at least one grid step, `2^-32`, about `2.3e-10`,
+  and less than two steps outside the bound computed: the lower bound is
+  rounded down and then moved one step further, the upper bound rounded up
+  and then moved one step further; `coarse_margin` proves the full step of
+  margin on both sides. A point enclosure is
+  therefore at least two steps wide, and every number is a multiple of
+  `2^-32`, so a suite's numbers are short whatever the series produced. The
+  widest enclosure the GRPO vectors reach at the paper's reading is five
+  steps, about `1.2e-9`.
 - The degree never sets the width. After the argument reduction the series
   uses, the exponential's remainder at degree 24 is below `1e-25` even after
-  the squarings that restore the scale, so the grid step dominates and the
-  width is a property of the grid alone.
-- That width is wider than the rounding a correct binary64 implementation
-  accumulates: the unit roundoff is `2^-53`, about `1.1e-16`, and the few
-  dozen operations of a sequence loss over values of order one to ten
-  accumulate at most about `1e-14`, four orders inside one step. It is far
-  tighter than the deviation of a mutant: dividing by `g - 1` instead of `g`,
-  dropping the length normalization or dropping the KL term moves the value
-  by `1e-2` or more, seven orders outside the enclosure.
+  the squarings that restore the scale, so the grid step dominates the
+  series.
+- The width is not a property of the grid alone: an enclosure wider than a
+  point grows through the operations after it. A square root of a rational
+  that is not a square is enclosed to about one step, and where the objective
+  divides by it and multiplies by an exponential its width is multiplied too.
+  With `stdSample = true` the extreme-ratio case divides by `sqrt(9/2)` and
+  multiplies by about `e^10`, and its width is 1839 steps, about `4.3e-7`; at
+  the paper's reading the same square root is of `9/4`, which the grid holds
+  exactly.
+- The values are not of order one to ten. The largest bound the GRPO vectors
+  write is about `5947` at the paper's reading and `11894` over the default
+  assignment and each single-variant deviation (the one without length
+  normalization), both on the extreme-ratio case, whose intermediates reach
+  `e^10`, about `2.2e4`. Measured with `cd lean; lake exe rtp_vectors
+  rtp:grpo`, reading the bounds of every suite it prints.
+- The margin is wider than the rounding a correct binary64 implementation
+  accumulates there, though not by orders of magnitude: one rounding of a
+  value near `2.2e4` is up to `2^-53 * 2.2e4`, about `2.4e-12`, and a few
+  dozen of them accumulate at most about `1e-10` by the usual first-order
+  estimate, inside one step. That estimate is not a theorem of this
+  repository. The margin is far tighter than the deviation of a mutant:
+  dividing by `g - 1` instead of `g`, dropping the length normalization or
+  dropping the KL term moves the value by `1e-2` or more, more than four
+  orders outside the widest enclosure.
+- What a suite writes is proved, not assumed: `grpoSuite_encloses` in
+  `lean/RunThePaper/Vectors/Enclosed.lean` states that at every assignment
+  every output the enclosed engine writes for the GRPO vectors lies between
+  its bounds around `grpoObjective` over the reals on the case's inputs.
 - Neither engine judges a definition that branches on a comparison of two
   scalars. The exact engine's comparisons answer false where either side is
   undetermined; the enclosed engine's answer only on separated bounds, so two

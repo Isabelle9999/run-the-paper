@@ -2,6 +2,7 @@ import FloatLib.Numerics.Enclosure.Interval.ElementaryProof
 import FloatLib.Numerics.Enclosure.Interval.OperationsProof
 import FloatLib.Numerics.Enclosure.Interval.Hyperbolic
 import RunThePaper.Vectors.Exact
+import RunThePaper.Spec.GRPO
 
 /-!
 # The enclosed engine
@@ -12,13 +13,15 @@ division by a range that crosses zero, a function the engine does not evaluate. 
 `sqrt` are enclosed at the degree and the precision stated here, so the bounds of a
 transcendental are rationals and nothing is rounded to a float.
 
-Every bound a suite writes is widened one step outward onto a dyadic grid, so a width is never
-zero and a number is never long. `Encloses` is the relational specification, one theorem per
-operation beside it; the enclosure arithmetic and its soundness are the enclosure library's, this
-file only carries them through the carrier.
+Every bound a suite writes is widened onto a dyadic grid at least one full step beyond the bound
+computed, so a width is never zero and a number is never long. `Encloses` is the relational
+specification, one theorem per operation beside it, and one through the sum and `ofFn` the
+objectives are built from; the enclosure arithmetic and its soundness are the enclosure library's,
+this file only carries them through the carrier. `grpoSuite_encloses` is the theorem for the whole
+GRPO objective: every output the suite writes encloses the objective over the reals on its case.
 -/
 
-open FloatLib.Numerics.Interval
+open FloatLib.Numerics.Interval TorchLean
 
 namespace RunThePaper.Vectors
 
@@ -262,25 +265,85 @@ theorem ratCast_encloses (q : ℚ) : Encloses ((q : ℚ) : Encl) (q : ℝ) :=
 /-- info: 'RunThePaper.Vectors.Encl.ratCast_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms ratCast_encloses
 
-/-- the bounds of an enclosure widened onto the dyadic grid of step `2 ^ -prec`, each one step
-strictly outward, so a suite's numbers are short and no width is zero -/
+/-- a choice the definition makes on a variant, not on a scalar, takes the same branch on both
+sides -/
+theorem ite_encloses (c : Bool) {a b : Encl} {x y : ℝ} (ha : Encloses a x) (hb : Encloses b y) :
+    Encloses (if c then a else b) (if c then x else y) := by
+  cases c <;> assumption
+
+/-- info: 'RunThePaper.Vectors.Encl.ite_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms ite_encloses
+
+theorem foldl_encloses {l : List Encl} {m : List ℝ} (h : List.Forall₂ Encloses l m) {a : Encl}
+    {x : ℝ} (ha : Encloses a x) : Encloses (l.foldl (· + ·) a) (m.foldl (· + ·) x) := by
+  induction h generalizing a x with
+  | nil => exact ha
+  | cons hb _ ih => exact ih (add_encloses ha hb)
+
+/-- info: 'RunThePaper.Vectors.Encl.foldl_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms foldl_encloses
+
+/-- the tensor library's sum of a vector, a fold of its entries in order -/
+theorem sum_encloses {n : Nat} {a : Tensor Encl [n]} {x : Tensor ℝ [n]}
+    (h : ∀ i : Fin n, Encloses a[i] x[i]) : Encloses (Tensor.sumSpec a) (Tensor.sumSpec x) := by
+  rw [← Tensor.ofFn_getScalar a, ← Tensor.ofFn_getScalar x]
+  simp only [Tensor.sumSpec, Tensor.foldlSpec, TorchLean.Tensor.Internal.Rep.foldl_eq_data_foldl,
+    Tensor.ofFn, TorchLean.Tensor.Internal.Rep.data, TorchLean.Tensor.Internal.Rep.ofFn,
+    TorchLean.Tensor.Internal.Rep.ofFlatFn, TorchLean.Storage.toArray_ofFn, ← Array.foldl_toList,
+    Array.toList_ofFn]
+  refine foldl_encloses ?_ zero_encloses
+  rw [List.forall₂_iff_get]
+  refine ⟨by simp, fun i _ _ => ?_⟩
+  simp only [List.get_eq_getElem, List.getElem_ofFn, Tensor.getScalar_eq_apply]
+  exact h _
+
+/-- info: 'RunThePaper.Vectors.Encl.sum_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms sum_encloses
+
+theorem ofFn_encloses {n : Nat} {f : Fin n → Encl} {g : Fin n → ℝ} (h : ∀ i, Encloses (f i) (g i))
+    (i : Fin n) : Encloses (Tensor.ofFn f)[i] (Tensor.ofFn g)[i] := by
+  simpa [GetElem.getElem] using h i
+
+/-- info: 'RunThePaper.Vectors.Encl.ofFn_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms ofFn_encloses
+
+theorem matrix_encloses {m n : Nat} {f : Fin m → Fin n → Encl} {g : Fin m → Fin n → ℝ}
+    (h : ∀ i j, Encloses (f i j) (g i j)) (i : Fin m) (j : Fin n) :
+    Encloses (Tensor.matrix f)[(i, j)] (Tensor.matrix g)[(i, j)] := by
+  simpa [GetElem.getElem, Tensor.matrix, Spec.get2, Spec.get_dim] using h i j
+
+/-- info: 'RunThePaper.Vectors.Encl.matrix_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms matrix_encloses
+
+/-- the bounds of an enclosure widened onto the dyadic grid of step `2 ^ -prec`, each at least one
+full step beyond the bound computed, so a suite's numbers are short and no width is zero -/
 def coarse (I : Itv) : Itv :=
-  ⟨((⌈I.lo * 2 ^ prec⌉ - 1 : ℤ) : ℚ) / 2 ^ prec,
-    ((⌊I.hi * 2 ^ prec⌋ + 1 : ℤ) : ℚ) / 2 ^ prec⟩
+  ⟨((⌊I.lo * 2 ^ prec⌋ - 1 : ℤ) : ℚ) / 2 ^ prec,
+    ((⌈I.hi * 2 ^ prec⌉ + 1 : ℤ) : ℚ) / 2 ^ prec⟩
+
+/-- each written bound lies at least one step `2 ^ -prec` outside the computed one -/
+theorem coarse_margin (I : Itv) :
+    (coarse I).lo + 1 / 2 ^ prec ≤ I.lo ∧ I.hi + 1 / 2 ^ prec ≤ (coarse I).hi := by
+  have hs : (0 : ℚ) < 2 ^ prec := by positivity
+  have hlo : I.lo - ((coarse I).lo + 1 / 2 ^ prec) =
+      (I.lo * 2 ^ prec - ⌊I.lo * 2 ^ prec⌋) / 2 ^ prec := by
+    rw [coarse]; field_simp; push_cast; ring
+  have hhi : (coarse I).hi - (I.hi + 1 / 2 ^ prec) =
+      (⌈I.hi * 2 ^ prec⌉ - I.hi * 2 ^ prec) / 2 ^ prec := by
+    rw [coarse]; field_simp; push_cast; ring
+  exact ⟨sub_nonneg.1 (hlo ▸ div_nonneg (by linarith [Int.floor_le (I.lo * 2 ^ prec)]) hs.le),
+    sub_nonneg.1 (hhi ▸ div_nonneg (by linarith [Int.le_ceil (I.hi * 2 ^ prec)]) hs.le)⟩
+
+/-- info: 'RunThePaper.Vectors.Encl.coarse_margin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms coarse_margin
 
 theorem coarse_contains {I : Itv} {x : ℝ} (h : I.ContainsReal some x) :
     (coarse I).ContainsReal some x := by
-  have hs : (0 : ℚ) < 2 ^ prec := by positivity
+  have hs : (0 : ℚ) < 1 / 2 ^ prec := by positivity
+  obtain ⟨hlo, hhi⟩ := coarse_margin I
   rw [containsReal_some_iff] at h ⊢
-  have hlo : (coarse I).lo ≤ I.lo := by
-    rw [coarse, div_le_iff₀ hs]
-    push_cast
-    linarith [Int.ceil_lt_add_one (I.lo * 2 ^ prec)]
-  have hhi : I.hi ≤ (coarse I).hi := by
-    rw [coarse, le_div_iff₀ hs]
-    push_cast
-    linarith [Int.lt_floor_add_one (I.hi * 2 ^ prec)]
-  exact ⟨le_trans (by exact_mod_cast hlo) h.1, le_trans h.2 (by exact_mod_cast hhi)⟩
+  exact ⟨le_trans (by exact_mod_cast (by linarith : (coarse I).lo ≤ I.lo)) h.1,
+    le_trans h.2 (by exact_mod_cast (by linarith : I.hi ≤ (coarse I).hi))⟩
 
 /-- info: 'RunThePaper.Vectors.Encl.coarse_contains' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms coarse_contains
@@ -291,11 +354,251 @@ theorem coarse_encloses {a : Encl} {x : ℝ} (ha : Encloses a x) : Encloses (a.m
 /-- info: 'RunThePaper.Vectors.Encl.coarse_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms coarse_encloses
 
+open GRPO
+
+theorem groupMean_encloses {g : Nat} {r : Tensor Encl [g]} {rR : Tensor ℝ [g]}
+    (h : ∀ i : Fin g, Encloses r[i] rR[i]) : Encloses (groupMean r) (groupMean rR) :=
+  div_encloses (sum_encloses h) (natCast_encloses g)
+
+/-- info: 'RunThePaper.Vectors.Encl.groupMean_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms groupMean_encloses
+
+theorem groupStd_encloses (sample : Bool) {g : Nat} {r : Tensor Encl [g]} {rR : Tensor ℝ [g]}
+    (h : ∀ i : Fin g, Encloses r[i] rR[i]) : Encloses (groupStd sample r) (groupStd sample rR) :=
+  have hd (i : Fin g) := sub_encloses (h i) (groupMean_encloses h)
+  sqrt_encloses (div_encloses (sum_encloses (ofFn_encloses fun i => mul_encloses (hd i) (hd i)))
+    (natCast_encloses _))
+
+/-- info: 'RunThePaper.Vectors.Encl.groupStd_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms groupStd_encloses
+
+theorem advantage_encloses (v : Variants) {g : Nat} {r : Tensor Encl [g]} {rR : Tensor ℝ [g]}
+    (h : ∀ i : Fin g, Encloses r[i] rR[i]) (i : Fin g) :
+    Encloses (advantage v r i) (advantage v rR i) :=
+  have hd := sub_encloses (h i) (groupMean_encloses h)
+  ite_encloses _ (div_encloses hd (groupStd_encloses _ h)) hd
+
+/-- info: 'RunThePaper.Vectors.Encl.advantage_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms advantage_encloses
+
+/-- the ratio, the clipped surrogate and the KL estimate of one token, at every variant -/
+theorem tokenTerm_encloses (v : Variants) {a b c d : Encl} {x y z w : ℝ} (ha : Encloses a x)
+    (hb : Encloses b y) (hc : Encloses c z) (hd : Encloses d w) :
+    Encloses (tokenTerm v a b c d) (tokenTerm v x y z w) := by
+  have hr : Encloses (ratio a b) (ratio x y) := exp_encloses (sub_encloses ha hb)
+  have hs : Encloses (surrogate v.clip (ratio a b) d) (surrogate v.clip (ratio x y) w) := by
+    unfold surrogate
+    rcases v.clip with _ | ε
+    · exact mul_encloses hr hd
+    · exact min_encloses (mul_encloses hr hd) (mul_encloses (min_encloses
+        (add_encloses one_encloses (ratCast_encloses ε))
+        (max_encloses (sub_encloses one_encloses (ratCast_encloses ε)) hr)) hd)
+  unfold tokenTerm
+  rcases v.kl with _ | β
+  · exact hs
+  · exact sub_encloses hs (mul_encloses (ratCast_encloses β)
+      (sub_encloses (sub_encloses (exp_encloses (sub_encloses hc ha)) (sub_encloses hc ha))
+        one_encloses))
+
+/-- info: 'RunThePaper.Vectors.Encl.tokenTerm_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms tokenTerm_encloses
+
+/-- the GRPO objective at every assignment: inputs whose entries enclose real inputs give a value
+that encloses the objective over the reals -/
+theorem grpoObjective_encloses (v : Variants) {g t : Nat}
+    {logp logpOld logpRef mask : Tensor Encl [g, t]} {reward : Tensor Encl [g]}
+    {logpR logpOldR logpRefR maskR : Tensor ℝ [g, t]} {rewardR : Tensor ℝ [g]}
+    (hp : ∀ (i : Fin g) (j : Fin t), Encloses logp[(i, j)] logpR[(i, j)])
+    (ho : ∀ (i : Fin g) (j : Fin t), Encloses logpOld[(i, j)] logpOldR[(i, j)])
+    (hf : ∀ (i : Fin g) (j : Fin t), Encloses logpRef[(i, j)] logpRefR[(i, j)])
+    (hr : ∀ i : Fin g, Encloses reward[i] rewardR[i])
+    (hm : ∀ (i : Fin g) (j : Fin t), Encloses mask[(i, j)] maskR[(i, j)]) :
+    Encloses (grpoObjective v logp logpOld logpRef reward mask).item
+      (grpoObjective v logpR logpOldR logpRefR rewardR maskR).item := by
+  unfold grpoObjective
+  rw [Tensor.item_scalar, Tensor.item_scalar]
+  refine div_encloses (sum_encloses (ofFn_encloses fun i => ?_)) (natCast_encloses g)
+  have hs := sum_encloses (ofFn_encloses fun j => mul_encloses (hm i j)
+    (tokenTerm_encloses v (hp i j) (ho i j) (hf i j) (advantage_encloses v hr i)))
+  exact ite_encloses _ (div_encloses hs (sum_encloses (ofFn_encloses (hm i)))) hs
+
+/-- info: 'RunThePaper.Vectors.Encl.grpoObjective_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms grpoObjective_encloses
+
+/-- what a tensor of the carrier claims about a tensor of reals: one shape, and every entry
+enclosing the entry in its place -/
+def DenseEncloses (a : Dense Encl) (x : Dense ℝ) : Prop :=
+  a.shape = x.shape ∧ List.Forall₂ Encloses a.data.toList x.data.toList
+
+theorem bind_ok {ε α β : Type} {m : Except ε α} {f : α → Except ε β} {b : β}
+    (h : m >>= f = .ok b) : ∃ a, m = .ok a ∧ f a = .ok b := by
+  cases m with
+  | error => cases h
+  | ok a => exact ⟨a, rfl, h⟩
+
+/-- info: 'RunThePaper.Vectors.Encl.bind_ok' does not depend on any axioms -/
+#guard_msgs in #print axioms bind_ok
+
+theorem mem_mapM {α β ε : Type} {f : α → Except ε β} {l : List α} {l' : List β}
+    (h : l.mapM f = .ok l') {b : β} (hb : b ∈ l') : ∃ a ∈ l, f a = .ok b := by
+  induction l generalizing l' with
+  | nil => cases h; cases hb
+  | cons a l ih =>
+    rw [List.mapM_cons] at h
+    obtain ⟨b', hb', h⟩ := bind_ok h
+    obtain ⟨l'', hl, h⟩ := bind_ok h
+    cases h
+    rcases List.mem_cons.1 hb with rfl | hb
+    · exact ⟨a, List.mem_cons_self, hb'⟩
+    · obtain ⟨a', ha, hf⟩ := ih hl hb
+      exact ⟨a', List.mem_cons_of_mem _ ha, hf⟩
+
+/-- info: 'RunThePaper.Vectors.Encl.mem_mapM' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms mem_mapM
+
+theorem mapM_id {l : List Encl} {l' : List Itv} (h : l.mapM id = some l') : l = l'.map some := by
+  induction l generalizing l' with
+  | nil => cases h; rfl
+  | cons a l ih =>
+    rcases a with _ | I
+    · simp at h
+    · rw [List.mapM_cons] at h
+      cases hl : l.mapM id with
+      | none => simp [hl] at h
+      | some k =>
+        simp [hl] at h
+        subst h
+        simp [ih hl]
+
+/-- info: 'RunThePaper.Vectors.Encl.mapM_id' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms mapM_id
+
+theorem lookup_encloses {a : List (String × Dense Encl)} {x : List (String × Dense ℝ)}
+    (h : List.Forall₂ (fun p q => p.1 = q.1 ∧ DenseEncloses p.2 q.2) a x) (n : String) :
+    Option.Rel DenseEncloses (a.lookup n) (x.lookup n) := by
+  induction h with
+  | nil => exact .none
+  | cons hpq _ ih =>
+    obtain ⟨hk, hd⟩ := hpq
+    simp only [List.lookup, hk]
+    split
+    · exact .some hd
+    · exact ih
+
+/-- info: 'RunThePaper.Vectors.Encl.lookup_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms lookup_encloses
+
+theorem shape_eq {a : List (String × Dense Encl)} {x : List (String × Dense ℝ)}
+    (h : List.Forall₂ (fun p q => p.1 = q.1 ∧ DenseEncloses p.2 q.2) a x) (n : String) :
+    (a.lookup n).map (·.shape) = (x.lookup n).map (·.shape) := by
+  have hl := lookup_encloses h n
+  revert hl
+  cases a.lookup n <;> cases x.lookup n <;> intro hl <;> cases hl
+  · rfl
+  · rename_i hd
+    simp [hd.1]
+
+/-- info: 'RunThePaper.Vectors.Encl.shape_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms shape_eq
+
+/-- an entry read past the end is the carrier's default, which claims nothing -/
+theorem getD_encloses {e : Array Encl} {y : Array ℝ} (h : List.Forall₂ Encloses e.toList y.toList)
+    (k : Nat) : Encloses (e.getD k default) (y.getD k default) := by
+  have hl : e.size = y.size := by simpa using h.length_eq
+  unfold Array.getD
+  by_cases hk : k < e.size
+  · simp only [hk, hl ▸ hk, dite_true]
+    simpa using (List.forall₂_iff_get.1 h).2 k (by simpa using hk) (by simpa [← hl] using hk)
+  · simp only [hk, dite_false]
+    trivial
+
+/-- info: 'RunThePaper.Vectors.Encl.getD_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms getD_encloses
+
+theorem entries_encloses {a : List (String × Dense Encl)} {x : List (String × Dense ℝ)}
+    (h : List.Forall₂ (fun p q => p.1 = q.1 ∧ DenseEncloses p.2 q.2) a x) (name : String)
+    (shape : List Nat) {e : Array Encl} (he : entries a name shape = .ok e) :
+    ∃ y, entries x name shape = .ok y ∧ List.Forall₂ Encloses e.toList y.toList := by
+  have hl := lookup_encloses h name
+  unfold entries at he ⊢
+  revert hl he
+  cases a.lookup name <;> cases x.lookup name <;> intro he hl <;> cases hl
+  · cases he
+  rename_i d y hd
+  obtain ⟨hs, hf⟩ := hd
+  have hn : d.data.size = y.data.size := by simpa using hf.length_eq
+  dsimp only at he ⊢
+  rw [← hs, ← hn]
+  split_ifs at he ⊢
+  cases he
+  exact ⟨_, rfl, hf⟩
+
+/-- info: 'RunThePaper.Vectors.Encl.entries_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms entries_encloses
+
+/-- the GRPO objective on one case, as the vectors evaluate it: where the enclosed evaluation
+returns, the evaluation over the reals returns too, and the one encloses the other -/
+theorem evalCase_encloses (opt : String → Option String) {a : List (String × Dense Encl)}
+    {x : List (String × Dense ℝ)}
+    (h : List.Forall₂ (fun p q => p.1 = q.1 ∧ DenseEncloses p.2 q.2) a x) {d : Dense Encl}
+    (hd : evalCase opt a = .ok d) : ∃ y, evalCase opt x = .ok y ∧ DenseEncloses d y := by
+  unfold evalCase at hd ⊢
+  rw [shape_eq h, shape_eq h] at hd
+  obtain ⟨v, hv, hd⟩ := bind_ok hd
+  rw [hv]
+  split at hd
+  · rename_i g hg
+    rw [hg]
+    split at hd
+    · rename_i t hl
+      rw [hl]
+      obtain ⟨p, hp, hd⟩ := bind_ok hd
+      obtain ⟨po, hpo, hd⟩ := bind_ok hd
+      obtain ⟨pr, hpr, hd⟩ := bind_ok hd
+      obtain ⟨r, hr, hd⟩ := bind_ok hd
+      obtain ⟨m, hm, hd⟩ := bind_ok hd
+      obtain ⟨p', hp', fp⟩ := entries_encloses h _ _ hp
+      obtain ⟨po', hpo', fpo⟩ := entries_encloses h _ _ hpo
+      obtain ⟨pr', hpr', ff⟩ := entries_encloses h _ _ hpr
+      obtain ⟨r', hr', fr⟩ := entries_encloses h _ _ hr
+      obtain ⟨m', hm', fm⟩ := entries_encloses h _ _ hm
+      simp only [bind, Except.bind, hp', hpo', hpr', hr', hm', pure, Except.pure] at hd ⊢
+      cases hd
+      refine ⟨_, rfl, rfl, ?_⟩
+      simp only [List.forall₂_cons, List.Forall₂.nil, and_true]
+      exact grpoObjective_encloses v (matrix_encloses fun _ _ => getD_encloses fp _)
+        (matrix_encloses fun _ _ => getD_encloses fpo _)
+        (matrix_encloses fun _ _ => getD_encloses ff _)
+        (ofFn_encloses fun _ => getD_encloses fr _) (matrix_encloses fun _ _ => getD_encloses fm _)
+    · cases hd
+  · cases hd
+
+/-- info: 'RunThePaper.Vectors.Encl.evalCase_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms evalCase_encloses
+
 end Encl
 
 /-- a case's inputs at the enclosure carrier, every entry one point -/
 def enclCase (c : Case) : List (String × Dense Encl) :=
   c.map fun (n, d) => (n, ⟨d.shape, d.data.map (fun q => some (point q))⟩)
+
+/-- a case's inputs over the reals, every entry the rational itself -/
+noncomputable def realCase (c : Case) : List (String × Dense ℝ) :=
+  c.map fun (n, d) => (n, ⟨d.shape, d.data.map (↑)⟩)
+
+/-- every entry of a case at the carrier encloses the same entry over the reals -/
+theorem enclCase_encloses (c : Case) :
+    List.Forall₂ (fun p q => p.1 = q.1 ∧ Encl.DenseEncloses p.2 q.2) (enclCase c) (realCase c) := by
+  induction c with
+  | nil => exact .nil
+  | cons p c ih =>
+    refine .cons ⟨rfl, rfl, ?_⟩ ih
+    simp only [Array.toList_map, List.forall₂_map_left_iff, List.forall₂_map_right_iff,
+      List.forall₂_same]
+    exact fun q _ => Encl.ratCast_encloses q
+
+/-- info: 'RunThePaper.Vectors.enclCase_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms enclCase_encloses
 
 /-- the suite the enclosed engine writes: every value an enclosure widened onto the grid. A failed
 evaluation refuses the suite, naming its case; a singular case whose value the definition does not
@@ -319,6 +622,68 @@ def enclosedSuite (i : Inputs) (assignment : List (String × String)) : Except S
     grid := i.grid.name
     singular := i.singular.map (·.1)
     seed := i.grid.seed }
+
+/-- what a suite writes, for a definition whose enclosed evaluation encloses its evaluation over
+the reals: every output of every case lies between its bounds, on the real inputs of its case -/
+theorem enclosedSuite_encloses {i : Inputs} {a : List (String × String)}
+    (he : ∀ c d, i.eval (List.lookup · a) (enclCase c) = .ok d →
+      ∃ x, i.eval (List.lookup · a) (realCase c) = .ok x ∧ Encl.DenseEncloses d x)
+    {s : Suite} (hs : enclosedSuite i a = .ok s) {r : Row} (hr : r ∈ s.cases)
+    {d : Dense (ℚ × ℚ)} (hd : r.out = some d) :
+    ∃ x, i.eval (List.lookup · a) (realCase r.inputs) = .ok x ∧ d.shape = x.shape ∧
+      List.Forall₂ (fun (b : ℚ × ℚ) (y : ℝ) => (b.1 : ℝ) ≤ y ∧ y ≤ b.2) d.data.toList
+        x.data.toList := by
+  unfold enclosedSuite at hs
+  obtain ⟨drawn, hdr, hs⟩ := Encl.bind_ok hs
+  obtain ⟨sing, hsg, hs⟩ := Encl.bind_ok hs
+  cases hs
+  rcases List.mem_append.1 hr with hr | hr
+  all_goals
+    first
+    | obtain ⟨⟨name, c⟩, -, hp⟩ := Encl.mem_mapM hdr hr
+    | obtain ⟨⟨name, c⟩, -, hp⟩ := Encl.mem_mapM hsg hr
+    obtain ⟨dE, hdE, hp⟩ := Encl.bind_ok hp
+    cases hev : i.eval (List.lookup · a) (enclCase c) with
+    | error => rw [hev] at hdE; cases hdE
+    | ok dE' =>
+      rw [hev] at hdE
+      cases hdE
+      obtain ⟨x, hx, hs, hf⟩ := he c dE hev
+      split at hp
+      · rename_i data hm
+        cases hp
+        cases hd
+        refine ⟨x, hx, hs, ?_⟩
+        rw [Array.mapM_eq_mapM_toList] at hm
+        cases hl : dE.data.toList.mapM id with
+        | none => simp [hl] at hm
+        | some l =>
+          simp only [hl, Option.map_eq_map, Option.map_some, Option.some.injEq] at hm
+          subst hm
+          rw [Encl.mapM_id hl, List.forall₂_map_left_iff] at hf
+          simp only [Array.toList_map, List.forall₂_map_left_iff]
+          refine hf.imp fun I y h => ?_
+          exact (containsReal_some_iff _ _).1 (Encl.coarse_contains h)
+      · split at hp
+        · cases hp; cases hd
+        · cases hp
+
+/-- info: 'RunThePaper.Vectors.enclosedSuite_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms enclosedSuite_encloses
+
+/-- the enclosure theorem for the GRPO objective: at every assignment, every output a suite of the
+GRPO vectors writes lies between its bounds around `grpoObjective` over the reals, evaluated on the
+case's inputs by the same `evalCase` the suite ran -/
+theorem grpoSuite_encloses {a : List (String × String)} {s : Suite}
+    (hs : enclosedSuite GRPO.vectors a = .ok s) {r : Row} (hr : r ∈ s.cases)
+    {d : Dense (ℚ × ℚ)} (hd : r.out = some d) :
+    ∃ x, GRPO.evalCase (List.lookup · a) (realCase r.inputs) = .ok x ∧ d.shape = x.shape ∧
+      List.Forall₂ (fun (b : ℚ × ℚ) (y : ℝ) => (b.1 : ℝ) ≤ y ∧ y ≤ b.2) d.data.toList
+        x.data.toList :=
+  enclosedSuite_encloses (fun c _ h => Encl.evalCase_encloses _ (enclCase_encloses c) h) hs hr hd
+
+/-- info: 'RunThePaper.Vectors.grpoSuite_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms grpoSuite_encloses
 
 /-- the greatest width of the enclosures a suite writes, and zero when it writes none -/
 def maxWidth (s : Suite) : ℚ :=

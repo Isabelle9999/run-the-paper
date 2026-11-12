@@ -180,13 +180,32 @@ def test_a_document_without_a_canonical_form_raises_no_binding_exception(tmp_pat
     put(folder, f"spec.{HEX}.json", {"versions": {"rtp": 1.5}})  # a float
     put(folder, f"vectors.{HEX}.json", {"cases": [2**53]})  # an integer outside the safe range
     put(folder, f"card.{HEX}.json", {"summary": "\ud800"})  # a lone surrogate
-    assert binding.gate(bundle.load(tmp_path, entry())) == []
+    assert binding.gate(bundle.load(tmp_path, entry())) == [
+        bundle.Finding(
+            "binding/latest",
+            f"artifacts/{folder.name}/latest.json",
+            "the folder names no latest document",
+        )
+    ]
     assert binding.gate(bundle.load(tmp_path / "elsewhere", entry())) == []  # no spec document
     odd: list[object] = [[], {"spec": 5}]  # a latest that is no object, and one naming no name
     for doc in odd:
         put(folder, "latest.json", doc)
         found = binding.gate(bundle.load(tmp_path, entry()))
         assert {f.code for f in found} == {"binding/content", "binding/latest"}
+
+
+def test_a_card_naming_a_foreign_spec_hash_beside_two_specs_raises_no_spec_hash_finding(
+    tmp_path: Path,
+) -> None:
+    """With two spec documents there is no one hash to bind to; the schema gate reports the pair."""
+    folder = copied(tmp_path)
+    name = spec_doc(folder)[0]
+    (folder / f"spec.{HEX}.json").write_bytes((folder / name).read_bytes())
+    write(folder, "card", card(H))
+    found = binding.gate(bundle.load(tmp_path, entry()))
+    assert "binding/spec-hash" not in {f.code for f in found}
+    assert "binding/content" in {f.code for f in found}  # the copy is not named by its hash
 
 
 TAMPERS: list[tuple[str, str, Edit]] = [
@@ -221,6 +240,7 @@ TAMPERS: list[tuple[str, str, Edit]] = [
     ("binding/latest", "latest names an unknown kind", relatest(lambda n: {"spec": n, "notes": n})),
     ("binding/latest", "latest names a card as the spec", miskind),
     ("binding/latest", "latest names itself", relatest(lambda _n: {"spec": bundle.LATEST})),
+    ("binding/latest", "no latest document", lambda f: (f / bundle.LATEST).unlink()),
     (
         "binding/review",
         "reviewed hash is not the spec hash",

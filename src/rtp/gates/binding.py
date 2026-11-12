@@ -60,6 +60,9 @@ def gate(b: bundle.Bundle) -> list[Finding]:
     of_spec = content(b.docs[specs[0]]) if len(specs) == 1 else None
     suites = {content(b.docs[n]) for n in b.docs if bundle.kind(n) == "vectors"}
     out: list[Finding] = []
+    if b.texts and bundle.LATEST not in b.texts:  # a client starts there
+        where = bundle.at(b, bundle.LATEST)
+        out.append(Finding("binding/latest", where, "the folder names no latest document"))
     for name in sorted(b.docs):
         doc, path, of = b.docs[name], bundle.at(b, name), bundle.kind(name)
         here = content(doc)

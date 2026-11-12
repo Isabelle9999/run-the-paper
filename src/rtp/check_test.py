@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from rtp import check, cli
-from rtp.gates import store
+from rtp.gates import provenance, store
 
 
 def test_run_returns_code_and_output() -> None:
@@ -1017,6 +1017,78 @@ def test_export_current_refuses_what_a_fresh_export_would_not_write(
     (art / "verdicts" / "gate.h.json").write_text("a run\n", encoding="utf-8")
     monkeypatch.setattr(cli, "export", fresh)
     assert check.export_current() is True  # a run's report under verdicts/ no export writes
+
+
+def test_export_current_refuses_a_stray_file_under_the_store(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Only the gate's own reports are exempt: a verdict or a note under verdicts/ is judged."""
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    (tmp_path / "specs.json").write_text(json.dumps([SPEC_ENTRY]), encoding="utf-8")
+    art = tmp_path / "artifacts" / "a"
+
+    def fresh(_ids: list[str]) -> int:
+        art.mkdir(parents=True, exist_ok=True)
+        (art / "spec.h.json").write_text("spec\n", encoding="utf-8")
+        (art / "latest.json").write_text('{"spec":"spec.h.json"}\n', encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(cli, "export", fresh)
+    fresh([])
+    (art / store.STORE).mkdir()
+    (art / store.STORE / "gate.h.json").write_text("a run\n", encoding="utf-8")
+    assert check.export_current() is True
+    for stray in ("notes.json", f"verdict.{'d' * 64}.json"):
+        (art / store.STORE / stray).write_text("{}\n", encoding="utf-8")
+        assert check.export_current() is False
+        out = capsys.readouterr().out
+        assert f"artifacts/a/{store.STORE}/{stray}: no spec exports it" in out
+        assert "gate.h.json" not in out
+        (art / store.STORE / stray).unlink()
+
+
+def manifest_without_floatlib(root: Path) -> None:
+    """A lean/ whose lake-manifest.json locks every pinned package but floatlib."""
+    (root / "lean").mkdir()
+    (root / "lean" / "lean-toolchain").write_text("leanprover/lean4:v9.9.9\n", encoding="utf-8")
+    packages = [{"name": "TorchLean", "rev": "t"}]
+    (root / "lean" / "lake-manifest.json").write_text(
+        json.dumps({"packages": packages}), encoding="utf-8"
+    )
+    (root / "pyproject.toml").write_text('[project]\nversion = "9.0.1"\n', encoding="utf-8")
+
+
+def test_a_missing_lean_pin_fails_the_gates_gate_without_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The provenance gate reads the pins; a package the manifest lacks fails the run, named."""
+    shutil.copytree(check.ROOT / "artifacts", tmp_path / "artifacts")
+    shutil.copy(check.ROOT / "specs.json", tmp_path / "specs.json")
+    manifest_without_floatlib(tmp_path)
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    monkeypatch.setattr(cli, "ROOT", tmp_path)
+    monkeypatch.setattr(provenance, "ROOT", tmp_path)
+    before = {p: p.read_bytes() for p in (tmp_path / "artifacts").rglob("*") if p.is_file()}
+    assert check.gates_current() is False
+    assert "gates: rtp gate did not run\n'floatlib'" in capsys.readouterr().out
+    after = {p: p.read_bytes() for p in (tmp_path / "artifacts").rglob("*") if p.is_file()}
+    assert after == before  # the stores are put back
+
+
+def test_a_missing_lean_pin_fails_the_export_gate_without_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest_without_floatlib(tmp_path)
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    (tmp_path / "artifacts").mkdir()
+
+    def reads_the_pins(_ids: list[str]) -> int:
+        provenance.pins(tmp_path)
+        return 0
+
+    monkeypatch.setattr(cli, "export", reads_the_pins)
+    assert check.export_current() is False
+    assert "export: rtp export did not run\n'floatlib'" in capsys.readouterr().out
 
 
 def test_the_gates_gate_runs_rtp_gate_on_every_spec_and_judges_the_committed_report(

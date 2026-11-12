@@ -555,7 +555,7 @@ def export_current() -> bool:
     folders = {p for p in art.rglob("*") if p.is_dir()}
     try:
         code = cli.export([])
-    except (OSError, ValueError, TypeError) as x:
+    except (OSError, ValueError, TypeError, KeyError) as x:
         print(f"export: rtp export did not run\n{x}")
         code = 1
     finally:
@@ -583,7 +583,11 @@ def export_current() -> bool:
     bad += [
         f"{p.relative_to(ROOT).as_posix()}: no spec exports it"
         for p in sorted(before.keys() - written)
-        if not (p.parent.name == store.STORE and p.parent.parent.parent == art)  # a run's report
+        if not (
+            p.parent.name == store.STORE
+            and p.parent.parent.parent == art
+            and p.name.startswith("gate.")
+        )  # a run's report
     ]
     for line in bad:
         print(line)
@@ -602,7 +606,7 @@ def gates_current() -> bool:
     folders = {p for p in art.rglob("*") if p.is_dir()}
     try:
         code = cli.gate([])
-    except (OSError, ValueError, TypeError) as x:
+    except (OSError, ValueError, TypeError, KeyError) as x:
         print(f"gates: rtp gate did not run\n{x}")
         code = 1
     finally:

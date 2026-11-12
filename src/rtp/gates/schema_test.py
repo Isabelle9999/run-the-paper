@@ -145,6 +145,7 @@ TAMPERS: list[tuple[str, str, Edit]] = [
     ("schema/invalid", "unreadable major", rewrite(lambda d: d.update(schemaVersion="2.0.0"))),
     ("schema/kind", "name without a kind", put("notes.json")),
     ("schema/kind", "name without a hash", put("spec.json")),
+    ("schema/kind", "name with a kind's name as its prefix", put(f"spec.{HEX}.json.json")),
     ("schema/missing", "no spec document", drop),
     ("schema/missing", "no spec folder", wipe),
     ("schema/missing", "a second spec document", twin),

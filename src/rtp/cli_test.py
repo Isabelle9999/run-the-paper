@@ -215,6 +215,33 @@ def test_exporting_a_spec_removes_the_suites_of_its_earlier_artifact(
     }
 
 
+def test_exporting_an_unchanged_spec_keeps_its_suites(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = project(tmp_path, monkeypatch, entry())
+    monkeypatch.setattr(cli, "lake", lake([]))
+    assert cli.export([]) == 0
+    h = hash.hash_of(spec())
+    lines = "".join(
+        json.dumps({**json.loads(line), "specHash": h}) + "\n"
+        for line in printed(("0", "1/2"), ("0", "3")).splitlines()
+    )
+    monkeypatch.setattr(cli, "lake", lake([], exe=(0, lines, "")))
+    assert cli.vectors([]) == 0
+    names = sorted(n for n, _ in written(lines))
+    first = written(lines)[0][0]
+    (out / "grpo" / "vectors.bad.json").write_text("not json\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "lake", lake([]))
+    assert cli.export([]) == 0  # the same spec hash: its suites stay, an unreadable one goes
+    assert sorted(p.name for p in (out / "grpo").glob("vectors.*.json")) == names
+    latest = json.loads((out / "grpo" / "latest.json").read_text())
+    assert latest == {"spec": f"spec.{h}.json", "vectors": first}
+    (out / "grpo" / "latest.json").write_text("not json\n", encoding="utf-8")
+    assert cli.export([]) == 0  # a latest.json with no reading names no suite
+    assert json.loads((out / "grpo" / "latest.json").read_text()) == {"spec": f"spec.{h}.json"}
+    assert sorted(p.name for p in (out / "grpo").glob("vectors.*.json")) == names
+
+
 def test_vectors_prints_the_maximal_width_of_every_suite(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

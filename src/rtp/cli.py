@@ -1,5 +1,6 @@
 """Command-line entry: `uv run rtp <command>`."""
 
+import json
 import subprocess
 import sys
 from fractions import Fraction
@@ -44,12 +45,21 @@ def lake(args: list[str]) -> tuple[int, str, str]:
     return p.returncode, p.stdout, p.stderr
 
 
+def binds(p: Path, h: str) -> bool:
+    """whether a suite on disk names spec hash `h`"""
+    try:
+        return migrate.load(p, contract.Vectors).specHash == h
+    except (ValueError, TypeError):
+        return False
+
+
 def export(ids: list[str]) -> int:
     """Export the named specs, or every spec, to `artifacts/<name>/spec.<hash>.json`.
 
     The module is built first, since the exporter imports its `.olean`; `latest.json` names the
-    new artifact, and the spec's earlier artifacts are removed. Unknown ids exit 2, a failed build
-    or export exits 1.
+    new artifact, and the spec's earlier artifacts are removed: every other spec document and every
+    suite that does not name the new hash. An unchanged spec keeps its suites, and `latest.json`
+    keeps the default suite it named. Unknown ids exit 2, a failed build or export exits 1.
     """
     entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
     unknown = sorted(set(ids) - {e.id for e in entries})
@@ -76,11 +86,26 @@ def export(ids: list[str]) -> int:
         folder = ROOT / "artifacts" / e.id.removeprefix("rtp:")
         folder.mkdir(parents=True, exist_ok=True)
         text = hash.canonical(spec.model_dump(mode="json")) + "\n"
-        for old in [*folder.glob("spec.*.json"), *folder.glob("vectors.*.json")]:
-            old.unlink()  # a new spec hash binds no earlier suite
+        for old in folder.glob("spec.*.json"):
+            if old.name != name:
+                old.unlink()
+        kept = []
+        for old in folder.glob("vectors.*.json"):
+            if binds(old, hash.hash_of(spec)):
+                kept.append(old.name)
+            else:
+                old.unlink()  # a new spec hash binds no earlier suite
         (folder / name).write_text(text, encoding="utf-8", newline="\n")
-        latest = hash.canonical({"spec": name}) + "\n"
-        (folder / "latest.json").write_text(latest, encoding="utf-8", newline="\n")
+        try:
+            before = json.loads((folder / "latest.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            before = None
+        latest = {"spec": name}
+        if isinstance(before, dict) and before.get("vectors") in kept:
+            latest["vectors"] = before["vectors"]  # the suite the unchanged spec still binds
+        (folder / "latest.json").write_text(
+            hash.canonical(latest) + "\n", encoding="utf-8", newline="\n"
+        )
         print(f"wrote artifacts/{folder.name}/{name}")
     return 0
 

@@ -38,6 +38,17 @@ reads differently from the default, so the deviation suite a mutant
 passes names the clauses it departs on. Naming the clause of a failure
 is left to conformance, which reads the graph. Conformance and cards come
 next.
+
+The client `rtp.vectors.check.run` judges one suite against one function
+and needs no Lean. The function takes one keyword argument per input port,
+as nested lists unless an adapter is given (`adapt=lambda r:
+numpy.asarray(r, dtype=float)`), and returns the output. `run` prints
+every case outside its enclosure and a summary line, and returns a report
+whose `code` is nonzero when a case is outside; raise it as the exit status:
+
+```powershell
+uv run python -c "from rtp.vectors.check import run; from m import fn; raise SystemExit(run('artifacts/grpo/vectors.<hash>.json', fn).code)"
+```
 `docs/ARCHITECTURE.md` describes the layers.
 
 ## Build and check

@@ -516,8 +516,23 @@ def lean_build() -> bool:
 
 
 def lean_check() -> bool:
-    """Replay every module, library and executables, through the kernel."""
-    return lean_build() and run(["lake", "env", "leanchecker", *ROOTS], LEAN)[0] == 0
+    """Replay every module, library and executables, through the kernel.
+
+    leanchecker replays each module in its own task, and each task loads that module's imports;
+    one worker thread replays one module at a time, so memory stays that of the largest module
+    instead of growing with the number of modules.
+    """
+    if not lean_build():
+        return False
+    was = os.environ.get("LEAN_NUM_THREADS")
+    os.environ["LEAN_NUM_THREADS"] = "1"  # one module at a time
+    try:
+        return run(["lake", "env", "leanchecker", *ROOTS], LEAN)[0] == 0
+    finally:
+        if was is None:
+            del os.environ["LEAN_NUM_THREADS"]
+        else:
+            os.environ["LEAN_NUM_THREADS"] = was
 
 
 def lean_axioms() -> bool:

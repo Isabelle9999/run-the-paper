@@ -651,6 +651,28 @@ def test_lean_check_replays_every_root_after_the_build(
     assert not any("leanchecker" in cmd for cmd in seen)
 
 
+@pytest.mark.parametrize("was", [None, "8"])
+def test_lean_check_replays_one_module_at_a_time(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, was: str | None
+) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)
+    if was is None:
+        monkeypatch.delenv("LEAN_NUM_THREADS", raising=False)
+    else:
+        monkeypatch.setenv("LEAN_NUM_THREADS", was)
+    threads: list[str | None] = []
+
+    def run(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
+        if "leanchecker" in cmd:
+            threads.append(os.environ.get("LEAN_NUM_THREADS"))
+        return 0, ""
+
+    monkeypatch.setattr(check, "run", run)
+    assert check.lean_check() is True
+    assert threads == ["1"]
+    assert os.environ.get("LEAN_NUM_THREADS") == was
+
+
 def test_lean_build_rejects_warnings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(check, "LEAN", tmp_path)
     monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (0, "x.lean:1:0: warning: unused\n"))

@@ -46,7 +46,7 @@ def keptKl (opt : String → Option String) : Except String GRPO.Variants := do
 
 /-- info: the reading of kl=none is not the value rtp_variant records for it -/
 #guard_msgs in
-#eval IO.println (match agrees (linked% GRPO.grpoObjective keptKl) paperReading with
+#eval IO.println (match agrees (linked% GRPO.grpoObjective keptKl grpo_sound) paperReading with
   | .ok () => "agrees"
   | .error e => e)
 

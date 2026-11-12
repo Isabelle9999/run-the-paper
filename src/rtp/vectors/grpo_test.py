@@ -3,12 +3,14 @@
 The reference computes the objective of `lean/RunThePaper/Spec/GRPO.lean` in plain Python over
 floats, at the assignment it is given, which defaults to the spec's default; each mutant is the
 reference held at one reading whatever the suite asks. The reference passes every suite; a mutant
-fails the suite whose reading it contradicts, naming the clauses, and passes the one it matches.
+fails the suite whose reading it contradicts and passes the one it matches, and a failing case
+names no clause. Two mutants misread the mask: one divides by the sequence length instead of the
+mask's sum, one ignores the mask; the partial-mask case fails both.
 """
 
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from fractions import Fraction
 from functools import partial
 from pathlib import Path
@@ -52,8 +54,10 @@ def reference(
     reward: list[Fraction],
     mask: Rows,
     at: Mapping[str, str] = DEFAULT,
+    tokens: bool = False,
 ) -> float:
-    """the objective of one group at an assignment, by variant name, over floats"""
+    """the objective of one group at an assignment, by variant name, over floats; `tokens`
+    divides by the sequence length instead of the mask's sum"""
     r = [float(x) for x in reward]
     g = len(r)
     m = sum(r) / g
@@ -74,8 +78,23 @@ def reference(
                 d = float(logpRef[i][j]) - float(logp[i][j])
                 term -= float(Fraction(at["kl"])) * (math.exp(d) - d - 1)
             s += float(k) * term
-        out += s / float(sum(mask[i])) if at["lengthNorm"] == "true" else s
+        length = float(len(mask[i]) if tokens else sum(mask[i]))
+        out += s / length if at["lengthNorm"] == "true" else s
     return out / g
+
+
+def unmasked(
+    *,
+    logp: Rows,
+    logpOld: Rows,
+    logpRef: Rows,
+    reward: list[Fraction],
+    mask: Rows,
+    at: Mapping[str, str] = DEFAULT,
+) -> float:
+    """the reference with every token counted, whatever the mask says"""
+    ones = [[Fraction(1)] * len(r) for r in mask]
+    return reference(logp=logp, logpOld=logpOld, logpRef=logpRef, reward=reward, mask=ones, at=at)
 
 
 def short(v: contract.Vectors) -> dict[str, str]:
@@ -129,16 +148,31 @@ def test_every_singular_case_without_a_value_is_counted_unjudged(
 def test_a_mutant_fails_the_suite_whose_reading_it_contradicts(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    every = [c for cs in CLAUSES.values() for c in cs]
     for how, (name, option) in MUTANTS.items():
         r = check.run(default(), partial(reference, at={**DEFAULT, name: option}))
         assert r.code == 1, how
-        bad = [j for j in r.cases if j.status == "outside"]
-        assert bad, how
-        for j in bad:  # the default deviates on nothing, so it names every variant's clauses
-            assert set(CLAUSES[name]) <= set(j.clauses)
-            assert sorted(j.clauses) == sorted(every)
-        assert f"clauses {' '.join(bad[0].clauses)}" in capsys.readouterr().out
+        assert [j for j in r.cases if j.status == "outside"], how
+        assert "clauses" not in capsys.readouterr().out  # the default deviates on nothing
+
+
+def test_a_mutant_of_the_mask_fails_on_the_partial_mask(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    mutants: dict[str, Callable[..., float]] = {
+        "length is t": partial(reference, tokens=True),
+        "mask ignored": unmasked,
+    }
+    for p, a in suites().items():
+        for how, fn in mutants.items():
+            r = check.run(p, partial(fn, at=a))
+            bad = [j.singular for j in r.cases if j.status == "outside"]
+            if how == "length is t" and a["lengthNorm"] == "false":
+                assert (r.code, bad) == (0, []), p.name  # no length to divide by
+                continue
+            assert r.code == 1, (how, p.name)
+            assert "partial mask" in bad, (how, p.name)
+            assert set(bad) <= {"partial mask", "zero mask"}, (how, p.name)
+    assert "case 8 partial mask: out: entry 0 is " in capsys.readouterr().out
 
 
 def test_a_mutant_passes_the_suite_whose_reading_it_matches() -> None:
@@ -147,17 +181,16 @@ def test_a_mutant_passes_the_suite_whose_reading_it_matches() -> None:
         assert r.code == 0, how
 
 
-def test_a_failing_case_names_the_clauses_of_its_suite_s_deviation(
+def test_the_summary_names_the_clauses_of_its_suite_s_deviation_once(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     for name, option in MUTANTS.values():
         r = check.run(at(name, option), reference)  # the default reading, against a deviation
-        bad = [j for j in r.cases if j.status == "outside"]
         assert r.code == 1
-        assert bad
-        assert all(j.clauses == CLAUSES[name] for j in bad), name
+        assert [j for j in r.cases if j.status == "outside"]
         out = capsys.readouterr().out
-        assert out.count(f"clauses {' '.join(CLAUSES[name])}\n") == len(bad)
+        assert out.count("clauses") == 1, name
+        assert out.endswith(f" deviates on clauses {' '.join(CLAUSES[name])}\n"), name
 
 
 def test_the_suites_are_the_default_assignment_and_each_single_variant_deviation() -> None:

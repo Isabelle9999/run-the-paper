@@ -86,7 +86,7 @@ def test_a_value_outside_the_enclosure_fails_with_its_case_and_width(
     r = check.run(written(tmp_path, suite(cases)), total)
     assert r.code == 1
     first = r.cases[0]
-    assert (first.status, first.width, first.clauses) == ("outside", Fraction(1, 4), [])
+    assert (first.status, first.width) == ("outside", Fraction(1, 4))
     assert first.reason == "loss: entry 0 is 1/2, outside [0, 1/4]"
     assert r.cases[1].status == "inside"
     assert "case 0: loss: entry 0 is 1/2, outside [0, 1/4]\n" in capsys.readouterr().out
@@ -149,20 +149,42 @@ def test_the_float_formats_feed_floats_and_compare_them_exactly(tmp_path: Path) 
     assert kinds == ["float"] * 6
 
 
+def leaves(rows: object) -> list[object]:
+    return [x for r in rows for x in leaves(r)] if isinstance(rows, list) else [rows]
+
+
 class Arr:
-    """what a thin adapter builds; `numpy.asarray` and `torch.tensor` stand here for this"""
+    """an array library's constructor: like `torch.tensor` it infers a dtype only from floats and
+    ints, and refuses a `Fraction`"""
 
     def __init__(self, rows: object) -> None:
+        bad = [x for x in leaves(rows) if type(x) not in (float, int)]
+        if bad:
+            raise TypeError(f"could not infer dtype of {type(bad[0]).__name__}")
         self.rows = rows
 
 
-def test_an_adapter_builds_the_arrays_the_function_takes(tmp_path: Path) -> None:
+def asarray(rows: object) -> object:
+    """`numpy.asarray(rows, dtype=float)`, as far as nested rows go: every entry read as a float"""
+    if isinstance(rows, list):
+        return [asarray(r) for r in rows]
+    assert isinstance(rows, Fraction | int | float)
+    return float(rows)
+
+
+def test_an_adapter_builds_the_arrays_the_function_takes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     def fed(logp: object) -> object:
         assert isinstance(logp, Arr)
         return total(logp.rows)
 
-    p = written(tmp_path, suite([row(["1/3", "1/6"], "1/2", "1/2")]))
-    assert check.run(p, fed, adapt=Arr).code == 0
+    p = written(tmp_path, suite([row(["1/4", "1/4"], "1/2", "1/2")]))
+    r = check.run(p, fed, adapt=Arr)  # an exact suite feeds fractions, which the library refuses
+    assert (r.code, r.cases[0].reason) == (1, "TypeError: could not infer dtype of Fraction")
+    assert "case 0: TypeError: could not infer dtype of Fraction\n" in capsys.readouterr().out
+    r = check.run(p, fed, adapt=lambda r: Arr(asarray(r)))  # the documented adapter
+    assert (r.code, r.cases[0].status) == (0, "inside")
 
 
 def test_the_inputs_arrive_as_nested_rows_in_row_major_order(tmp_path: Path) -> None:
@@ -243,32 +265,36 @@ def spec_beside(folder: Path) -> tuple[Path, str]:
     return p, h
 
 
-def test_a_failure_names_the_clauses_of_the_variants_the_assignment_deviates_on(
+def test_the_summary_names_the_clauses_of_the_variants_the_assignment_deviates_on(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _, h = spec_beside(tmp_path)
     cases = [row(["1/2"], "0", "1/4"), row(["1/2"], "0", "1")]
     off = suite(cases, specHash=h, assignment={"rtp:grpo:v:lengthNorm": "none"})
-    r = check.run(written(tmp_path, off), total)
-    assert r.code == 1
-    assert [j.clauses for j in r.cases] == [["rtp:grpo:c1"], []]  # a case inside names nothing
-    assert "clauses rtp:grpo:c1\n" in capsys.readouterr().out
+    p = written(tmp_path, off)
+    assert check.run(p, total).code == 1
+    out = capsys.readouterr().out
+    assert "case 0: loss: entry 0 is 1/2, outside [0, 1/4]\n" in out  # a case names no clause
+    assert out.endswith(
+        f"{p.name} lengthNorm=none certified judged 2 unjudged 0 outside 1 width 1"
+        " deviates on clauses rtp:grpo:c1\n"
+    )
+    assert check.run(p, gives(Fraction(1, 8))).code == 0  # a passing run names them too
+    assert capsys.readouterr().out.endswith(" deviates on clauses rtp:grpo:c1\n")
 
 
-def test_a_failing_case_of_the_default_suite_names_the_clauses_it_assigns(
+def test_the_default_suite_names_no_clause(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     at, h = spec_beside(tmp_path)
     cases = [row(["1/2"], "0", "1/4"), row(["1/2"], "0", "1")]
     paper = suite(cases, specHash=h, assignment={"rtp:grpo:v:lengthNorm": "token"})
-    r = check.run(written(tmp_path, paper), total, spec=at)
-    assert r.code == 1
-    assert [j.clauses for j in r.cases] == [["rtp:grpo:c1"], []]
-    assert "case 0: loss: entry 0 is 1/2, outside [0, 1/4] clauses rtp:grpo:c1\n" in (
-        capsys.readouterr().out
-    )
     none = suite(cases, specHash=h, assignment={})  # a suite that assigns no variant
-    assert [j.clauses for j in check.run(written(tmp_path, none), total, spec=at).cases] == [[], []]
+    for doc in (paper, none):
+        assert check.run(written(tmp_path, doc), total, spec=at).code == 1
+        out = capsys.readouterr().out
+        assert "case 0: loss: entry 0 is 1/2, outside [0, 1/4]\n" in out
+        assert "clauses" not in out
 
 
 def test_a_suite_with_no_expected_output_fails_the_run(
@@ -301,9 +327,9 @@ def test_a_suite_with_no_expected_output_fails_the_run(
 def test_a_failure_names_no_clause_without_a_spec_document(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    r = check.run(written(tmp_path, suite([row(["1/2"], "0", "1/4")])), total)
+    off = suite([row(["1/2"], "0", "1/4")], assignment={"rtp:grpo:v:lengthNorm": "none"})
+    r = check.run(written(tmp_path, off), total)
     assert r.code == 1
-    assert r.cases[0].clauses == []
     assert "clauses" not in capsys.readouterr().out
 
 

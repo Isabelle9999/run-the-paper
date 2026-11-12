@@ -4,9 +4,12 @@ The client reads the suite the file name hashes to, feeds every case's inputs to
 says per case whether what came back lies in the enclosure the suite holds and how wide that
 enclosure is. The comparison is exact: a rational of the suite and a float of the implementation
 both become a `Fraction`, so no bound is widened by the reading of it. A suite of format `exact`
-feeds rationals, `binary32` and `binary64` feed floats, and an adapter turns the nested rows into
-whatever the function takes (`numpy.asarray`, `torch.tensor`). A report is no verdict: it names no
-target and no tolerance, and a case outside its enclosure is a failing case, nothing more.
+feeds rationals as `Fraction` entries, `binary32` and `binary64` feed floats, and an adapter turns
+the nested rows into whatever the function takes. An array library takes no `Fraction` as a
+number, so an adapter for one reads each entry as a float first:
+`lambda r: numpy.asarray(r, dtype=float)`. A report is no verdict: it names no target and no
+tolerance, and a case outside its enclosure is a failing case, nothing more; it locates no clause,
+and the clauses the summary line names are the ones the suite's assignment deviates on.
 """
 
 import math
@@ -46,14 +49,13 @@ class Out(NamedTuple):
 
 
 class Judged(NamedTuple):
-    """one case of a run: which it is, how it came out, and what reads against the default"""
+    """one case of a run: which it is and how it came out"""
 
     case: int
     singular: str | None
     status: Status
     width: Fraction
     reason: str | None
-    clauses: list[str]
 
 
 class Report(NamedTuple):
@@ -185,12 +187,11 @@ def singular(v: contract.Vectors, i: int) -> str | None:
 def deviations(v: contract.Vectors, s: contract.Spec) -> list[str]:
     """The clauses of the variants this assignment reads against the spec's default.
 
-    The default assignment deviates on nothing, so a failure of it names the clauses of every
-    variant it assigns.
+    A property of the suite, not of a failing case: the default assignment deviates on nothing.
     """
     on = {x.id: x.default for x in s.variants if x.id in v.assignment}
     off = {i for i, d in on.items() if v.assignment[i] != d}
-    return [c.id for c in s.clauses if (off or set(on)) & set(c.variants)]
+    return [c.id for c in s.clauses if off & set(c.variants)]
 
 
 def reading(suite: Path, v: contract.Vectors, at: str | Path | None) -> contract.Spec | None:
@@ -231,9 +232,10 @@ def run(
     The function is called with one keyword argument per input port, through the adapter when the
     caller gave one, and gives one value per output port by name, or the value itself when the
     case has one output. A case the suite leaves without an expected output is counted unjudged.
-    Every failing case prints, with the clauses of the variants this assignment reads against the
-    spec's default when the spec document is there to read; the summary line prints after them,
-    and the code is nonzero when a case is outside or when no case has an output to judge.
+    Every failing case prints; the summary line prints after them, ending with the clauses of the
+    variants this assignment reads against the spec's default when the spec document is there to
+    read and the assignment deviates, and the code is nonzero when a case is outside or when no
+    case has an output to judge.
     """
     p = Path(path)
     v = load(p)
@@ -244,35 +246,29 @@ def run(
     for i, c in enumerate(v.cases):
         name = singular(v, i)
         if not c.outputs:
-            judged.append(Judged(i, name, "unjudged", Fraction(0), None, []))
+            judged.append(Judged(i, name, "unjudged", Fraction(0), None))
             continue
         got = attempt(c, fn, make, v.format)
         if isinstance(got, str):
-            judged.append(Judged(i, name, "outside", Fraction(0), got, clauses))
+            judged.append(Judged(i, name, "outside", Fraction(0), got))
             continue
         bad = [o for o in got if not o.inside]
         why = "; ".join(f"{o.name}: {o.reason}" for o in bad)
         judged.append(
-            Judged(
-                i,
-                name,
-                "outside" if bad else "inside",
-                max(o.width for o in got),
-                why or None,
-                clauses if bad else [],
-            )
+            Judged(i, name, "outside" if bad else "inside", max(o.width for o in got), why or None)
         )
     for j in judged:
         if j.status == "outside":
             at = f"case {j.case}" + (f" {j.singular}" if j.singular else "")
-            named_by = f" clauses {' '.join(j.clauses)}" if j.clauses else ""
-            say(f"{at}: {j.reason}{named_by}")
+            say(f"{at}: {j.reason}")
     outside = sum(1 for j in judged if j.status == "outside")
     unjudged = sum(1 for j in judged if j.status == "unjudged")
     pairs = ",".join(f"{i.rpartition(':')[2]}={o}" for i, o in v.assignment.items())
+    off = f" deviates on clauses {' '.join(clauses)}" if clauses else ""
     say(
         f"{p.name} {pairs} {contract.level(v)} judged {len(judged) - unjudged}"
         f" unjudged {unjudged} outside {outside} width {max((j.width for j in judged), default=0)}"
+        f"{off}"
     )
     if unjudged == len(judged):
         say("no case of this suite has an expected output")

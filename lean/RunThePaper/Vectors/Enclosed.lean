@@ -600,6 +600,14 @@ theorem enclCase_encloses (c : Case) :
 /-- info: 'RunThePaper.Vectors.enclCase_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms enclCase_encloses
 
+/-- what a linked definition proves of its inputs: at every assignment, where the enclosed
+evaluation of a case returns, the evaluation over the reals returns too, and the one encloses the
+other; the hypothesis of `enclosedSuite_encloses` at every assignment -/
+def Sound (i : Inputs) : Prop :=
+  ∀ (a : List (String × String)) (c : Case) (d : Dense Encl),
+    i.eval (List.lookup · a) (enclCase c) = .ok d →
+      ∃ x, i.eval (List.lookup · a) (realCase c) = .ok x ∧ Encl.DenseEncloses d x
+
 /-- the suite the enclosed engine writes: every value an enclosure widened onto the grid. A failed
 evaluation refuses the suite, naming its case; a singular case whose value the definition does not
 determine is the one case written with no output, and a drawn case without one refuses the suite -/
@@ -671,6 +679,14 @@ theorem enclosedSuite_encloses {i : Inputs} {a : List (String × String)}
 /-- info: 'RunThePaper.Vectors.enclosedSuite_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms enclosedSuite_encloses
 
+/-- the GRPO vectors are sound: the enclosed evaluation of every case encloses its evaluation over
+the reals -/
+theorem grpo_sound : Sound GRPO.vectors :=
+  fun _ c _ h => Encl.evalCase_encloses _ (enclCase_encloses c) h
+
+/-- info: 'RunThePaper.Vectors.grpo_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms grpo_sound
+
 /-- the enclosure theorem for the GRPO objective: at every assignment, every output a suite of the
 GRPO vectors writes lies between its bounds around `grpoObjective` over the reals, evaluated on the
 case's inputs by the same `evalCase` the suite ran -/
@@ -680,7 +696,7 @@ theorem grpoSuite_encloses {a : List (String × String)} {s : Suite}
     ∃ x, GRPO.evalCase (List.lookup · a) (realCase r.inputs) = .ok x ∧ d.shape = x.shape ∧
       List.Forall₂ (fun (b : ℚ × ℚ) (y : ℝ) => (b.1 : ℝ) ≤ y ∧ y ≤ b.2) d.data.toList
         x.data.toList :=
-  enclosedSuite_encloses (fun c _ h => Encl.evalCase_encloses _ (enclCase_encloses c) h) hs hr hd
+  enclosedSuite_encloses (grpo_sound a) hs hr hd
 
 /-- info: 'RunThePaper.Vectors.grpoSuite_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms grpoSuite_encloses

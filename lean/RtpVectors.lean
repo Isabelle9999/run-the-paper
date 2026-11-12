@@ -14,8 +14,10 @@ the ones the definitions declare and no module is read at run time.
 A suite is bound to the spec document `latest.json` names: the hash the document's file name says
 is checked against the digest of its text, and the variants and the signature's input ports the
 suite answers to are read out of that document, so a suite states what the exported spec says and
-not what the definition alone would say. The exact engine writes the suite when it determines
-every case, the enclosed engine otherwise; a case neither determines refuses the suite.
+not what the definition alone would say. The enclosed engine writes every suite, and a linked spec
+carries the proof that its enclosed evaluation encloses its evaluation over the reals, so
+`enclosedSuite_encloses` covers every bound it writes; the exact engine has no suite-level theorem
+and writes none. A drawn case the engine does not determine refuses the suite.
 
 A linked spec is read out of its definition's records when this file is built: the inputs are the
 constant `rtp_vectors_inputs` names, and every option `rtp_variant` records comes with a check that
@@ -37,13 +39,16 @@ structure Linked where
   /-- per variant and option as the artifact spells it, whether the reading of an assignment
   gives the field the value `rtp_variant` records for that option -/
   options : List (String × String × ((String → Option String) → Except String Bool))
+  /-- the enclosed evaluation of the inputs encloses their evaluation over the reals -/
+  sound : Sound inputs
 
-/-- `linked% decl reading`: the spec of a definition, with the reading the inputs evaluate at -/
-syntax (name := linkedTerm) "linked% " ident ident : term
+/-- `linked% decl reading sound`: the spec of a definition, with the reading the inputs evaluate
+at and the proof that their enclosed evaluation is sound -/
+syntax (name := linkedTerm) "linked% " ident ident ident : term
 
 /-- elaborate `linked%` from the records of the definition -/
 @[term_elab linkedTerm] def elabLinked : Term.TermElab
-  | `(linked% $d $r), _ => do
+  | `(linked% $d $r $p), _ => do
     let decl ← realizeGlobalConstNoOverloadWithInfo d
     let es := declared (← getEnv) decl
     let some n := es.findSome? (fun | .inputs n => some n | _ => none)
@@ -67,12 +72,16 @@ syntax (name := linkedTerm) "linked% " ident ident : term
         options := options.push
           (← mkAppM ``Prod.mk #[mkStrLit v.name, ← mkAppM ``Prod.mk #[mkStrLit (← encode t o), chk]])
     let ty ← Term.elabType (← `(String × String × ((String → Option String) → Except String Bool)))
-    return mkApp4 (mkConst ``Linked.mk) (toExpr decl) (toExpr n) (mkConst n)
-      (← mkListLit ty options.toList)
+    let want := mkApp (mkConst ``Sound) (mkConst n)
+    let sound ← instantiateMVars (← Term.elabTermEnsuringType p want <*
+      Term.synthesizeSyntheticMVarsNoPostponing)
+    return mkApp5 (mkConst ``Linked.mk) (toExpr decl) (toExpr n) (mkConst n)
+      (← mkListLit ty options.toList) sound
   | _, _ => throwUnsupportedSyntax
 
 /-- the specs this executable links, by spec id -/
-def registry : List (String × Linked) := [("rtp:grpo", linked% GRPO.grpoObjective GRPO.reading)]
+def registry : List (String × Linked) :=
+  [("rtp:grpo", linked% GRPO.grpoObjective GRPO.reading grpo_sound)]
 
 /-- refuse a reading that gives some recorded option another value: each option is read at the
 assignment `base` with that variant at that option -/
@@ -141,14 +150,12 @@ def deviations (vs : List Var) : Except String (List Choice) := do
     (v.options.filter (· != d)).map fun o =>
       base.map fun (w, old) => (w, if w.id == v.id then o else old)
 
-/-- the suite of one assignment: the exact engine's when it determines every case, the enclosed
-engine's otherwise, the assignment written by variant id as the contract keys it -/
+/-- the suite of one assignment, the enclosed engine's, which the linked spec's `sound` covers;
+the assignment written by variant id as the contract keys it -/
 def suite (i : Inputs) (c : Choice) : Except String Suite := do
   let names := c.map fun (v, o) => (v.name, o)
-  let s ← match exactSuite i names with
-    | .ok s => pure s
-    | .error _ => (enclosedSuite i names).mapError fun e =>
-      s!"the suite {",".intercalate (names.map fun (n, o) => s!"{n}={o}")}: {e}"
+  let s ← (enclosedSuite i names).mapError fun e =>
+    s!"the suite {",".intercalate (names.map fun (n, o) => s!"{n}={o}")}: {e}"
   return { s with assignment := c.map fun (v, o) => (v.id, o) }
 
 /-- every case of a suite names the signature's input ports, each of them once -/

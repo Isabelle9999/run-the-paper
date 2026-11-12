@@ -76,7 +76,11 @@ document per line. A suite is bound to the spec document `latest.json`
 names: the executable checks the hash the document's file name says against
 the digest of its text, takes the variants and their defaults and the
 signature's input ports from that document, and refuses a case that does
-not name those ports. `uv run rtp vectors [<id>]` loads every line through
+not name those ports. Every suite it prints is the enclosed engine's: a
+linked spec carries `Sound`, the proof that its enclosed evaluation encloses
+its evaluation over the reals, so `enclosedSuite_encloses` covers every
+bound, and the exact engine, which has no theorem over a whole suite, writes
+no committed suite. `uv run rtp vectors [<id>]` loads every line through
 its model, writes each as `artifacts/<name>/vectors.<hash>.json` with the
 spec's earlier suites removed, names the default assignment's suite in
 `latest.json`, and prints each suite's assignment, engine, number of cases

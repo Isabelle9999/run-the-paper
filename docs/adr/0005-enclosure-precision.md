@@ -73,7 +73,12 @@ grid, at least one full step beyond the bound it computed.
   undetermined; the enclosed engine's answer only on separated bounds, so two
   overlapping enclosures compare false whichever way the real values do. The
   branch taken there is the carrier's and not the method's, and no theorem of
-  either engine covers it.
+  either engine covers it. The executable enforces what it can: a spec is
+  linked only with a proof of `Sound` for its inputs, the hypothesis of
+  `enclosedSuite_encloses` at every assignment, which such a branch makes
+  unprovable where it is wrong; and every committed suite is the enclosed
+  engine's, since the exact engine has per-operation theorems and none over a
+  whole suite.
 
 ## Consequences
 

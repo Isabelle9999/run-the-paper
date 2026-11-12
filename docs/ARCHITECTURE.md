@@ -46,7 +46,10 @@ property names is followed by `#guard_msgs in #print axioms`.
 `lake exe rtp_export <id>`, loads the JSON through `migrate.load` into the
 `Spec` model, and writes its canonical form to
 `artifacts/<name>/spec.<hash>.json`, with `latest.json` naming it and the
-spec's earlier artifact removed. The
+spec's earlier artifact removed. The spec's `lean.source` is the SHA-256 of
+the module's text, so an edit to the module, a definition's body included,
+changes the spec's hash, and the export removes the suites of the earlier
+text; code of the tensor library and FloatLib is pinned by `versions`. The
 executable imports the module rather than linking it, so it links neither
 the tensor library nor its native code.
 

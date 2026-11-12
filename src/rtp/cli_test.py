@@ -242,6 +242,29 @@ def test_exporting_an_unchanged_spec_keeps_its_suites(
     assert sorted(p.name for p in (out / "grpo").glob("vectors.*.json")) == names
 
 
+def test_exporting_an_edited_module_removes_the_suites_of_the_earlier_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = project(tmp_path, monkeypatch, entry())
+    s = spec()
+    s.lean.source = "a" * 64
+    monkeypatch.setattr(cli, "lake", lake([], exe=(0, s.model_dump_json() + "\n", "")))
+    assert cli.export([]) == 0
+    h = hash.hash_of(s)
+    line = json.dumps({**json.loads(printed(("0", "1/2"))), "specHash": h}) + "\n"
+    monkeypatch.setattr(cli, "lake", lake([], exe=(0, line, "")))
+    assert cli.vectors([]) == 0
+    assert len(list((out / "grpo").glob("vectors.*.json"))) == 1
+    s.lean.source = "b" * 64  # the same records, another module text
+    assert hash.hash_of(s) != h
+    monkeypatch.setattr(cli, "lake", lake([], exe=(0, s.model_dump_json() + "\n", "")))
+    assert cli.export([]) == 0
+    assert list((out / "grpo").glob("vectors.*.json")) == []
+    assert json.loads((out / "grpo" / "latest.json").read_text()) == {
+        "spec": f"spec.{hash.hash_of(s)}.json"
+    }
+
+
 def test_vectors_prints_the_maximal_width_of_every_suite(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

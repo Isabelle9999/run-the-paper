@@ -21,8 +21,10 @@ of its module the definition uses. A proved or refuted property
 names a theorem whose statement mentions one of those, a refuted one a negation; a stated property
 gives its statement, a proposition that does. The artifact's statement is the proposition as Lean
 prints it, for a refuted property the one its theorem negates. The inputs of a definition's vectors
-are a safe definition of its module whose type is `RunThePaper.Vectors.Inputs`, declared once; the
-exporter skips the record, as the spec's artifact holds no inputs.
+are a safe definition of its module whose type is `RunThePaper.Vectors.Inputs` and whose value
+uses the definition, directly or through definitions of the module, declared once; that it uses
+it is all the record checks, not that it evaluates nothing else. The exporter skips the record, as
+the spec's artifact holds no inputs.
 `#rtp_entries` prints a declaration's records as the exporter writes them, with
 `rtp:<declaration>` for the spec id, so a check module can pin them under `#guard_msgs`.
 
@@ -265,6 +267,7 @@ def check (decl : Name) (before : Array Entry) : Entry → MetaM Unit
       throwError "{n} is not declared in the module of {decl}"
     unless i.type.getAppFn.isConstOf inputsName do
       throwError "{n} is not a value of {inputsName}"
+    unless (← parts n).contains decl do throwError "{n} does not evaluate {decl}"
   | .clause r => do
     for v in r.variants do
       unless (variantNames before).contains v do throwError "variant {v} of {decl} is not declared"

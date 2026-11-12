@@ -430,49 +430,6 @@ enclosing the entry in its place -/
 def DenseEncloses (a : Dense Encl) (x : Dense ℝ) : Prop :=
   a.shape = x.shape ∧ List.Forall₂ Encloses a.data.toList x.data.toList
 
-theorem bind_ok {ε α β : Type} {m : Except ε α} {f : α → Except ε β} {b : β}
-    (h : m >>= f = .ok b) : ∃ a, m = .ok a ∧ f a = .ok b := by
-  cases m with
-  | error => cases h
-  | ok a => exact ⟨a, rfl, h⟩
-
-/-- info: 'RunThePaper.Vectors.Encl.bind_ok' does not depend on any axioms -/
-#guard_msgs in #print axioms bind_ok
-
-theorem mem_mapM {α β ε : Type} {f : α → Except ε β} {l : List α} {l' : List β}
-    (h : l.mapM f = .ok l') {b : β} (hb : b ∈ l') : ∃ a ∈ l, f a = .ok b := by
-  induction l generalizing l' with
-  | nil => cases h; cases hb
-  | cons a l ih =>
-    rw [List.mapM_cons] at h
-    obtain ⟨b', hb', h⟩ := bind_ok h
-    obtain ⟨l'', hl, h⟩ := bind_ok h
-    cases h
-    rcases List.mem_cons.1 hb with rfl | hb
-    · exact ⟨a, List.mem_cons_self, hb'⟩
-    · obtain ⟨a', ha, hf⟩ := ih hl hb
-      exact ⟨a', List.mem_cons_of_mem _ ha, hf⟩
-
-/-- info: 'RunThePaper.Vectors.Encl.mem_mapM' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms mem_mapM
-
-theorem mapM_id {l : List Encl} {l' : List Itv} (h : l.mapM id = some l') : l = l'.map some := by
-  induction l generalizing l' with
-  | nil => cases h; rfl
-  | cons a l ih =>
-    rcases a with _ | I
-    · simp at h
-    · rw [List.mapM_cons] at h
-      cases hl : l.mapM id with
-      | none => simp [hl] at h
-      | some k =>
-        simp [hl] at h
-        subst h
-        simp [ih hl]
-
-/-- info: 'RunThePaper.Vectors.Encl.mapM_id' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms mapM_id
-
 theorem lookup_encloses {a : List (String × Dense Encl)} {x : List (String × Dense ℝ)}
     (h : List.Forall₂ (fun p q => p.1 = q.1 ∧ DenseEncloses p.2 q.2) a x) (n : String) :
     Option.Rel DenseEncloses (a.lookup n) (x.lookup n) := by
@@ -582,10 +539,6 @@ end Encl
 def enclCase (c : Case) : List (String × Dense Encl) :=
   c.map fun (n, d) => (n, ⟨d.shape, d.data.map (fun q => some (point q))⟩)
 
-/-- a case's inputs over the reals, every entry the rational itself -/
-noncomputable def realCase (c : Case) : List (String × Dense ℝ) :=
-  c.map fun (n, d) => (n, ⟨d.shape, d.data.map (↑)⟩)
-
 /-- every entry of a case at the carrier encloses the same entry over the reals -/
 theorem enclCase_encloses (c : Case) :
     List.Forall₂ (fun p q => p.1 = q.1 ∧ Encl.DenseEncloses p.2 q.2) (enclCase c) (realCase c) := by
@@ -642,15 +595,15 @@ theorem enclosedSuite_encloses {i : Inputs} {a : List (String × String)}
       List.Forall₂ (fun (b : ℚ × ℚ) (y : ℝ) => (b.1 : ℝ) ≤ y ∧ y ≤ b.2) d.data.toList
         x.data.toList := by
   unfold enclosedSuite at hs
-  obtain ⟨drawn, hdr, hs⟩ := Encl.bind_ok hs
-  obtain ⟨sing, hsg, hs⟩ := Encl.bind_ok hs
+  obtain ⟨drawn, hdr, hs⟩ := bind_ok hs
+  obtain ⟨sing, hsg, hs⟩ := bind_ok hs
   cases hs
   rcases List.mem_append.1 hr with hr | hr
   all_goals
     first
-    | obtain ⟨⟨name, c⟩, -, hp⟩ := Encl.mem_mapM hdr hr
-    | obtain ⟨⟨name, c⟩, -, hp⟩ := Encl.mem_mapM hsg hr
-    obtain ⟨dE, hdE, hp⟩ := Encl.bind_ok hp
+    | obtain ⟨⟨name, c⟩, -, hp⟩ := mem_mapM hdr hr
+    | obtain ⟨⟨name, c⟩, -, hp⟩ := mem_mapM hsg hr
+    obtain ⟨dE, hdE, hp⟩ := bind_ok hp
     cases hev : i.eval (List.lookup · a) (enclCase c) with
     | error => rw [hev] at hdE; cases hdE
     | ok dE' =>
@@ -668,7 +621,7 @@ theorem enclosedSuite_encloses {i : Inputs} {a : List (String × String)}
         | some l =>
           simp only [hl, Option.map_eq_map, Option.map_some, Option.some.injEq] at hm
           subst hm
-          rw [Encl.mapM_id hl, List.forall₂_map_left_iff] at hf
+          rw [mapM_id hl, List.forall₂_map_left_iff] at hf
           simp only [Array.toList_map, List.forall₂_map_left_iff]
           refine hf.imp fun I y h => ?_
           exact (containsReal_some_iff _ _).1 (Encl.coarse_contains h)

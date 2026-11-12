@@ -31,7 +31,13 @@ as rationals and its output as an enclosure, bound to the hash of the spec
 document the suite was made from, with `latest.json` naming the default
 assignment's suite. GRPO's six suites are committed under `artifacts/grpo/`,
 and a reference implementation in plain Python lies inside every judged
-case of each of them. Conformance and cards come next.
+case of each of them. A failing default suite names no clause, since
+outputs alone do not say which clause an implementation reads otherwise;
+each deviation suite's summary line names the clauses its assignment
+reads differently from the default, so the deviation suite a mutant
+passes names the clauses it departs on. Naming the clause of a failure
+is left to conformance, which reads the graph. Conformance and cards come
+next.
 `docs/ARCHITECTURE.md` describes the layers.
 
 ## Build and check

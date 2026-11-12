@@ -1,3 +1,4 @@
+import NN.Spec.Core.Context.Real
 import RunThePaper.Vectors.Grid
 
 /-!
@@ -8,7 +9,9 @@ where it determines none: a transcendental and a division by zero leave nothing,
 that uses one has no exact suite rather than a widened one. `Encloses` is the relational
 specification the carrier answers to, with one theorem per operation beside it: a determined value
 claims that the real value is that rational, an undetermined one claims nothing, and every
-operation the suites use respects the claim.
+operation the suites use respects the claim. `exactSuite_encloses` lifts the claim to a suite: where
+a definition's exact evaluation encloses its evaluation over the reals, every output a suite writes
+is the real value on its case.
 
 The carrier has the shape of the rational backend the tensor library scopes
 (`NN/Spec/Core/Context/Rational.lean`), with the one difference that matters: where that backend
@@ -234,5 +237,97 @@ def exactSuite (i : Inputs) (assignment : List (String × String)) : Except Stri
     grid := i.grid.name
     singular := i.singular.map (·.1)
     seed := i.grid.seed }
+
+/-- a case's inputs over the reals, every entry the rational itself -/
+noncomputable def realCase (c : Case) : List (String × Dense ℝ) :=
+  c.map fun (n, d) => (n, ⟨d.shape, d.data.map (↑)⟩)
+
+theorem bind_ok {ε α β : Type} {m : Except ε α} {f : α → Except ε β} {b : β}
+    (h : m >>= f = .ok b) : ∃ a, m = .ok a ∧ f a = .ok b := by
+  cases m with
+  | error => cases h
+  | ok a => exact ⟨a, rfl, h⟩
+
+/-- info: 'RunThePaper.Vectors.bind_ok' does not depend on any axioms -/
+#guard_msgs in #print axioms bind_ok
+
+theorem mem_mapM {α β ε : Type} {f : α → Except ε β} {l : List α} {l' : List β}
+    (h : l.mapM f = .ok l') {b : β} (hb : b ∈ l') : ∃ a ∈ l, f a = .ok b := by
+  induction l generalizing l' with
+  | nil => cases h; cases hb
+  | cons a l ih =>
+    rw [List.mapM_cons] at h
+    obtain ⟨b', hb', h⟩ := bind_ok h
+    obtain ⟨l'', hl, h⟩ := bind_ok h
+    cases h
+    rcases List.mem_cons.1 hb with rfl | hb
+    · exact ⟨a, List.mem_cons_self, hb'⟩
+    · obtain ⟨a', ha, hf⟩ := ih hl hb
+      exact ⟨a', List.mem_cons_of_mem _ ha, hf⟩
+
+/-- info: 'RunThePaper.Vectors.mem_mapM' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms mem_mapM
+
+theorem mapM_id {β : Type} {l : List (Option β)} {l' : List β} (h : l.mapM id = some l') :
+    l = l'.map some := by
+  induction l generalizing l' with
+  | nil => cases h; rfl
+  | cons a l ih =>
+    rcases a with _ | I
+    · simp at h
+    · rw [List.mapM_cons] at h
+      cases hl : l.mapM id with
+      | none => simp [hl] at h
+      | some k =>
+        simp [hl] at h
+        subst h
+        simp [ih hl]
+
+/-- info: 'RunThePaper.Vectors.mapM_id' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms mapM_id
+
+/-- what a suite of the exact engine writes, for a definition whose exact evaluation encloses its
+evaluation over the reals: every output of every case is the real value, its two bounds the one
+rational, on the real inputs of its case -/
+theorem exactSuite_encloses {i : Inputs} {a : List (String × String)}
+    (he : ∀ c d, i.eval (List.lookup · a) (exactCase c) = .ok d →
+      ∃ x, i.eval (List.lookup · a) (realCase c) = .ok x ∧ d.shape = x.shape ∧
+        List.Forall₂ Exact.Encloses d.data.toList x.data.toList)
+    {s : Suite} (hs : exactSuite i a = .ok s) {r : Row} (hr : r ∈ s.cases)
+    {d : Dense (ℚ × ℚ)} (hd : r.out = some d) :
+    ∃ x, i.eval (List.lookup · a) (realCase r.inputs) = .ok x ∧ d.shape = x.shape ∧
+      List.Forall₂ (fun (b : ℚ × ℚ) (y : ℝ) => (b.1 : ℝ) ≤ y ∧ y ≤ b.2) d.data.toList
+        x.data.toList := by
+  unfold exactSuite at hs
+  obtain ⟨rows, hrows, hs⟩ := bind_ok hs
+  cases hs
+  obtain ⟨⟨name, c⟩, -, hp⟩ := mem_mapM hrows hr
+  obtain ⟨dE, hdE, hp⟩ := bind_ok hp
+  cases hev : i.eval (List.lookup · a) (exactCase c) with
+  | error => rw [hev] at hdE; cases hdE
+  | ok dE' =>
+    rw [hev] at hdE
+    cases hdE
+    obtain ⟨x, hx, hs, hf⟩ := he c dE hev
+    split at hp
+    · rename_i data hm
+      cases hp
+      cases hd
+      refine ⟨x, hx, hs, ?_⟩
+      rw [Array.mapM_eq_mapM_toList] at hm
+      cases hl : dE.data.toList.mapM id with
+      | none => simp [hl] at hm
+      | some l =>
+        simp only [hl, Option.map_eq_map, Option.map_some, Option.some.injEq] at hm
+        subst hm
+        rw [mapM_id hl, List.forall₂_map_left_iff] at hf
+        simp only [Array.toList_map, List.forall₂_map_left_iff]
+        refine hf.imp fun q y h => ?_
+        have h : y = (q : ℝ) := h
+        exact ⟨h.ge, h.le⟩
+    · cases hp
+
+/-- info: 'RunThePaper.Vectors.exactSuite_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms exactSuite_encloses
 
 end RunThePaper.Vectors

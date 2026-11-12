@@ -15,15 +15,76 @@ A suite is bound to the spec document `latest.json` names: the hash the document
 is checked against the digest of its text, and the variants and the signature's input ports the
 suite answers to are read out of that document, so a suite states what the exported spec says and
 not what the definition alone would say. The exact engine writes the suite when it determines
-every case, the enclosed engine otherwise.
+every case, the enclosed engine otherwise; a case neither determines refuses the suite.
+
+A linked spec is read out of its definition's records when this file is built: the inputs are the
+constant `rtp_vectors_inputs` names, and every option `rtp_variant` records comes with a check that
+the spec's reading of the option's spelling gives that option's value, run before a suite is made.
 -/
 
-open Lean RunThePaper.Artifact
+open Lean Elab Meta RunThePaper.Artifact
 
 namespace RunThePaper.Vectors
 
-/-- the inputs a spec declares for its vectors, by spec id -/
-def registry : List (String × Inputs) := [("rtp:grpo", GRPO.vectors)]
+/-- a spec as this executable links it, read out of its definition's records -/
+structure Linked where
+  /-- the definition -/
+  decl : Name
+  /-- the constant `rtp_vectors_inputs` names -/
+  inputsName : Name
+  /-- that constant's value -/
+  inputs : Inputs
+  /-- per variant and option as the artifact spells it, whether the reading of an assignment
+  gives the field the value `rtp_variant` records for that option -/
+  options : List (String × String × ((String → Option String) → Except String Bool))
+
+/-- `linked% decl reading`: the spec of a definition, with the reading the inputs evaluate at -/
+syntax (name := linkedTerm) "linked% " ident ident : term
+
+/-- elaborate `linked%` from the records of the definition -/
+@[term_elab linkedTerm] def elabLinked : Term.TermElab
+  | `(linked% $d $r), _ => do
+    let decl ← realizeGlobalConstNoOverloadWithInfo d
+    let es := declared (← getEnv) decl
+    let some n := es.findSome? (fun | .inputs n => some n | _ => none)
+      | throwErrorAt d "{decl} has no rtp_vectors_inputs"
+    let some s := (← signature decl).2 | throwErrorAt d "{decl} has no structure of variants"
+    let optTy := mkApp (mkConst ``Option [0]) (mkConst ``String)
+    let fn ← mkArrow (← mkArrow (mkConst ``String) optTy)
+      (mkApp2 (mkConst ``Except [0, 0]) (mkConst ``String) (mkConst s))
+    let reading ← instantiateMVars (← Term.elabTermEnsuringType r fn <*
+      Term.synthesizeSyntheticMVarsNoPostponing)
+    let fs ← fields decl
+    let mut options := #[]
+    for e in es do
+      let .variant v := e | continue
+      let some (f, t) := fs.find? (·.1.toString == v.name) | throwErrorAt d "{v.name} is not a field"
+      for o in v.options do
+        let ok ← withLocalDeclD `x (mkConst s) fun x => do
+          mkLambdaFVars #[x] (← mkDecide (← mkEq (← mkProjection x f) o))
+        let chk ← withLocalDeclD `opt (← mkArrow (mkConst ``String) optTy) fun opt => do
+          mkLambdaFVars #[opt] (← mkAppM ``Except.map #[ok, mkApp reading opt])
+        options := options.push
+          (← mkAppM ``Prod.mk #[mkStrLit v.name, ← mkAppM ``Prod.mk #[mkStrLit (← encode t o), chk]])
+    let ty ← Term.elabType (← `(String × String × ((String → Option String) → Except String Bool)))
+    return mkApp4 (mkConst ``Linked.mk) (toExpr decl) (toExpr n) (mkConst n)
+      (← mkListLit ty options.toList)
+  | _, _ => throwUnsupportedSyntax
+
+/-- the specs this executable links, by spec id -/
+def registry : List (String × Linked) := [("rtp:grpo", linked% GRPO.grpoObjective GRPO.reading)]
+
+/-- refuse a reading that gives some recorded option another value: each option is read at the
+assignment `base` with that variant at that option -/
+def agrees (l : Linked) (base : List (String × String)) : Except String Unit := do
+  for (n, o, ok) in l.options do
+    unless ← ok (fun k => if k == n then some o else base.lookup k) do
+      throw s!"the reading of {n}={o} is not the value rtp_variant records for it"
+
+/-- the variants and options a linked spec records, in the order it records them -/
+def recorded (l : Linked) : List (String × List String) :=
+  (l.options.map (·.1)).eraseDups.map fun n =>
+    (n, l.options.filterMap fun (m, o, _) => if m == n then some o else none)
 
 /-- a variant of a spec document -/
 structure Var where
@@ -82,10 +143,13 @@ def deviations (vs : List Var) : Except String (List Choice) := do
 
 /-- the suite of one assignment: the exact engine's when it determines every case, the enclosed
 engine's otherwise, the assignment written by variant id as the contract keys it -/
-def suite (i : Inputs) (c : Choice) : Suite :=
+def suite (i : Inputs) (c : Choice) : Except String Suite := do
   let names := c.map fun (v, o) => (v.name, o)
-  let s := (exactSuite i names).toOption.getD (enclosedSuite i names)
-  { s with assignment := c.map fun (v, o) => (v.id, o) }
+  let s ← match exactSuite i names with
+    | .ok s => pure s
+    | .error _ => (enclosedSuite i names).mapError fun e =>
+      s!"the suite {",".intercalate (names.map fun (n, o) => s!"{n}={o}")}: {e}"
+  return { s with assignment := c.map fun (v, o) => (v.id, o) }
 
 /-- every case of a suite names the signature's input ports, each of them once -/
 def checked (ps : List String) (s : Suite) : Except String Suite := do
@@ -110,14 +174,20 @@ def document (id : String) : IO (String × Json) := do
 /-- the suites of a spec, each a `Vectors` document: the assignment the argument names, or the
 default assignment and each single-variant deviation -/
 def documents (id : String) (arg : Option String) : IO (List Json) := do
-  let some i := registry.lookup id | throw (IO.userError s!"rtp_vectors links no spec {id}")
+  let some l := registry.lookup id | throw (IO.userError s!"rtp_vectors links no spec {id}")
   let (h, d) ← document id
   let lift {α : Type} (x : Except String α) : IO α := IO.ofExcept (x.mapError IO.userError)
+  let decl ← lift (d.getObjVal? "lean" >>= (·.getObjValAs? String "declaration"))
+  unless decl == l.decl.toString do
+    throw (IO.userError s!"rtp_vectors links the inputs of {l.decl}, the document is {decl}'s")
   let vs ← lift (vars d)
+  unless vs.map (fun v => (v.name, v.options)) == recorded l do
+    throw (IO.userError s!"the document's variants are not the ones {l.decl} records")
+  lift (agrees l ((← lift (defaults vs)).map fun (v, o) => (v.name, o)))
   let ps ← lift (ports d)
   let cs ← lift (match arg with | some a => (named vs a).map ([·]) | none => deviations vs)
   cs.mapM fun c => do
-    let s ← lift (checked ps (suite i c))
+    let s ← lift (suite l.inputs c >>= checked ps)
     return (toJson s).mergeObj
       (Json.mkObj [("schemaVersion", toJson schemaVersion), ("specHash", toJson h)])
 

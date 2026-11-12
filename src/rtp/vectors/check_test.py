@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -245,17 +246,56 @@ def spec_beside(folder: Path) -> tuple[Path, str]:
 def test_a_failure_names_the_clauses_of_the_variants_the_assignment_deviates_on(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    at, h = spec_beside(tmp_path)
+    _, h = spec_beside(tmp_path)
     cases = [row(["1/2"], "0", "1/4"), row(["1/2"], "0", "1")]
     off = suite(cases, specHash=h, assignment={"rtp:grpo:v:lengthNorm": "none"})
     r = check.run(written(tmp_path, off), total)
     assert r.code == 1
     assert [j.clauses for j in r.cases] == [["rtp:grpo:c1"], []]  # a case inside names nothing
     assert "clauses rtp:grpo:c1\n" in capsys.readouterr().out
+
+
+def test_a_failing_case_of_the_default_suite_names_the_clauses_it_assigns(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    at, h = spec_beside(tmp_path)
+    cases = [row(["1/2"], "0", "1/4"), row(["1/2"], "0", "1")]
     paper = suite(cases, specHash=h, assignment={"rtp:grpo:v:lengthNorm": "token"})
     r = check.run(written(tmp_path, paper), total, spec=at)
-    assert [j.clauses for j in r.cases] == [[], []]  # the default reads against nothing
-    assert "clauses" not in capsys.readouterr().out
+    assert r.code == 1
+    assert [j.clauses for j in r.cases] == [["rtp:grpo:c1"], []]
+    assert "case 0: loss: entry 0 is 1/2, outside [0, 1/4] clauses rtp:grpo:c1\n" in (
+        capsys.readouterr().out
+    )
+    none = suite(cases, specHash=h, assignment={})  # a suite that assigns no variant
+    assert [j.clauses for j in check.run(written(tmp_path, none), total, spec=at).cases] == [[], []]
+
+
+def test_a_suite_with_no_expected_output_fails_the_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    blank: dict[str, object] = {
+        "inputs": {"logp": {"shape": [1], "data": ["1/2"]}},
+        "outputs": {},
+    }
+
+    broken = Mock(side_effect=ValueError("no sum here"))  # it raises on every case
+    doc = suite([blank, blank], generator={"grid": "g", "singular": ["zero mask"], "seed": 1})
+    for fn in (total, broken):
+        r = check.run(written(tmp_path, doc), fn)
+        assert r.code == 1
+        assert [(j.singular, j.status) for j in r.cases] == [
+            (None, "unjudged"),
+            ("zero mask", "unjudged"),
+        ]
+        out = capsys.readouterr().out
+        assert out.endswith(
+            "judged 0 unjudged 2 outside 0 width 0\nno case of this suite has an expected output\n"
+        )
+    assert not broken.called
+    r = check.run(written(tmp_path, suite([])), total)  # no case at all
+    assert r.code == 1
+    assert "no case of this suite has an expected output\n" in capsys.readouterr().out
 
 
 def test_a_failure_names_no_clause_without_a_spec_document(

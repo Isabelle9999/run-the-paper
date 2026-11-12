@@ -64,6 +64,8 @@ def test_the_exact_engine_refuses_a_definition_with_a_transcendental() -> None:
     refused = pinned(re.escape("(match exactSuite GRPO.vectors paperReading with"))
     assert re.fullmatch(r"grid case \d+: the definition determines no exact value", refused)
     text = ENGINES.read_text(encoding="utf-8")
-    assert "def grpoEnclosed : Suite := enclosedSuite GRPO.vectors paperReading" in text
-    widest = Fraction(pinned(re.escape("(toString (maxWidth grpoEnclosed))")))
+    assert (
+        "def grpoEnclosed : Except String Suite := enclosedSuite GRPO.vectors paperReading" in text
+    )
+    widest = Fraction(pinned(re.escape("(match grpoEnclosed.map maxWidth with")))
     assert widest > 0  # the same reading, enclosed: bounds, not points

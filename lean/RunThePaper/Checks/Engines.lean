@@ -69,14 +69,16 @@ def paperReading : List (String × String) :=
   | .error e => e)
 
 /-- the suite the enclosed engine writes for the GRPO vectors at the paper's reading -/
-def grpoEnclosed : Suite := enclosedSuite GRPO.vectors paperReading
+def grpoEnclosed : Except String Suite := enclosedSuite GRPO.vectors paperReading
 
-/-- info: {"out":{"hi":["4583153/134217728"],"lo":["146660895/4294967296"],"shape":[]}} -/
+/-- info: {"out":{"hi":["-1379903571/4294967296"],"lo":["-344975893/1073741824"],"shape":[]}} -/
 #guard_msgs in
-#eval IO.println (match ((toJson grpoEnclosed).getObjValD "cases").getArrVal? 1 with
+#eval IO.println (match grpoEnclosed >>= fun s => ((toJson s).getObjValD "cases").getArrVal? 1 with
   | .ok j => (j.getObjValD "outputs").compress
   | .error e => e)
 
 /-- info: 3/4294967296 -/
 #guard_msgs in
-#eval IO.println (toString (maxWidth grpoEnclosed))
+#eval IO.println (match grpoEnclosed.map maxWidth with
+  | .ok w => toString w
+  | .error e => e)

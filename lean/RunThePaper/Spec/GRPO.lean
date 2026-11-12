@@ -213,7 +213,7 @@ def vectors : Vectors.Inputs where
       { name := "logpRef", shape := ["g", "t"], values := [-2, -1, -1 / 2, 0] },
       { name := "reward", shape := ["g"], values := [0, 1, 2, 3] },
       { name := "mask", shape := ["g", "t"], values := [1] }]
-    seed := 1 }
+    seed := 3 }
   singular := [
     ("zero mask", [("logp", ⟨[2, 2], #[-1, -1, -1, -1]⟩),
       ("logpOld", ⟨[2, 2], #[-1, -2, -1, -2]⟩), ("logpRef", ⟨[2, 2], #[-2, -1, -2, -1]⟩),

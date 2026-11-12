@@ -297,18 +297,25 @@ end Encl
 def enclCase (c : Case) : List (String × Dense Encl) :=
   c.map fun (n, d) => (n, ⟨d.shape, d.data.map (fun q => some (point q))⟩)
 
-/-- the suite the enclosed engine writes: every value an enclosure widened onto the grid, a case
-whose value the definition does not determine written with no output -/
-def enclosedSuite (i : Inputs) (assignment : List (String × String)) : Suite :=
-  { assignment := assignment
+/-- the suite the enclosed engine writes: every value an enclosure widened onto the grid. A failed
+evaluation refuses the suite, naming its case; a singular case whose value the definition does not
+determine is the one case written with no output, and a drawn case without one refuses the suite -/
+def enclosedSuite (i : Inputs) (assignment : List (String × String)) : Except String Suite := do
+  let row (singular : Bool) : String × Case → Except String Row := fun (name, c) => do
+    let d ← (i.eval (List.lookup · assignment) (enclCase c)).mapError (s!"{name}: " ++ ·)
+    match d.data.mapM id with
+    | some data =>
+      return { inputs := c
+               out := some ⟨d.shape, data.map fun I => ((Encl.coarse I).lo, (Encl.coarse I).hi)⟩ }
+    | none =>
+      if singular then return { inputs := c, out := none }
+      throw s!"{name}: the definition determines no enclosure"
+  let drawn ← ((labels i).take (cases i.grid).length).mapM (row false)
+  return {
+    assignment := assignment
     format := .exact
     engine := .lean_interval
-    cases := (labels i).map fun (_, c) =>
-      { inputs := c
-        out := match i.eval (List.lookup · assignment) (enclCase c) with
-          | .error _ => none
-          | .ok d => (d.data.mapM id).map fun data =>
-              ⟨d.shape, data.map fun I => (Encl.coarse I |>.lo, Encl.coarse I |>.hi)⟩ }
+    cases := drawn ++ (← i.singular.mapM (row true))
     grid := i.grid.name
     singular := i.singular.map (·.1)
     seed := i.grid.seed }

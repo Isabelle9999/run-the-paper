@@ -183,9 +183,14 @@ def singular(v: contract.Vectors, i: int) -> str | None:
 
 
 def deviations(v: contract.Vectors, s: contract.Spec) -> list[str]:
-    """the clauses of the variants this assignment reads against the spec's default"""
-    off = {x.id for x in s.variants if x.id in v.assignment and v.assignment[x.id] != x.default}
-    return [c.id for c in s.clauses if off & set(c.variants)]
+    """The clauses of the variants this assignment reads against the spec's default.
+
+    The default assignment deviates on nothing, so a failure of it names the clauses of every
+    variant it assigns.
+    """
+    on = {x.id: x.default for x in s.variants if x.id in v.assignment}
+    off = {i for i, d in on.items() if v.assignment[i] != d}
+    return [c.id for c in s.clauses if (off or set(on)) & set(c.variants)]
 
 
 def reading(suite: Path, v: contract.Vectors, at: str | Path | None) -> contract.Spec | None:
@@ -228,7 +233,7 @@ def run(
     case has one output. A case the suite leaves without an expected output is counted unjudged.
     Every failing case prints, with the clauses of the variants this assignment reads against the
     spec's default when the spec document is there to read; the summary line prints after them,
-    and the code is nonzero when a case is outside.
+    and the code is nonzero when a case is outside or when no case has an output to judge.
     """
     p = Path(path)
     v = load(p)
@@ -269,4 +274,7 @@ def run(
         f"{p.name} {pairs} {contract.level(v)} judged {len(judged) - unjudged}"
         f" unjudged {unjudged} outside {outside} width {max((j.width for j in judged), default=0)}"
     )
+    if unjudged == len(judged):
+        say("no case of this suite has an expected output")
+        return Report(judged, 1)
     return Report(judged, 1 if outside else 0)

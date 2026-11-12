@@ -3,7 +3,7 @@ import shutil
 from pathlib import Path
 
 from rtp import contract, hash
-from rtp.gates import binding, bundle, corpus, provenance, schema, store, structure
+from rtp.gates import binding, bundle, corpus, provenance, schema, store, structure, vectors
 from rtp.gates.bundle import Finding
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -128,6 +128,7 @@ MODULES = {
     "structure": structure.HINTS,
     "provenance": provenance.HINTS,
     "binding": binding.HINTS,
+    "vectors": vectors.HINTS,
     "corpus": corpus.HINTS,
 }
 
@@ -139,5 +140,5 @@ def test_every_code_of_every_gate_has_one_hint() -> None:
         for code, text in hints.items():
             assert code.partition("/")[0] == name
             assert store.hint(code) == text
-    per_spec = (schema.gate, structure.gate, provenance.gate, binding.gate)
+    per_spec = (schema.gate, structure.gate, provenance.gate, binding.gate, vectors.gate)
     assert per_spec == store.GATES  # the corpus reads every spec at once, so it runs beside them

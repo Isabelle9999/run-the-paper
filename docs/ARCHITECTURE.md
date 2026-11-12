@@ -92,10 +92,14 @@ and that the parts belong and resolve, `provenance` judges what a spec
 claims about the kernel's axioms and about the spec and the declaration its
 entry names, and re-reads the version pins from the three
 files the exporter read them from, `binding` rehashes every document and
-every name. `corpus` is the fifth and reads the whole corpus at once: one
-report per coverage value no spec carries yet.
+every name, and `vectors` checks every case of a suite: each enclosure
+ordered and filling its shape, the case's ports the signature's inputs and
+parameters (and all of its outputs or none) at one size per symbolic
+dimension, and an exact suite at format exact with points only. `corpus`
+is the sixth and reads the whole corpus at once: one report per coverage
+value no spec carries yet.
 
-`uv run rtp gate [<id>]` runs the four per-spec gates in that order, prints
+`uv run rtp gate [<id>]` runs the five per-spec gates in that order, prints
 each finding with the repair hint `store.hint` gives for its code, and
 writes the run to `artifacts/<name>/verdicts/gate.<hash>.json`: the report
 names every top-level file of the folder by the hash of what it holds, and

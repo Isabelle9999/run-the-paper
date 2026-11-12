@@ -29,7 +29,9 @@ uv run rtp gate [<id>]      # every gate over a spec's artifacts, as a report in
 assignment and each single-variant deviation from it: every case's inputs
 as rationals and its output as an enclosure, bound to the hash of the spec
 document the suite was made from, with `latest.json` naming the default
-assignment's suite. Conformance and cards come next.
+assignment's suite. GRPO's six suites are committed under `artifacts/grpo/`,
+and a reference implementation in plain Python lies inside every judged
+case of each of them. Conformance and cards come next.
 `docs/ARCHITECTURE.md` describes the layers.
 
 ## Build and check
@@ -66,7 +68,7 @@ stops at the first failure:
 | `lean-axioms` | a declaration of the library or an executable depending on an axiom other than `propext`, `Classical.choice` and `Quot.sound` |
 | `lean-usage` | an executable that does not print its usage and exit 2 |
 | `lean-lint` | a finding of Batteries' environment linters (`lake lint`) |
-| `export` | a committed artifact that differs from a fresh export of `specs.json`, one not committed, or one no spec writes |
+| `export` | a committed spec document, vector suite or `latest.json` that differs from what a fresh `rtp export` and `rtp vectors` of `specs.json` write, one they write that is not committed, or a committed file neither writes |
 | `gates` | a finding of any gate on a committed artifact: a document its model refuses, a part that does not belong or resolve, an axiom a record claims beyond the kernel's three or a pin this repository does not hold, a name or a hash that does not bind, a suite case whose enclosure is empty or misses its shape, whose ports are not the signature's at one size per dimension, or an exact suite that widens or is not at format exact, or a committed gate report that is not the one a fresh run writes; the corpus report names the coverage values no spec carries yet and fails nothing |
 | `mutation` | more than 20% of the substrate's mutants surviving its tests |
 

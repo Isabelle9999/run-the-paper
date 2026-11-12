@@ -964,30 +964,56 @@ SPEC_ENTRY = {
 }
 
 
+def producers(monkeypatch: pytest.MonkeyPatch, art: Path) -> None:
+    """Stubs of the exporter and the suite run: each writes what a fresh run of it writes."""
+
+    def export(_ids: list[str]) -> int:
+        art.mkdir(parents=True, exist_ok=True)
+        (art / "spec.h.json").write_text("spec\n", encoding="utf-8")
+        (art / "latest.json").write_text('{"spec":"spec.h.json"}\n', encoding="utf-8")
+        return 0
+
+    def vectors(_ids: list[str]) -> int:
+        (art / "vectors.v.json").write_text("suite\n", encoding="utf-8")
+        latest = '{"spec":"spec.h.json","vectors":"vectors.v.json"}\n'
+        (art / "latest.json").write_text(latest, encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(cli, "export", export)
+    monkeypatch.setattr(cli, "vectors", vectors)
+
+
+def committed() -> None:
+    """what the two stubs write, as if committed"""
+    cli.export([])
+    cli.vectors([])
+
+
 def test_export_current_refuses_what_a_fresh_export_would_not_write(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(check, "ROOT", tmp_path)
     (tmp_path / "specs.json").write_text(json.dumps([SPEC_ENTRY]), encoding="utf-8")
     art = tmp_path / "artifacts" / "a"
-
-    def fresh(_ids: list[str]) -> int:
-        art.mkdir(parents=True, exist_ok=True)
-        (art / "spec.h.json").write_text("spec\n", encoding="utf-8")
-        (art / "latest.json").write_text('{"spec":"spec.h.json"}\n', encoding="utf-8")
-        return 0
-
-    monkeypatch.setattr(cli, "export", fresh)
+    producers(monkeypatch, art)
     assert check.export_current() is False
     assert "artifacts/a/spec.h.json: not committed" in capsys.readouterr().out
     assert not art.exists()  # what the export wrote is removed again, its folder too
-    fresh([])
+    committed()
     assert check.export_current() is True
     (art / "spec.h.json").write_text("tampered\n", encoding="utf-8")
     assert check.export_current() is False
     assert "artifacts/a/spec.h.json: differs from a fresh export" in capsys.readouterr().out
     assert (art / "spec.h.json").read_text(encoding="utf-8") == "tampered\n"  # left as it was
-    fresh([])
+    committed()
+    (art / "vectors.v.json").unlink()
+    assert check.export_current() is False
+    assert "artifacts/a/vectors.v.json: not committed" in capsys.readouterr().out
+    assert not (art / "vectors.v.json").exists()
+    (art / "vectors.v.json").write_text("tampered\n", encoding="utf-8")
+    assert check.export_current() is False
+    assert "artifacts/a/vectors.v.json: differs from a fresh export" in capsys.readouterr().out
+    committed()
     (art / "spec.old.json").write_text("old\n", encoding="utf-8")
     assert check.export_current() is False
     assert "artifacts/a/spec.old.json: no spec exports it" in capsys.readouterr().out
@@ -1002,7 +1028,7 @@ def test_export_current_refuses_what_a_fresh_export_would_not_write(
     monkeypatch.setattr(cli, "export", unreadable)
     assert check.export_current() is False
     assert "export: rtp export did not run\nspecs.json is not JSON" in capsys.readouterr().out
-    assert sorted(p.name for p in art.iterdir()) == ["latest.json", "spec.h.json"]
+    assert sorted(p.name for p in art.iterdir()) == ["latest.json", "spec.h.json", "vectors.v.json"]
 
     for x in (FileNotFoundError("no specs.json"), TypeError("specs.json is a JSON list")):
 
@@ -1015,8 +1041,38 @@ def test_export_current_refuses_what_a_fresh_export_would_not_write(
 
     (art / "verdicts").mkdir()
     (art / "verdicts" / "gate.h.json").write_text("a run\n", encoding="utf-8")
-    monkeypatch.setattr(cli, "export", fresh)
+    producers(monkeypatch, art)
     assert check.export_current() is True  # a run's report under verdicts/ no export writes
+
+
+def test_export_current_refuses_a_suite_a_fresh_run_does_not_write(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A suite of an earlier run, a file no producer writes, and a suite run that fails."""
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    art = tmp_path / "artifacts" / "a"
+    producers(monkeypatch, art)
+    committed()
+    for stray in ("vectors.old.json", "notes.json"):
+        (art / stray).write_text("old\n", encoding="utf-8")
+        assert check.export_current() is False
+        assert f"artifacts/a/{stray}: no spec exports it" in capsys.readouterr().out
+        assert (art / stray).read_text(encoding="utf-8") == "old\n"  # put back
+        (art / stray).unlink()
+    assert check.export_current() is True
+    monkeypatch.setattr(cli, "vectors", lambda _ids: 1)
+    assert check.export_current() is False
+    assert capsys.readouterr().out == ""
+
+    def half(_ids: list[str]) -> int:
+        (art / "vectors.new.json").write_text("half\n", encoding="utf-8")
+        raise OSError("lake is not on the path")
+
+    monkeypatch.setattr(cli, "vectors", half)
+    assert check.export_current() is False
+    assert "export: rtp vectors did not run\nlake is not on the path" in capsys.readouterr().out
+    assert sorted(p.name for p in art.iterdir()) == ["latest.json", "spec.h.json", "vectors.v.json"]
+    assert (art / "latest.json").read_text(encoding="utf-8").endswith('"vectors.v.json"}\n')
 
 
 def test_export_current_refuses_a_stray_file_under_the_store(
@@ -1026,15 +1082,8 @@ def test_export_current_refuses_a_stray_file_under_the_store(
     monkeypatch.setattr(check, "ROOT", tmp_path)
     (tmp_path / "specs.json").write_text(json.dumps([SPEC_ENTRY]), encoding="utf-8")
     art = tmp_path / "artifacts" / "a"
-
-    def fresh(_ids: list[str]) -> int:
-        art.mkdir(parents=True, exist_ok=True)
-        (art / "spec.h.json").write_text("spec\n", encoding="utf-8")
-        (art / "latest.json").write_text('{"spec":"spec.h.json"}\n', encoding="utf-8")
-        return 0
-
-    monkeypatch.setattr(cli, "export", fresh)
-    fresh([])
+    producers(monkeypatch, art)
+    committed()
     (art / store.STORE).mkdir()
     (art / store.STORE / "gate.h.json").write_text("a run\n", encoding="utf-8")
     assert check.export_current() is True

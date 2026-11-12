@@ -28,6 +28,14 @@ def copied(tmp_path: Path) -> Path:
     return folder
 
 
+def bare(tmp_path: Path) -> Path:
+    """that copy without its committed suites, so a test judges only the suite it writes"""
+    folder = copied(tmp_path)
+    for p in folder.glob("vectors.*.json"):
+        p.unlink()
+    return folder
+
+
 def put(folder: Path, name: str, doc: object) -> None:
     (folder / name).write_text(json.dumps(doc), encoding="utf-8", newline="\n")
 
@@ -158,7 +166,7 @@ ODD_CASES: list[object] = [
 
 
 def test_a_document_of_any_shape_raises_no_vectors_exception(tmp_path: Path) -> None:
-    folder = copied(tmp_path)
+    folder = bare(tmp_path)
     put(folder, f"vectors.{HEX}.json", {"engine": "lean_exact", "format": 5, "cases": ODD_CASES})
     put(folder, f"vectors.{'b' * 64}.json", ["a suite is an object"])
     found = vectors.gate(bundle.load(tmp_path, entry()))
@@ -261,7 +269,7 @@ TAMPERS: list[tuple[str, str, Edit]] = [
     ("code", "edit"), [pytest.param(code, edit, id=how) for code, how, edit in TAMPERS]
 )
 def test_vectors_tamper_raises_its_code(tmp_path: Path, code: str, edit: Edit) -> None:
-    folder = copied(tmp_path)
+    folder = bare(tmp_path)
     write(folder, "vectors", suite(folder))
     before = vectors.gate(bundle.load(tmp_path, entry()))
     edit(folder)

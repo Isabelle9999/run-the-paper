@@ -306,7 +306,9 @@ def test_gate_writes_a_report_whose_spec_hash_is_the_spec_s_content_hash(
     named = json.loads((folder / "latest.json").read_text(encoding="utf-8"))["spec"]
     r = report(folder)
     assert r.specHash == named.split(".")[1]
-    assert set(r.judged) == {"latest.json", named}
+    suites = {p.name for p in folder.glob("vectors.*.json")}
+    assert suites  # the committed suites are judged with the spec
+    assert set(r.judged) == {"latest.json", named, *suites}
     assert r.findings == []
 
 
@@ -336,7 +338,9 @@ def test_gate_fails_on_a_tampered_spec_artifact_with_binding_findings(
     assert cli.main(["gate"]) == 1
     assert "binding/content" in capsys.readouterr().out
     r = report(folder)
-    assert {f.code for f in r.findings} == {"binding/content"}
+    assert {f.code for f in r.findings} == {"binding/content", "binding/spec-hash"}
+    named = [f.path for f in r.findings if f.code == "binding/spec-hash"]
+    assert all(p.startswith(f"artifacts/{folder.name}/vectors.") for p in named)  # the suites
     assert r.inputsHash != before.inputsHash  # the run is bound to what it judged
     assert all(f.path.startswith("artifacts/") and f.hint for f in r.findings)
 

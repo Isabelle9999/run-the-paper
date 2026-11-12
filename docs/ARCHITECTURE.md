@@ -82,6 +82,18 @@ spec's earlier suites removed, names the default assignment's suite in
 `latest.json`, and prints each suite's assignment, engine, number of cases
 and widest enclosure. An export removes the suites it no longer binds.
 
+The repository commits every suite `uv run rtp vectors` writes with no
+argument: for each spec, the default assignment's suite and one per
+single-variant deviation, so GRPO has six. `latest.json` names the spec
+document and the default assignment's suite. The `export` gate runs the
+export and then the suites on the tree cleared of its files, so every file
+the run leaves is one it wrote, and refuses a written file that is not
+committed or differs, and a committed one the run did not write; the gate's
+reports under `verdicts/` are exempt. `src/rtp/vectors/grpo_test.py` holds
+a reference implementation of the objective over floats, which lies inside
+every judged case of every suite, and one mutant per reading, which fails the
+default suite and passes the suite of its own reading.
+
 ## Gates
 
 `src/rtp/gates/` holds one module per gate, each a function from one spec's

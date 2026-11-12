@@ -90,6 +90,7 @@ def wipe(folder: Path) -> None:
 
 def test_load_classifies_every_top_level_file_of_a_spec_folder(tmp_path: Path) -> None:
     folder = copied(tmp_path)
+    suites = {p.name for p in folder.glob("vectors.*.json")}  # the committed ones
     for name in (f"vectors.{HEX}.json", f"verdict.{HEX}.json", f"card.{HEX}.json"):
         (folder / name).write_text("{}\n", encoding="utf-8", newline="\n")
     for name in ("notes.json", "spec.json"):
@@ -104,7 +105,11 @@ def test_load_classifies_every_top_level_file_of_a_spec_folder(tmp_path: Path) -
         "verdict",
     }
     assert b.unknown == ["notes.json", "spec.json"]
-    assert b.docs["latest.json"] == {"spec": spec_path(folder).name}
+    latest = b.docs["latest.json"]
+    assert isinstance(latest, dict)
+    assert set(latest) == {"spec", "vectors"}
+    assert latest["spec"] == spec_path(folder).name
+    assert latest["vectors"] in suites
     assert bundle.at(b, "latest.json") == f"artifacts/{folder.name}/latest.json"
 
 
@@ -114,7 +119,9 @@ def test_load_ignores_a_subfolder_and_a_missing_folder(tmp_path: Path) -> None:
     (folder / "verdicts" / f"verdict.{HEX}.json").write_text("{}\n", encoding="utf-8", newline="\n")
     (folder / f"card.{HEX}.json").mkdir()  # a folder named like a document
     b = bundle.load(tmp_path, entry())
-    assert sorted(b.texts) == sorted(["latest.json", spec_path(folder).name])
+    suites = [p.name for p in folder.glob("vectors.*.json")]
+    assert suites  # the committed suites
+    assert sorted(b.texts) == sorted(["latest.json", spec_path(folder).name, *suites])
     assert b.unknown == []
     gone = bundle.load(tmp_path / "elsewhere", entry())
     assert (gone.texts, gone.docs, gone.unknown) == ({}, {}, [])

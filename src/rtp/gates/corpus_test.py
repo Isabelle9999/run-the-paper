@@ -59,14 +59,15 @@ def says(axis: str, value: str) -> str:
     return f"no spec covers {axis} {value}"
 
 
-# what the corpus does not carry yet: no suite, no verdict, and one spec of one method family
+# what the corpus does not carry yet: no verdict, one spec of one method family, and suites of
+# format exact at level enclosed only, so those two values are covered
 MISSING: dict[str, tuple[str, ...]] = {
     "evidence": ("delegated",),
     "reason": ("stated",),
     "kind": ("definition",),
     "status": ("stated", "refuted"),
-    "level": ("certified", "enclosed"),
-    "format": ("exact", "binary32", "binary64"),
+    "level": ("certified",),
+    "format": ("binary32", "binary64"),
     "outcome": ("consistent", "numerical", "structural", "variant", "unsupported"),
     "mode": ("white", "black"),
     "port": ("batched", "state"),
@@ -99,9 +100,9 @@ def test_the_corpus_reports_the_values_no_spec_covers() -> None:
 def test_the_corpus_drops_a_value_once_a_spec_covers_it(tmp_path: Path) -> None:
     folder = copied(tmp_path)
     before = missing([bundle.load(tmp_path, entry())])
-    put(folder, f"vectors.{HEX}.json", {"format": "binary32", "engine": "lean_interval"})
+    put(folder, f"vectors.{HEX}.json", {"format": "binary32", "engine": "lean_exact"})
     put(folder, f"verdict.{HEX}.json", {"outcome": "structural", "mode": "black"})
-    gone = [says("format", "binary32"), says("level", "enclosed")]
+    gone = [says("format", "binary32"), says("level", "certified")]
     gone += [says("outcome", "structural"), says("mode", "black")]
     assert all(line in before for line in gone)
     assert missing([bundle.load(tmp_path, entry())]) == [m for m in before if m not in gone]

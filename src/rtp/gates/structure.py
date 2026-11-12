@@ -108,7 +108,7 @@ def orphans(spec: object, path: str) -> list[Finding]:
     return [
         Finding("structure/orphan", path, f"{v} is named by no clause and no property")
         for v in options(spec)
-        if v not in used and v not in said
+        if v not in used and not re.search(re.escape(v) + r"(?![A-Za-z0-9])", said)
     ]
 
 

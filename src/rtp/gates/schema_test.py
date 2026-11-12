@@ -57,6 +57,21 @@ def put(name: str) -> Edit:
     return apply
 
 
+def latest(text: str) -> Edit:
+    """latest.json written as this text: it has no model, so only its canonical form judges it."""
+
+    def apply(folder: Path) -> None:
+        (folder / bundle.LATEST).write_text(text, encoding="utf-8", newline="\n")
+
+    return apply
+
+
+def beside(folder: Path) -> None:
+    """A float under a key beside the spec latest.json names: every name it holds still resolves."""
+    text = f'{{"card":0.5,"spec":"{spec_path(folder).name}"}}\n'
+    (folder / bundle.LATEST).write_text(text, encoding="utf-8", newline="\n")
+
+
 def drop(folder: Path) -> None:
     spec_path(folder).unlink()
 
@@ -143,8 +158,13 @@ TAMPERS: list[tuple[str, str, Edit]] = [
     ("schema/json", "json list", retext(lambda _t: "[]\n")),
     ("schema/invalid", "wrong field type", rewrite(lambda d: d.update(family=5))),
     ("schema/invalid", "unreadable major", rewrite(lambda d: d.update(schemaVersion="2.0.0"))),
+    ("schema/invalid", "latest naming a float", latest('{"spec":1.5}\n')),
+    ("schema/invalid", "latest naming a wide integer", latest('{"spec":9007199254740993}\n')),
+    ("schema/invalid", "latest naming a surrogate", latest('{"spec":"\\ud800"}\n')),
+    ("schema/invalid", "latest with a float beside the spec", beside),
     ("schema/kind", "name without a kind", put("notes.json")),
     ("schema/kind", "name without a hash", put("spec.json")),
+    ("schema/kind", "name with a kind's name as its prefix", put(f"spec.{HEX}.json.json")),
     ("schema/missing", "no spec document", drop),
     ("schema/missing", "no spec folder", wipe),
     ("schema/missing", "a second spec document", twin),

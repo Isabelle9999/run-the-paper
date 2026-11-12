@@ -341,6 +341,19 @@ def test_gate_fails_on_a_tampered_spec_artifact_with_binding_findings(
     assert all(f.path.startswith("artifacts/") and f.hint for f in r.findings)
 
 
+def test_gate_fails_on_a_latest_document_with_no_canonical_form(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project(tmp_path, monkeypatch, *listed())
+    folder = copied(tmp_path)
+    named = json.loads((folder / "latest.json").read_text(encoding="utf-8"))["spec"]
+    for text in ('{"spec":1.5}', f'{{"card":0.5,"spec":"{named}"}}', '{"spec":"\\ud800"}'):
+        (folder / "latest.json").write_text(text + "\n", encoding="utf-8", newline="\n")
+        assert cli.main(["gate"]) == 1
+        assert f"schema/invalid artifacts/{folder.name}/latest.json" in capsys.readouterr().out
+        assert {f.code for f in report(folder).findings} >= {"schema/invalid"}
+
+
 def test_gate_judges_only_the_named_specs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     out = project(tmp_path, monkeypatch, *listed(), entry("rtp:a", "RunThePaper.Spec.A"))
     folder = copied(tmp_path)

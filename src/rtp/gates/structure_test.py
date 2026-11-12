@@ -71,6 +71,25 @@ def silence(folder: Path) -> None:
     put(folder, name, doc)
 
 
+def prefix(folder: Path) -> None:
+    """A second variant whose id is a prefix of the one a property names, named nowhere itself."""
+    name, doc = spec_doc(folder)
+    for c in doc["clauses"]:
+        c["variants"] = []
+    first = doc["variants"][0]
+    doc["properties"] = [
+        {
+            "id": doc["id"] + ":p1",
+            "statement": f"it holds at {first['id']}",
+            "status": "stated",
+            "axioms": [],
+            "lean": None,
+        }
+    ]
+    doc["variants"] = [first, dict(first, id=first["id"][:-1])]
+    put(folder, name, doc)
+
+
 def anonymous(folder: Path) -> None:
     """Every clause without its id: the spec then declares no clause any part of it can name."""
     name, doc = spec_doc(folder)
@@ -238,6 +257,7 @@ TAMPERS: list[tuple[str, str, Edit]] = [
         ),
     ),
     ("structure/orphan", "a second variant named nowhere", silence),
+    ("structure/orphan", "variant id a prefix of a named one", prefix),
     (
         "structure/option",
         "assignment option the variant does not offer",

@@ -109,7 +109,12 @@ def bound(folder: Path) -> None:
     h = hashed(spec_doc(folder)[0])
     suite = write(folder, "vectors", vectors(h))
     write(folder, "verdict", verdict(h, vectorsHash=hashed(suite)))
-    write(folder, "card", card(h, proseStatus="human-reviewed", reviewHash=h))
+    write(folder, "card", card(h, proseStatus="human-reviewed", reviewHash=read(card(h))))
+
+
+def read(doc: dict[str, object]) -> str:
+    """The hash a review names: the card as the person read it, before the review."""
+    return hash.sha256(hash.canonical(dict(doc, proseStatus="unreviewed", reviewHash=None)))
 
 
 def beside(kind: str, make: Callable[[str], dict[str, object]]) -> Edit:
@@ -163,10 +168,17 @@ def respace(folder: Path) -> None:
 
 
 def earlier(folder: Path) -> None:
-    """The card reviewed against a spec that is not the one the folder holds."""
+    """The card read when it named an earlier spec, its spec hash moved on since the review."""
     doc = spec_doc(folder)[1]
     doc["title"] = doc["title"] + ", again"
-    swap("card", lambda c: c.update(reviewHash=hash.sha256(hash.canonical(doc))))(folder)
+    old = hash.sha256(hash.canonical(doc))
+    swap("card", lambda c: c.update(reviewHash=read(dict(c, specHash=old))))(folder)
+
+
+def spec_reviewed(folder: Path) -> None:
+    """The review naming the spec hash: the spec was read, not the prose of the card."""
+    h = hashed(spec_doc(folder)[0])
+    swap("card", lambda c: c.update(reviewHash=h))(folder)
 
 
 def test_the_committed_artifacts_raise_no_binding_finding() -> None:
@@ -180,13 +192,32 @@ def test_a_document_without_a_canonical_form_raises_no_binding_exception(tmp_pat
     put(folder, f"spec.{HEX}.json", {"versions": {"rtp": 1.5}})  # a float
     put(folder, f"vectors.{HEX}.json", {"cases": [2**53]})  # an integer outside the safe range
     put(folder, f"card.{HEX}.json", {"summary": "\ud800"})  # a lone surrogate
-    assert binding.gate(bundle.load(tmp_path, entry())) == []
+    assert binding.gate(bundle.load(tmp_path, entry())) == [
+        bundle.Finding(
+            "binding/latest",
+            f"artifacts/{folder.name}/latest.json",
+            "the folder names no latest document",
+        )
+    ]
     assert binding.gate(bundle.load(tmp_path / "elsewhere", entry())) == []  # no spec document
     odd: list[object] = [[], {"spec": 5}]  # a latest that is no object, and one naming no name
     for doc in odd:
         put(folder, "latest.json", doc)
         found = binding.gate(bundle.load(tmp_path, entry()))
         assert {f.code for f in found} == {"binding/content", "binding/latest"}
+
+
+def test_a_card_naming_a_foreign_spec_hash_beside_two_specs_raises_no_spec_hash_finding(
+    tmp_path: Path,
+) -> None:
+    """With two spec documents there is no one hash to bind to; the schema gate reports the pair."""
+    folder = copied(tmp_path)
+    name = spec_doc(folder)[0]
+    (folder / f"spec.{HEX}.json").write_bytes((folder / name).read_bytes())
+    write(folder, "card", card(H))
+    found = binding.gate(bundle.load(tmp_path, entry()))
+    assert "binding/spec-hash" not in {f.code for f in found}
+    assert "binding/content" in {f.code for f in found}  # the copy is not named by its hash
 
 
 TAMPERS: list[tuple[str, str, Edit]] = [
@@ -221,12 +252,19 @@ TAMPERS: list[tuple[str, str, Edit]] = [
     ("binding/latest", "latest names an unknown kind", relatest(lambda n: {"spec": n, "notes": n})),
     ("binding/latest", "latest names a card as the spec", miskind),
     ("binding/latest", "latest names itself", relatest(lambda _n: {"spec": bundle.LATEST})),
+    ("binding/latest", "no latest document", lambda f: (f / bundle.LATEST).unlink()),
     (
         "binding/review",
-        "reviewed hash is not the spec hash",
+        "review names no card",
         swap("card", lambda d: d.update(reviewHash=H)),
     ),
     ("binding/review", "card reviewed against an earlier spec", earlier),
+    (
+        "binding/review",
+        "prose changed after the review",
+        swap("card", lambda d: d.update(summary="other words")),
+    ),
+    ("binding/review", "review names the spec hash", spec_reviewed),
 ]
 
 

@@ -36,6 +36,13 @@ def bare(tmp_path: Path) -> Path:
     return folder
 
 
+def only(folder: Path, kind: str) -> Path:
+    """The one document of a kind the folder holds; a second one would make the pick an order's."""
+    found = list(folder.glob(f"{kind}.*.json"))
+    assert len(found) == 1, found
+    return found[0]
+
+
 def put(folder: Path, name: str, doc: object) -> None:
     (folder / name).write_text(json.dumps(doc), encoding="utf-8", newline="\n")
 
@@ -70,7 +77,7 @@ def case(signature: dict[str, Any], g: int, t: int) -> dict[str, object]:
 
 def suite(folder: Path, **over: object) -> dict[str, Any]:
     """An exact suite of the spec in the folder: two cases, the second judging nothing."""
-    p = next(folder.glob("spec.*.json"))
+    p = only(folder, "spec")
     spec = json.loads(p.read_text(encoding="utf-8"))
     blank = dict(case(spec["signature"], 1, 1), outputs={})
     doc: dict[str, Any] = {
@@ -87,10 +94,10 @@ def suite(folder: Path, **over: object) -> dict[str, Any]:
 
 
 def swap(change: Callable[[dict[str, Any]], object]) -> Edit:
-    """The suite, changed and written again under the hash of what it now holds."""
+    """The one suite, changed and written again under the hash of what it now holds."""
 
     def apply(folder: Path) -> None:
-        p = next(folder.glob("vectors.*.json"))
+        p = only(folder, "vectors")
         doc: dict[str, Any] = json.loads(p.read_text(encoding="utf-8"))
         p.unlink()
         change(doc)
@@ -103,7 +110,7 @@ def resign(change: Callable[[dict[str, Any]], object]) -> Edit:
     """The spec's signature changed where it stands, the suite left as it was written."""
 
     def apply(folder: Path) -> None:
-        p = next(folder.glob("spec.*.json"))
+        p = only(folder, "spec")
         doc: dict[str, Any] = json.loads(p.read_text(encoding="utf-8"))
         change(doc["signature"])
         p.write_text(hash.canonical(doc) + "\n", encoding="utf-8", newline="\n")

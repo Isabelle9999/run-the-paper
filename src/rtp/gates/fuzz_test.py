@@ -320,7 +320,10 @@ def folders(draw: st.DrawFn, full: bool = False) -> Folder:
 
 
 def doc_at(folder: Path, of: str) -> tuple[Path, dict[str, Any]]:
-    p = next(folder.glob(f"{of}.*.json"))
+    """The one document of a kind a drawn folder holds."""
+    found = list(folder.glob(f"{of}.*.json"))
+    assert len(found) == 1, found
+    p = found[0]
     doc: dict[str, Any] = json.loads(p.read_text(encoding="utf-8"))
     return p, doc
 

@@ -5,8 +5,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from rtp import contract, hash
 from rtp.gates import binding, bundle
 
@@ -46,8 +44,15 @@ def hashed(name: str) -> str:
     return name.split(".")[1]
 
 
+def only(folder: Path, kind: str) -> Path:
+    """The one document of a kind the folder holds; a second one would make the pick an order's."""
+    found = list(folder.glob(f"{kind}.*.json"))
+    assert len(found) == 1, found
+    return found[0]
+
+
 def spec_doc(folder: Path) -> tuple[str, dict[str, Any]]:
-    p = next(folder.glob("spec.*.json"))
+    p = only(folder, "spec")
     doc: dict[str, Any] = json.loads(p.read_text(encoding="utf-8"))
     return p.name, doc
 
@@ -126,17 +131,27 @@ def beside(kind: str, make: Callable[[str], dict[str, object]]) -> Edit:
     return apply
 
 
+def redo(p: Path, change: Callable[[dict[str, Any]], object]) -> None:
+    """One document, changed and written again under the hash of what it now holds."""
+    doc: dict[str, Any] = json.loads(p.read_text(encoding="utf-8"))
+    p.unlink()
+    change(doc)
+    write(p.parent, p.name.split(".")[0], doc)
+
+
 def swap(kind: str, change: Callable[[dict[str, Any]], object]) -> Edit:
-    """The document of a kind, changed and written again under the hash of what it now holds."""
+    """The one document of a kind, changed and written again."""
 
     def apply(folder: Path) -> None:
-        p = next(folder.glob(f"{kind}.*.json"))
-        doc: dict[str, Any] = json.loads(p.read_text(encoding="utf-8"))
-        p.unlink()
-        change(doc)
-        write(folder, kind, doc)
+        redo(only(folder, kind), change)
 
     return apply
+
+
+def reseed(folder: Path) -> None:
+    """The suite the verdict ran, edited: the verdict names a suite the folder no longer holds."""
+    ran = json.loads(only(folder, "verdict").read_text(encoding="utf-8"))["vectorsHash"]
+    redo(folder / f"vectors.{ran}.json", lambda d: d["generator"].update(seed=2))
 
 
 def relatest(make: Callable[[str], object]) -> Edit:
@@ -152,13 +167,13 @@ def relatest(make: Callable[[str], object]) -> Edit:
 
 def miskind(folder: Path) -> None:
     """latest naming the card under its spec key: a reader starting there reads no spec."""
-    text = hash.canonical({"spec": next(folder.glob("card.*.json")).name}) + "\n"
+    text = hash.canonical({"spec": only(folder, "card").name}) + "\n"
     (folder / "latest.json").write_text(text, encoding="utf-8", newline="\n")
 
 
 def rename(folder: Path) -> None:
-    """The suite under a name that is no longer the hash of what the file holds."""
-    next(folder.glob("vectors.*.json")).rename(folder / f"vectors.{HEX}.json")
+    """A suite under a name that is no longer the hash of what the file holds."""
+    min(folder.glob("vectors.*.json")).rename(folder / f"vectors.{HEX}.json")
 
 
 def respace(folder: Path) -> None:
@@ -236,11 +251,7 @@ TAMPERS: list[tuple[str, str, Edit]] = [
         "verdict names an unknown vectors hash",
         swap("verdict", lambda d: d.update(vectorsHash=HEX)),
     ),
-    (
-        "binding/vectors-hash",
-        "edited suite no longer hashes to the named one",
-        swap("vectors", lambda d: d["generator"].update(seed=2)),
-    ),
+    ("binding/vectors-hash", "edited suite no longer hashes to the named one", reseed),
     ("binding/content", "file name is not its content hash", rename),
     ("binding/content", "text is not the canonical form", respace),
     (
@@ -268,18 +279,18 @@ TAMPERS: list[tuple[str, str, Edit]] = [
 ]
 
 
-@pytest.mark.parametrize(
-    ("code", "edit"), [pytest.param(code, edit, id=how) for code, how, edit in TAMPERS]
-)
-def test_binding_tamper_raises_its_code(tmp_path: Path, code: str, edit: Edit) -> None:
-    folder = copied(tmp_path)
-    bound(folder)
-    before = binding.gate(bundle.load(tmp_path, entry()))
-    edit(folder)
-    found = binding.gate(bundle.load(tmp_path, entry()))
-    assert before == []
-    assert code in {f.code for f in found}
-    assert all(f.path.startswith(f"artifacts/{folder.name}") and f.message for f in found)
+def test_binding_tamper_raises_its_code(tmp_path: Path) -> None:
+    """The whole table, each tamper on a folder of its own and named by its assertion."""
+    for i, (code, how, edit) in enumerate(TAMPERS):
+        root = tmp_path / str(i)
+        folder = copied(root)
+        bound(folder)
+        before = binding.gate(bundle.load(root, entry()))
+        edit(folder)
+        found = binding.gate(bundle.load(root, entry()))
+        assert before == [], how
+        assert code in {f.code for f in found}, how
+        assert all(f.path.startswith(f"artifacts/{folder.name}") and f.message for f in found), how
 
 
 def test_every_binding_code_has_a_hint_and_two_tampers() -> None:

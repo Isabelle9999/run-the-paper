@@ -24,7 +24,10 @@ def copied(tmp_path: Path) -> Path:
 
 
 def spec_path(folder: Path) -> Path:
-    return next(folder.glob("spec.*.json"))
+    """The one spec document of the folder; a second one would make the pick an order's."""
+    found = list(folder.glob("spec.*.json"))
+    assert len(found) == 1, found
+    return found[0]
 
 
 def retitle(folder: Path) -> None:

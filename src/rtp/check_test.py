@@ -1118,6 +1118,28 @@ def test_export_current_refuses_a_stray_file_under_the_store(
         (art / store.STORE / stray).unlink()
 
 
+def test_export_current_does_not_count_a_capture_as_an_export(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A capture or a run record under captures/ is a conformance run's, as a report the gate's."""
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    art = tmp_path / "artifacts" / "a"
+    producers(monkeypatch, art)
+    committed()
+    (art / "captures").mkdir()
+    names = [f"capture.{'c' * 64}.json", f"run.{'d' * 64}.json"]
+    for name in names:
+        (art / "captures" / name).write_text("{}\n", encoding="utf-8")
+    assert check.export_current() is True
+    assert sorted(p.name for p in (art / "captures").iterdir()) == names  # put back
+    for stray in ("captures.json", "nested/captures/capture.json"):  # only a spec's own folder
+        (art / stray).parent.mkdir(parents=True, exist_ok=True)
+        (art / stray).write_text("{}\n", encoding="utf-8")
+        assert check.export_current() is False
+        assert f"artifacts/a/{stray}: no spec exports it" in capsys.readouterr().out
+        (art / stray).unlink()
+
+
 def manifest_without_floatlib(root: Path) -> None:
     """A lean/ whose lake-manifest.json locks every pinned package but floatlib."""
     (root / "lean").mkdir()

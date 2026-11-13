@@ -36,8 +36,35 @@ outputs alone do not say which clause an implementation reads otherwise;
 each deviation suite's summary line names the clauses its assignment
 reads differently from the default, so the deviation suite a mutant
 passes names the clauses it departs on. Naming the clause of a failure
-is left to conformance, which reads the graph. Conformance and cards come
-next.
+is left to conformance, which reads the graph. Cards come next.
+
+Conformance judges an implementation against a spec. A target is a file of
+this repository, `<file.py>::<function>`, or a repository at a full commit,
+`<path-or-url>@<commit>::<module>:<function>`; capturing or running code you
+do not trust belongs inside a container or a virtual machine, since the
+sandbox stops only Python-level network and process use:
+
+```powershell
+uv sync --group capture                         # torch
+uv run rtp capture <id> <target>                # artifacts/<name>/captures/capture.<hash>.json
+uv run rtp conform <id> <target>                # the capture, then verdicts/verdict.<hash>.json
+uv run rtp conform <id> <target> --black        # captures/run.<hash>.json, then a black verdict
+```
+
+`--ports port=param,...` maps a port to a parameter of another name,
+`--format binary32|binary64` sets the format the inputs are fed in, and
+`--lower log_softmax` writes `log_softmax` as `log` of `softmax` instead of
+rejecting it. `rtp capture` exports the function with `torch.export` once per
+shape of the default suite and writes its graphs in the tensor library's IR,
+or the one operator that stopped it; `rtp conform --black` calls the function
+on every case instead and records what it gave. `rtp conform` then runs
+`lake exe rtp_conform` on the capture or the run record and writes every
+verdict it prints, by its hash, beside the gate's reports: `consistent`,
+`numerical`, `structural` with the node and the clause where the graph
+separates from the spec, `variant` with the assignment the code matches, or
+`unsupported` with its reason. A verdict says the code agrees with the spec
+on the judged inputs within the tolerance it names, not that the method
+works.
 
 The client `rtp.vectors.check.run` judges one suite against one function
 and needs no Lean. The function takes one keyword argument per input port,
@@ -85,8 +112,8 @@ stops at the first failure:
 | `lean-axioms` | a declaration of the library or an executable depending on an axiom other than `propext`, `Classical.choice` and `Quot.sound` |
 | `lean-usage` | an executable that does not print its usage and exit 2 |
 | `lean-lint` | a finding of Batteries' environment linters (`lake lint`) |
-| `export` | a committed spec document, vector suite or `latest.json` that differs from what a fresh `rtp export` and `rtp vectors` of `specs.json` write, one they write that is not committed, or a committed file neither writes |
-| `gates` | a finding of any gate on a committed artifact: a document its model refuses, a part that does not belong or resolve, an axiom a record claims beyond the kernel's three or a pin this repository does not hold, a name or a hash that does not bind, a suite case whose enclosure is empty or misses its shape, whose ports are not the signature's at one size per dimension, or an exact suite that widens or is not at format exact, or a committed gate report that is not the one a fresh run writes; the corpus report names the coverage values no spec carries yet and fails nothing |
+| `export` | a committed spec document, vector suite or `latest.json` that differs from what a fresh `rtp export` and `rtp vectors` of `specs.json` write, one they write that is not committed, or a committed file neither writes, but for the gate's reports and what `rtp conform` captured under `captures/` |
+| `gates` | a finding of any gate on a committed artifact: a document its model refuses, a part that does not belong or resolve, an axiom a record claims beyond the kernel's three or a pin this repository does not hold, a name or a hash that does not bind, a suite case whose enclosure is empty or misses its shape, whose ports are not the signature's at one size per dimension, or an exact suite that widens or is not at format exact, a verdict whose capture or run record is not under `captures/` for its mode, does not hash to its name or names another spec, suite or target, a judged outcome with no suite or on a record that rejects, an unsupported one without a reason or with a tolerance, a variant that leaves a variant open or sits at the default assignment, a localization at a node the capture's graphs lack or with another node's code, a `consistent` tolerance that is not the suite's enclosure or a `numerical` or `structural` one that is not a bound proved in `RunThePaper.Conform`, or a committed gate report that is not the one a fresh run writes; the corpus report names the coverage values no spec carries yet and fails nothing |
 | `mutation` | more than 20% of the substrate's mutants surviving its tests |
 
 `uv run check nanoda`, run only when named, has a second kernel, nanoda,

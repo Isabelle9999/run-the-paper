@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import IO, cast
 
 from rtp import cli, contract
-from rtp.gates import store
+from rtp.gates import bundle, store
 
 ROOT = Path(__file__).resolve().parents[2]
 LEAN = ROOT / "lean"
@@ -564,7 +564,8 @@ def export_current() -> bool:
     The export and then the suites run in place, on the tree cleared of its files, so every file
     the run leaves is one it wrote; the tree is put back after, so the gate leaves it as it was. A
     run that cannot start (a `specs.json` it cannot open or read, a `lake` it cannot start) fails
-    the gate with its reason.
+    the gate with its reason. The gate's reports and every file of a spec's `captures/` are no
+    export's: a conformance run writes them.
     """
     art = ROOT / "artifacts"
     before = {p: p.read_bytes() for p in art.rglob("*") if p.is_file()}
@@ -603,10 +604,12 @@ def export_current() -> bool:
         f"{p.relative_to(ROOT).as_posix()}: no spec exports it"
         for p in sorted(before.keys() - written)
         if not (
-            p.parent.name == store.STORE
-            and p.parent.parent.parent == art
-            and p.name.startswith("gate.")
-        )  # a run's report
+            p.parent.parent.parent == art
+            and (
+                (p.parent.name == store.STORE and p.name.startswith("gate."))  # a run's report
+                or p.parent.name == bundle.CAPTURES  # what a conformance run judged
+            )
+        )
     ]
     for line in bad:
         print(line)

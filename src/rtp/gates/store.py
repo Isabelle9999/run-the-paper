@@ -1,7 +1,8 @@
 """The verdict store: the gates one spec runs, the hint of a finding code, and a run's report.
 
 A gate run is evidence like the artifacts it judges, so it is written the same way: the report
-names every top-level file of the spec's folder by the hash of what that file holds, and is itself
+names every file the gates judge, the top-level files, the store's verdicts and the captures and
+run records, by the hash of what that file holds, and is itself
 named by the hash of that list, so a run over an edited artifact lands under another name instead
 of over the earlier one. The report is no entry of `contract.MODELS`: it carries no number of the
 method and no verdict about an implementation, only what a mechanical check read and found.
@@ -12,16 +13,29 @@ from collections.abc import Callable
 from pathlib import Path
 
 from rtp import contract, hash
-from rtp.gates import binding, bundle, corpus, provenance, schema, structure, vectors
+from rtp.gates import binding, bundle, conformance, corpus, provenance, schema, structure, vectors
 from rtp.gates.bundle import Finding
 
 Gate = Callable[[bundle.Bundle], list[Finding]]
 
-GATES: tuple[Gate, ...] = (schema.gate, structure.gate, provenance.gate, binding.gate, vectors.gate)
-HINTS = (
-    schema.HINTS | structure.HINTS | provenance.HINTS | binding.HINTS | vectors.HINTS | corpus.HINTS
+GATES: tuple[Gate, ...] = (
+    schema.gate,
+    structure.gate,
+    provenance.gate,
+    binding.gate,
+    vectors.gate,
+    conformance.gate,
 )
-STORE = "verdicts"  # a spec's runs; the conformance checker writes its verdicts beside them
+HINTS = (
+    schema.HINTS
+    | structure.HINTS
+    | provenance.HINTS
+    | binding.HINTS
+    | vectors.HINTS
+    | conformance.HINTS
+    | corpus.HINTS
+)
+STORE = bundle.STORE  # a spec's runs; the conformance checker writes its verdicts beside them
 
 
 class Found(contract.Base):
@@ -50,11 +64,14 @@ def hint(code: str) -> str:
 
 
 def files(folder: Path) -> dict[str, str]:
-    """Every top-level file of a spec's folder, by the SHA-256 of the bytes it holds."""
+    """Every file the gates judge, by its name relative to the spec's folder and the SHA-256 of
+    the bytes it holds: the top-level files, the store's verdicts and every file of `captures/`.
+    """
+    found = sorted(folder.glob("*")) + sorted(folder.glob(f"{STORE}/verdict.*.json"))
     return {
-        p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-        for p in sorted(folder.glob("*"))
-        if p.is_file()  # a subfolder, the store's own among them, is judged by no gate
+        p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in found + sorted((folder / bundle.CAPTURES).glob("*"))
+        if p.is_file()  # a subfolder is judged by no gate, and a report does not judge itself
     }
 
 

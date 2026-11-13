@@ -12,12 +12,18 @@ from pathlib import Path
 from rtp import contract, hash, migrate
 from rtp.capture import child, graph
 from rtp.gates import bundle, corpus, store
+from rtp.run import child as runner
+from rtp.run import record
 
 ROOT = Path(__file__).resolve().parents[2]
 TIMEOUT = 300  # seconds a capture child may run
 CAPTURE = (
     "usage: rtp capture <id> <target> [--ports port=param,...] [--format binary32|binary64]"
     " [--lower log_softmax]"
+)
+CONFORM = (
+    "usage: rtp conform <id> <target> [--ports port=param,...] [--format binary32|binary64]"
+    " [--lower log_softmax | --black]"
 )
 
 COMMANDS: dict[str, str] = {
@@ -54,10 +60,22 @@ def lake(args: list[str]) -> tuple[int, str, str]:
     return p.returncode, p.stdout, p.stderr
 
 
-def binds(p: Path, h: str) -> bool:
-    """whether a suite on disk names spec hash `h`"""
+def binds(
+    p: Path, h: str, model: type[contract.Vectors | contract.Verdict] = contract.Vectors
+) -> bool:
+    """whether a suite or a verdict on disk names spec hash `h`"""
     try:
-        return migrate.load(p, contract.Vectors).specHash == h
+        return migrate.load(p, model).specHash == h
+    except (ValueError, TypeError):
+        return False
+
+
+def recorded(p: Path, h: str) -> bool:
+    """whether a capture or a run record on disk names spec hash `h`"""
+    try:
+        if p.name.startswith("capture."):
+            return migrate.load(p, graph.Capture).specHash == h
+        return p.name.startswith("run.") and migrate.load(p, record.Run).specHash == h
     except (ValueError, TypeError):
         return False
 
@@ -68,7 +86,8 @@ def export(ids: list[str]) -> int:
     The module is built first, since the exporter imports its `.olean`; `latest.json` names the
     new artifact, and the spec's earlier artifacts are removed: every other spec document and every
     suite that does not name the new hash. An unchanged spec keeps its suites, and `latest.json`
-    keeps the default suite it named. Unknown ids exit 2, a failed build or export exits 1.
+    keeps the default suite it named. The stored verdicts, captures and run records that do not name
+    the new hash go with the suites. Unknown ids exit 2, a failed build or export exits 1.
     """
     entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
     unknown = sorted(set(ids) - {e.id for e in entries})
@@ -104,6 +123,12 @@ def export(ids: list[str]) -> int:
                 kept.append(old.name)
             else:
                 old.unlink()  # a new spec hash binds no earlier suite
+        for old in folder.glob(f"{bundle.STORE}/verdict.*.json"):
+            if not binds(old, hash.hash_of(spec), contract.Verdict):
+                old.unlink()  # nor an earlier verdict
+        for old in folder.glob(f"{bundle.CAPTURES}/*"):
+            if not recorded(old, hash.hash_of(spec)):
+                old.unlink()  # nor the capture or the run it judged
         (folder / name).write_text(text, encoding="utf-8", newline="\n")
         try:
             before = json.loads((folder / "latest.json").read_text(encoding="utf-8"))
@@ -248,23 +273,23 @@ def named[M: contract.Base](p: Path, model: type[M]) -> M:
     return doc
 
 
-def capture(id: str, text: str, ports: dict[str, str], fmt: str, lowered: list[str]) -> int:
-    """Capture one target against a spec's default suite: `artifacts/<name>/captures/`.
+Bound = tuple[Path, contract.Spec, contract.Vectors, contract.Target, dict[str, str]]
 
-    The function is exported once per distinct shape of the suite's judged cases, in the sandbox,
-    from a temporary clone at its commit for a repository target; a refused operator, a target
-    that does not load or export, and a child that does not finish are written as the capture's
-    rejection. An unknown id or port exits 2; torch missing, a spec without a suite, a failed clone
-    or adapter, or a child result that does not read exits 1.
+
+def bound(cmd: str, id: str, text: str, ports: dict[str, str]) -> Bound | int:
+    """What a capture or a run is made against: the spec's folder, its spec and default suite,
+    the target and every input port with the argument it feeds; or the exit code, printed.
+
+    An unknown id, port or target exits 2; torch missing or a spec without a suite exits 1.
     """
     entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
     if id not in {e.id for e in entries}:
-        print(f"rtp capture: specs.json lists no spec {id}")
+        print(f"{cmd}: specs.json lists no spec {id}")
         return 2
     try:
         version = metadata.version("torch")
     except metadata.PackageNotFoundError:
-        print("rtp capture: torch is not installed; run uv sync --group capture")
+        print(f"{cmd}: torch is not installed; run uv sync --group capture")
         return 1
     folder = ROOT / "artifacts" / id.removeprefix("rtp:")
     try:
@@ -272,39 +297,64 @@ def capture(id: str, text: str, ports: dict[str, str], fmt: str, lowered: list[s
         spec = named(folder / latest["spec"], contract.Spec)
         suite = named(folder / latest["vectors"], contract.Vectors)
     except (OSError, ValueError, TypeError, KeyError) as x:
-        print(f"rtp capture: {id} has no exported spec with a default suite: {x!r}")
+        print(f"{cmd}: {id} has no exported spec with a default suite: {x!r}")
         return 1
     if suite.specHash != hash.hash_of(spec):
-        print(f"rtp capture: {latest['vectors']} names another spec than {latest['spec']}")
+        print(f"{cmd}: {latest['vectors']} names another spec than {latest['spec']}")
         return 1
     names = [p.name for p in spec.signature.inputs + spec.signature.parameters]
     unknown = sorted(set(ports) - set(names))
     if unknown:
-        print(f"rtp capture: {id} has no port {', '.join(unknown)}")
+        print(f"{cmd}: {id} has no port {', '.join(unknown)}")
         return 2
-    ports = {n: ports.get(n, n) for n in names}
+    try:
+        t = graph.target(text, ROOT, version)
+    except ValueError as x:
+        print(f"{cmd}: {x}")
+        return 2
+    return folder, spec, suite, t, {n: ports.get(n, n) for n in names}
+
+
+def checkout(cmd: str, t: contract.Target, tmp: Path) -> tuple[Path, Path] | None:
+    """The root and the file of a target: this repository's, or a clone at its commit in `tmp`."""
+    if t.commit.startswith("sha256:"):
+        return ROOT, ROOT / t.repository
+    root = tmp / "repository"
+    module, _, _ = t.entry.partition(":")
+    clone = ["clone", "--quiet", "--no-checkout", t.repository, str(root)]
+    for args in (clone, ["-C", str(root), "checkout", "--quiet", t.commit]):
+        p = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+        if p.returncode != 0:
+            print(f"{cmd}: cannot check out {t.repository} at {t.commit}\n{p.stderr}")
+            return None
+    return root, root / (module.replace(".", "/") + ".py")
+
+
+def captured(
+    id: str, text: str, ports: dict[str, str], fmt: str, lowered: list[str]
+) -> tuple[Path, graph.Capture] | int:
+    """The capture of one target against a spec's default suite, and the spec's folder.
+
+    The function is exported once per distinct shape of the suite's judged cases, in the sandbox,
+    from a temporary clone at its commit for a repository target; a refused operator, a target
+    that does not load or export, and a child that does not finish are the capture's rejection.
+    An unknown id or port exits 2; torch missing, a spec without a suite, a failed clone or
+    adapter, or a child result that does not read exits 1.
+    """
+    b = bound("rtp capture", id, text, ports)
+    if isinstance(b, int):
+        return b
+    folder, spec, suite, t, ports = b
     shapes: dict[str, dict[str, object]] = {}
     for c in suite.cases:
         if c.outputs:  # a judged case
             key = hash.canonical({n: t.shape for n, t in c.inputs.items()})
             shapes.setdefault(key, {n: t.model_dump(mode="json") for n, t in c.inputs.items()})
-    try:
-        t = graph.target(text, ROOT, version)
-    except ValueError as x:
-        print(f"rtp capture: {x}")
-        return 2
     with tempfile.TemporaryDirectory() as tmp:
-        root, file = ROOT, ROOT / t.repository
-        if not t.commit.startswith("sha256:"):
-            root = Path(tmp) / "repository"
-            module, _, _ = t.entry.partition(":")
-            file = root / (module.replace(".", "/") + ".py")
-            clone = ["clone", "--quiet", "--no-checkout", t.repository, str(root)]
-            for args in (clone, ["-C", str(root), "checkout", "--quiet", t.commit]):
-                p = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
-                if p.returncode != 0:
-                    print(f"rtp capture: cannot check out {t.repository} at {t.commit}\n{p.stderr}")
-                    return 1
+        at = checkout("rtp capture", t, Path(tmp))
+        if at is None:
+            return 1
+        root, file = at
         code, out, err = lake(["exe", "rtp_conform", "adapter"])
         if code != 0:
             print(f"rtp capture: rtp_conform adapter failed\n{err}")
@@ -347,18 +397,136 @@ def capture(id: str, text: str, ports: dict[str, str], fmt: str, lowered: list[s
     if cap.rejection is not None:
         r = cap.rejection
         print(f"rtp capture: rejected {r.operator} at {r.source or t.entry}: {r.reason}")
-    print(f"wrote {graph.write(folder, cap).relative_to(ROOT).as_posix()}")
+    return folder, cap
+
+
+def capture(id: str, text: str, ports: dict[str, str], fmt: str, lowered: list[str]) -> int:
+    """Capture one target against a spec's default suite: `artifacts/<name>/captures/`."""
+    made = captured(id, text, ports, fmt, lowered)
+    if isinstance(made, int):
+        return made
+    print(f"wrote {graph.write(*made).relative_to(ROOT).as_posix()}")
     return 0
 
 
-def capture_args(args: list[str]) -> int:
-    """`rtp capture` from its command line, or its usage and exit 2"""
+def ran(id: str, text: str, ports: dict[str, str], fmt: str) -> tuple[Path, record.Run] | int:
+    """The run of one target on every case of a spec's default suite, and the spec's folder.
+
+    The target is called in the sandbox, from a temporary clone at its commit for a repository
+    target; a target that does not load and a child that does not finish are the run's reason.
+    Exits as `bound` does, and 1 on a failed clone or a child result that does not read.
+    """
+    b = bound("rtp conform", id, text, ports)
+    if isinstance(b, int):
+        return b
+    folder, spec, suite, t, ports = b
+    with tempfile.TemporaryDirectory() as tmp:
+        at = checkout("rtp conform", t, Path(tmp))
+        if at is None:
+            return 1
+        request = {
+            "file": str(at[1]),
+            "function": t.entry.rpartition(":")[2],
+            "root": str(at[0]),
+            "ports": ports,
+            "format": fmt,
+            "cases": [
+                {n: x.model_dump(mode="json") for n, x in c.inputs.items()} for c in suite.cases
+            ],
+        }
+        done, out, err = sandbox(Path(runner.__file__), json.dumps(request))
+    try:
+        if done == 0:
+            raw = json.loads(out)
+        else:
+            raw = {
+                "reason": err if done is None else f"the child exited {done}: {err.strip()[-500:]}"
+            }
+        return folder, record.record(spec, suite, t, raw, fmt, ports)
+    except (ValueError, TypeError, KeyError, IndexError) as x:
+        print(f"rtp conform: the child's result is no run: {x!r}")
+        return 1
+
+
+def said(v: contract.Verdict) -> str:
+    """what a verdict says beyond its outcome: where it separates, or the assignment it matches"""
+    if v.localization is not None:
+        loc = v.localization
+        return f" at {loc.clause} node {loc.node}: {loc.code}"
+    if v.assignment is not None:
+        return " " + ",".join(f"{i.rpartition(':')[2]}={o}" for i, o in v.assignment.items())
+    return f": {v.reason}" if v.reason is not None else ""
+
+
+def conform(
+    id: str, text: str, ports: dict[str, str], fmt: str, lowered: list[str], black: bool
+) -> int:
+    """Judge one target against a spec and write each verdict to `artifacts/<name>/verdicts/`.
+
+    The target is captured, or with `black` run on every case of the default suite; the spec's
+    module is built and `rtp_conform` judges the capture or the run record. Every line it prints
+    is loaded as a `Verdict` and written canonically as `verdict.<hash>.json`, with its outcome and
+    where it separates or the assignment it matches. Nothing is written when a step fails: the
+    record is removed again unless an earlier run wrote it. Exits as the capture or run does, and
+    1 when the build or `rtp_conform` fails or prints no verdict.
+    """
+    made = ran(id, text, ports, fmt) if black else captured(id, text, ports, fmt, lowered)
+    if isinstance(made, int):
+        return made
+    folder, doc = made
+    kind = "run" if isinstance(doc, record.Run) else "capture"
+    path = folder / bundle.CAPTURES / f"{kind}.{hash.hash_of(doc)}.json"
+    earlier = path.exists()
+    if isinstance(doc, record.Run):
+        record.write(folder, doc)
+    else:
+        graph.write(folder, doc)
+    entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
+    verdicts = judged(id, next(e.module for e in entries if e.id == id), path)
+    if isinstance(verdicts, str):
+        if not earlier:
+            path.unlink()
+        print(f"rtp conform: {verdicts}")
+        return 1
+    print(f"wrote {path.relative_to(ROOT).as_posix()}")
+    (folder / bundle.STORE).mkdir(exist_ok=True)
+    for v in verdicts:
+        p = folder / bundle.STORE / f"verdict.{hash.hash_of(v)}.json"
+        p.write_text(
+            hash.canonical(v.model_dump(mode="json")) + "\n", encoding="utf-8", newline="\n"
+        )
+        print(f"wrote {p.relative_to(ROOT).as_posix()} {v.mode} {v.outcome}{said(v)}")
+    return 0
+
+
+def judged(id: str, module: str, path: Path) -> list[contract.Verdict] | str:
+    """the verdicts `rtp_conform` prints for a capture or a run record, or why there are none"""
+    code, out, err = lake(["build", module])
+    if code != 0:
+        return f"lake build {module} failed\n{out}{err}"
+    at = Path(os.path.relpath(path, ROOT / "lean")).as_posix()
+    code, out, err = lake(["exe", "rtp_conform", id, at])
+    if code != 0:
+        return f"rtp_conform {id} failed\n{err}"
+    try:
+        verdicts = [migrate.load(line, contract.Verdict) for line in out.splitlines()]
+    except (ValueError, TypeError) as x:
+        return f"a verdict of {id} is not a valid Verdict\n{x}"
+    return verdicts or f"rtp_conform {id} printed no verdict"
+
+
+def parse(
+    args: list[str], usage: str
+) -> tuple[list[str], dict[str, str], str, list[str], bool] | None:
+    """The arguments of `rtp capture` or `rtp conform`, or none when it does not take them."""
     flags = {"--ports": "", "--format": "binary64", "--lower": ""}
-    rest, i = [], 0
+    rest, black, i = [], False, 0
     while i < len(args):
         if args[i] in flags and i + 1 < len(args):
             flags[args[i]] = args[i + 1]
             i += 2
+        elif args[i] == "--black" and usage == CONFORM:
+            black, i = True, i + 1
         else:
             rest.append(args[i])
             i += 1
@@ -367,12 +535,29 @@ def capture_args(args: list[str]) -> int:
         len(rest) != 2
         or flags["--format"] not in graph.DTYPES
         or flags["--lower"] not in ("", "log_softmax")
+        or (black and flags["--lower"])  # a run lowers nothing
         or not all(eq and a and b for a, eq, b in pairs)
     ):
-        print(CAPTURE)
-        return 2
+        print(usage)
+        return None
     lowered = [flags["--lower"]] if flags["--lower"] else []
-    return capture(rest[0], rest[1], {a: b for a, _, b in pairs}, flags["--format"], lowered)
+    return rest, {a: b for a, _, b in pairs}, flags["--format"], lowered, black
+
+
+def capture_args(args: list[str]) -> int:
+    """`rtp capture` from its command line, or its usage and exit 2"""
+    p = parse(args, CAPTURE)
+    if p is None:
+        return 2
+    return capture(p[0][0], p[0][1], p[1], p[2], p[3])
+
+
+def conform_args(args: list[str]) -> int:
+    """`rtp conform` from its command line, or its usage and exit 2"""
+    p = parse(args, CONFORM)
+    if p is None:
+        return 2
+    return conform(p[0][0], p[0][1], p[1], p[2], p[3], p[4])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -390,6 +575,8 @@ def main(argv: list[str] | None = None) -> int:
         return gate(args[1:])
     if args[0] == "capture":
         return capture_args(args[1:])
+    if args[0] == "conform":
+        return conform_args(args[1:])
     print(f"rtp {args[0]}: not implemented yet ({COMMANDS[args[0]]} is missing)")
     return 2
 

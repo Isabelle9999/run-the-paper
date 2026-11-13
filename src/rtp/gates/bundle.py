@@ -18,6 +18,9 @@ from rtp import contract, migrate
 
 LATEST = "latest.json"
 NAMED = re.compile(r"(spec|vectors|verdict|card)\.[0-9a-f]{64}\.json")
+STORE = "verdicts"  # a spec's runs: the gate's reports and the conformance checker's verdicts
+STORED = re.compile(STORE + r"/verdict\.[0-9a-f]{64}\.json")
+CAPTURES = "captures"  # the captures and run records a verdict judged
 
 
 class Finding(NamedTuple):
@@ -44,6 +47,8 @@ def kind(name: str) -> str | None:
     named = NAMED.fullmatch(name)
     if name == LATEST:
         return "latest"
+    if STORED.fullmatch(name):
+        return "verdict"
     return named.group(1) if named else None
 
 
@@ -53,7 +58,9 @@ def at(b: Bundle, name: str) -> str:
 
 
 def load(root: Path, entry: contract.SpecEntry) -> Bundle:
-    """The bundle of one spec: every top-level document of its folder, subfolders ignored.
+    """The bundle of one spec: every top-level document of its folder and every verdict of its
+    store, each keyed by its name relative to the folder. Other subfolders and the store's gate
+    reports are ignored; any other file of the store is a name that names no kind.
 
     A folder that does not exist gives an empty bundle; a repeated key leaves the text without a
     document, since an object whose keys repeat has no single reading.
@@ -62,16 +69,18 @@ def load(root: Path, entry: contract.SpecEntry) -> Bundle:
     texts: dict[str, str] = {}
     docs: dict[str, object] = {}
     unknown: list[str] = []
-    for p in sorted(folder.glob("*.json")):
+    stored = [p for p in sorted((folder / STORE).glob("*")) if not p.name.startswith("gate.")]
+    for p in sorted(folder.glob("*.json")) + stored:
         if not p.is_file():  # a folder named like a document
             continue
-        if kind(p.name) is None:
-            unknown.append(p.name)
+        name = p.relative_to(folder).as_posix()
+        if kind(name) is None:
+            unknown.append(name)
             continue
         with p.open(encoding="utf-8", newline="") as f:  # the file's own newlines survive
-            texts[p.name] = f.read()
+            texts[name] = f.read()
         with contextlib.suppress(ValueError):  # the schema gate reports what does not parse
-            docs[p.name] = json.loads(texts[p.name], object_pairs_hook=migrate.unique)
+            docs[name] = json.loads(texts[name], object_pairs_hook=migrate.unique)
     return Bundle(entry.id, entry, folder, texts, docs, unknown)
 
 

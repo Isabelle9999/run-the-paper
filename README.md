@@ -66,6 +66,18 @@ separates from the spec, `variant` with the assignment the code matches, or
 on the judged inputs within the tolerance it names, not that the method
 works.
 
+The conformance runs of GRPO's benchmark targets, `benchmark/targets/grpo/`,
+are committed under `artifacts/grpo/`, white mode throughout: the reference
+`reference.py::grpo_loss` is `consistent`; each of the twelve mutants
+`mutants.py::c1` to `::c12` is `structural` at the clause it breaks,
+`rtp:grpo:c1` to `rtp:grpo:c12`; the Dr. GRPO target `drgrpo.py::grpo_loss`
+is a `variant` at `lengthNorm=false, stdNorm=false, kl=none`, once for each
+reading of `stdSample`, which it never reads; and `log_softmax.py::grpo_loss`
+is `unsupported`, naming `aten.log_softmax.int`, without
+`--lower log_softmax` and `consistent` with it. The export check runs
+`rtp_conform` on every committed capture again and fails on a verdict it no
+longer prints.
+
 The client `rtp.vectors.check.run` judges one suite against one function
 and needs no Lean. The function takes one keyword argument per input port,
 as nested lists unless an adapter is given (`adapt=lambda r:

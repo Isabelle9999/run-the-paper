@@ -27,8 +27,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import IO, cast
 
-from rtp import cli, contract
+from rtp import cli, contract, hash, migrate
+from rtp.capture import graph
 from rtp.gates import bundle, store
+from rtp.run import record
 
 ROOT = Path(__file__).resolve().parents[2]
 LEAN = ROOT / "lean"
@@ -558,19 +560,96 @@ def lean_lint() -> bool:
     return lean_build() and run(["lake", "lint"], LEAN)[0] == 0
 
 
+def inputs(data: bytes) -> str | None:
+    """the inputs hash a stored verdict names, none when it is no JSON or names none"""
+    try:
+        return bundle.txt(json.loads(data), "inputsHash")
+    except ValueError:
+        return None
+
+
+def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path]]:
+    """Every committed capture and run record judged again, after a fresh export and suite run.
+
+    Each record is put back in place and `rtp_conform` judges it as `rtp conform` did: the verdicts
+    it prints are exactly the committed verdicts whose inputs hash names the record, byte for
+    byte, and a record no committed verdict names is a finding. A file of `captures/` that reads
+    as neither a capture nor a run record is no record. Gives what is wrong, and the committed
+    verdicts judged here.
+    """
+    models: dict[str, type[graph.Capture | record.Run]] = {
+        "capture": graph.Capture,
+        "run": record.Run,
+    }
+    held = []
+    for p in sorted(before):
+        kind = p.name.split(".")[0]
+        if p.parent.name != bundle.CAPTURES or p.parent.parent.parent != art or kind not in models:
+            continue
+        with contextlib.suppress(ValueError, TypeError):  # no record
+            migrate.load(before[p].decode("utf-8"), models[kind])
+            held.append(p)
+    if not held:
+        return [], set()
+    entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
+    specs = {e.id.removeprefix("rtp:"): e for e in entries}
+    bad: list[str] = []
+    judged: set[Path] = set()
+    for p in held:
+        folder, rel = p.parent.parent, p.relative_to(ROOT).as_posix()
+        named = {
+            q: data
+            for q, data in before.items()
+            if q.parent == folder / store.STORE
+            and q.name.startswith("verdict.")
+            and inputs(data) == p.name.split(".")[1]
+        }
+        judged |= named.keys()
+        if not named:
+            bad.append(f"{rel}: no committed verdict names it")
+        e = specs.get(folder.name)
+        if e is None:
+            bad.append(f"{rel}: specs.json lists no spec of {folder.name}")
+            continue
+        p.write_bytes(before[p])
+        out = cli.judged(e.id, e.module, p)
+        if isinstance(out, str):
+            bad.append(f"{rel}: rtp_conform did not judge it\n{out}")
+            continue
+        printed = {
+            folder / store.STORE / f"verdict.{hash.hash_of(v)}.json": (
+                hash.canonical(v.model_dump(mode="json")) + "\n"
+            ).encode("utf-8")
+            for v in out
+        }
+        for q in sorted(printed.keys() | named.keys()):
+            at = q.relative_to(ROOT).as_posix()
+            if q not in named:
+                bad.append(f"{at}: a fresh rtp_conform of {rel} prints it, not committed")
+            elif q not in printed:
+                bad.append(f"{at}: no fresh rtp_conform of {rel} prints it")
+            elif named[q] != printed[q]:
+                bad.append(f"{at}: differs from what a fresh rtp_conform of {rel} prints")
+    return bad, judged
+
+
 def export_current() -> bool:
-    """`artifacts/` holds exactly what a fresh export and suite run write, byte for byte.
+    """`artifacts/` holds exactly what a fresh export, suite run and conformance run write.
 
     The export and then the suites run in place, on the tree cleared of its files, so every file
-    the run leaves is one it wrote; the tree is put back after, so the gate leaves it as it was. A
+    the run leaves is one it wrote; then `rtp_conform` judges every committed capture and run
+    record again (`conformed`). The tree is put back after, so the gate leaves it as it was. A
     run that cannot start (a `specs.json` it cannot open or read, a `lake` it cannot start) fails
     the gate with its reason. The gate's reports and every file of a spec's `captures/` are no
-    export's: a conformance run writes them.
+    export's, and a committed verdict is one only when it names a record judged again.
     """
     art = ROOT / "artifacts"
     before = {p: p.read_bytes() for p in art.rglob("*") if p.is_file()}
     folders = {p for p in art.rglob("*") if p.is_dir()}
     step = "export"
+    fresh: dict[Path, bytes] = {}  # what the export and the suites wrote
+    found: list[str] = []
+    judged: set[Path] = set()
     try:
         for p in before:
             p.unlink()
@@ -578,6 +657,10 @@ def export_current() -> bool:
         if code == 0:
             step = "vectors"
             code = cli.vectors([])
+        fresh = {p: p.read_bytes() for p in art.rglob("*") if p.is_file()}
+        if code == 0:
+            step = "conform"
+            found, judged = conformed(art, before)
     except (OSError, ValueError, TypeError, KeyError) as x:
         print(f"export: rtp {step} did not run\n{x}")
         code = 1
@@ -591,14 +674,14 @@ def export_current() -> bool:
             p.write_bytes(data)
     if code != 0:
         return False
-    written = set(after)
+    written = set(fresh)
     bad = [
         f"{p.relative_to(ROOT).as_posix()}: not committed" for p in sorted(written - before.keys())
     ]
     bad += [
         f"{p.relative_to(ROOT).as_posix()}: differs from a fresh export"
         for p in sorted(written & before.keys())
-        if before[p] != after[p]
+        if before[p] != fresh[p]
     ]
     bad += [
         f"{p.relative_to(ROOT).as_posix()}: no spec exports it"
@@ -610,7 +693,9 @@ def export_current() -> bool:
                 or p.parent.name == bundle.CAPTURES  # what a conformance run judged
             )
         )
+        and p not in judged  # a verdict of a record judged again
     ]
+    bad += found
     for line in bad:
         print(line)
     return not bad

@@ -150,6 +150,20 @@ run record it judged, which stays under `captures/`, so the evidence of a
 verdict is in the repository beside it. An export that changes the spec's
 hash removes the verdicts, captures and run records of the earlier one.
 
+The benchmark targets under `benchmark/targets/grpo/` are GRPO written as a
+library would write it: `reference.py`, `mutants.py` with one function `c<k>`
+per clause it breaks, `drgrpo.py` without length or standard deviation
+normalization and without the KL term, and `log_softmax.py`, the reference
+with a `log_softmax` that changes no value. Their committed runs are the
+evidence of the conformance checker. A capture is judged only when its graph
+is the same at every judged shape, so each target keeps it so: the advantage
+meets the per-token tensors through a broadcast that changes rank, and no
+count is read from a shape. The `export` check runs `lake exe rtp_conform`
+again on every committed capture and run record, after the fresh export and
+suite run, and fails when the verdicts it prints are not exactly the
+committed verdicts whose inputs hash names the record, or when no committed
+verdict names a record.
+
 ## Gates
 
 `src/rtp/gates/` holds one module per gate, each a function from one spec's

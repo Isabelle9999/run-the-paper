@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from rtp import check, cli
+from rtp.contract import Verdict
 from rtp.gates import provenance, store
 
 
@@ -1138,6 +1139,101 @@ def test_export_current_does_not_count_a_capture_as_an_export(
         assert check.export_current() is False
         assert f"artifacts/a/{stray}: no spec exports it" in capsys.readouterr().out
         (art / stray).unlink()
+
+
+FIXTURES = check.ROOT / "schema" / "fixtures" / "verdicts"
+
+
+def fixtures(h: str) -> list[Path]:
+    """the fixture verdicts whose inputs hash is `h`"""
+    return [
+        p
+        for p in sorted(FIXTURES.glob("verdict.*.json"))
+        if json.loads(p.read_text(encoding="utf-8"))["inputsHash"] == h
+    ]
+
+
+def records(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, list[Path]]:
+    """A committed export with the fixtures' judged capture and run record under `captures/`, and
+    a stub of `rtp_conform` that prints the first fixture verdict of each, its path put back."""
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    (tmp_path / "specs.json").write_text(json.dumps([SPEC_ENTRY]), encoding="utf-8")
+    art = tmp_path / "artifacts" / "a"
+    producers(monkeypatch, art)
+    committed()
+    (art / "captures").mkdir()
+    (art / store.STORE).mkdir()
+    held = []
+    for p in FIXTURES.glob("*.json"):
+        if p.name.split(".")[0] in ("capture", "run") and len(fixtures(p.name.split(".")[1])) > 1:
+            shutil.copy(p, art / "captures" / p.name)
+            held.append(art / "captures" / p.name)
+
+    def judged(id: str, module: str, path: Path) -> list[Verdict]:
+        assert (id, module) == ("rtp:a", "RunThePaper.Spec.M")
+        assert path.read_bytes() == (FIXTURES / path.name).read_bytes()  # put back to be judged
+        first = fixtures(path.name.split(".")[1])[0]
+        return [Verdict.model_validate_json(first.read_text(encoding="utf-8"))]
+
+    monkeypatch.setattr(cli, "judged", judged)
+    return art, sorted(held)
+
+
+def test_export_current_refuses_a_verdict_a_fresh_conform_does_not_print(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    art, held = records(monkeypatch, tmp_path)
+    for p in held:
+        first = fixtures(p.name.split(".")[1])[0]
+        shutil.copy(first, art / store.STORE / first.name)
+    assert check.export_current() is True
+    assert all(p.read_bytes() == (FIXTURES / p.name).read_bytes() for p in held)
+    cap = held[0]
+    first, second = fixtures(cap.name.split(".")[1])[:2]
+    of = f"a fresh rtp_conform of artifacts/a/captures/{cap.name}"
+    shutil.copy(second, art / store.STORE / second.name)
+    assert check.export_current() is False
+    out = capsys.readouterr().out
+    assert f"artifacts/a/{store.STORE}/{second.name}: no {of.removeprefix('a ')} prints it" in out
+    assert "no spec exports it" not in out
+    (art / store.STORE / second.name).unlink()
+    (art / store.STORE / first.name).write_text(
+        json.dumps(json.loads(first.read_text(encoding="utf-8")), indent=1), encoding="utf-8"
+    )
+    assert check.export_current() is False
+    assert f"{store.STORE}/{first.name}: differs from what {of} prints" in capsys.readouterr().out
+    (art / store.STORE / first.name).unlink()
+    (art / store.STORE / second.name).write_bytes(second.read_bytes())
+    assert check.export_current() is False
+    out = capsys.readouterr().out
+    assert f"artifacts/a/{store.STORE}/{first.name}: {of} prints it, not committed" in out
+    monkeypatch.setattr(cli, "judged", lambda _i, _m, _p: "rtp_conform rtp:a failed\nno graph")
+    assert check.export_current() is False
+    said = f"artifacts/a/captures/{cap.name}: rtp_conform did not judge it\nrtp_conform rtp:a"
+    assert said in capsys.readouterr().out
+    (tmp_path / "specs.json").write_text("[", encoding="utf-8")
+    assert check.export_current() is False
+    assert "export: rtp conform did not run\n" in capsys.readouterr().out
+
+
+def test_export_current_refuses_a_capture_no_verdict_names(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    art, held = records(monkeypatch, tmp_path)
+    assert [p.name.split(".")[0] for p in held] == ["capture", "run"]
+    (art / store.STORE / "verdict.json").write_text("not json\n", encoding="utf-8")
+    assert check.export_current() is False
+    out = capsys.readouterr().out
+    for p in held:
+        assert f"artifacts/a/captures/{p.name}: no committed verdict names it" in out
+    other = tmp_path / "artifacts" / "b" / "captures" / held[0].name
+    other.parent.mkdir(parents=True)
+    shutil.copy(held[0], other)
+    assert check.export_current() is False
+    out = capsys.readouterr().out
+    assert f"artifacts/b/captures/{other.name}: no committed verdict names it" in out
+    assert f"artifacts/b/captures/{other.name}: specs.json lists no spec of b" in out
+    assert other.read_bytes() == held[0].read_bytes()  # put back
 
 
 def manifest_without_floatlib(root: Path) -> None:

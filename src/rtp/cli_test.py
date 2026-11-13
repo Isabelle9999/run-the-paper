@@ -366,7 +366,10 @@ def test_gate_writes_a_report_whose_spec_hash_is_the_spec_s_content_hash(
     assert r.specHash == named.split(".")[1]
     suites = {p.name for p in folder.glob("vectors.*.json")}
     assert suites  # the committed suites are judged with the spec
-    assert set(r.judged) == {"latest.json", named, *suites}
+    at = ROOT / "artifacts" / folder.name
+    held = [*at.glob(f"{store.STORE}/verdict.*.json"), *at.glob("captures/*")]
+    runs = {p.relative_to(at).as_posix() for p in held}  # the committed conformance runs
+    assert set(r.judged) == {"latest.json", named, *suites, *runs}
     assert r.findings == []
 
 
@@ -398,7 +401,9 @@ def test_gate_fails_on_a_tampered_spec_artifact_with_binding_findings(
     r = report(folder)
     assert {f.code for f in r.findings} == {"binding/content", "binding/spec-hash"}
     named = [f.path for f in r.findings if f.code == "binding/spec-hash"]
-    assert all(p.startswith(f"artifacts/{folder.name}/vectors.") for p in named)  # the suites
+    at = ROOT / "artifacts" / folder.name
+    bound = [*at.glob("vectors.*.json"), *at.glob(f"{store.STORE}/verdict.*.json")]
+    assert sorted(named) == sorted(p.relative_to(ROOT).as_posix() for p in bound)
     assert r.inputsHash != before.inputsHash  # the run is bound to what it judged
     assert all(f.path.startswith("artifacts/") and f.hint for f in r.findings)
 

@@ -367,3 +367,64 @@ def test_a_variant_verdict_is_judged_only_against_one_spec_and_its_defaults(
     assert "the assignment is the default" not in {f.message for f in gated(tmp_path)}
     (folder / f"spec.{HEX}.json").write_text("{}\n", encoding="utf-8")  # two specs: none to read
     assert not [f for f in gated(tmp_path) if f.code == "conformance/assignment"]
+
+
+GRPO = ROOT / "artifacts" / "grpo"
+TARGETS = ROOT / "benchmark" / "targets" / "grpo"
+
+
+def runs(file: str, entry: str) -> list[tuple[contract.Verdict, dict[str, Any]]]:
+    """The committed verdicts of a benchmark target by its entry, each with the capture it judged,
+    every one of the target's current text."""
+    text = (TARGETS / file).read_bytes().decode("utf-8")
+    out = []
+    for p in sorted((GRPO / store.STORE).glob("verdict.*.json")):
+        v = contract.Verdict.model_validate(doc_of(p))
+        if v.target.repository == f"benchmark/targets/grpo/{file}" and v.target.entry == entry:
+            assert v.target.commit == f"sha256:{hash.sha256(text)}"
+            out.append((v, doc_of(GRPO / bundle.CAPTURES / f"capture.{v.inputsHash}.json")))
+    return out
+
+
+def test_the_reference_is_consistent_in_white_mode() -> None:
+    ((v, _),) = runs("reference.py", "grpo_loss")
+    assert (v.mode, v.outcome) == ("white", "consistent")
+    assert v.tolerance is not None
+    assert (v.tolerance.source, v.tolerance.id) == ("enclosure", v.vectorsHash)
+
+
+@pytest.mark.parametrize("clause", [f"c{k}" for k in range(1, 13)])
+def test_each_mutant_is_structural_at_the_clause_it_mutates(clause: str) -> None:
+    ((v, _),) = runs("mutants.py", clause)
+    assert (v.mode, v.outcome) == ("white", "structural")
+    assert v.localization is not None
+    assert v.localization.clause == f"rtp:grpo:{clause}"
+    assert f'"""rtp:grpo:{clause}, ' in (TARGETS / "mutants.py").read_text(encoding="utf-8")
+
+
+def test_the_dr_grpo_target_is_a_variant_without_length_or_std_normalization() -> None:
+    found = runs("drgrpo.py", "grpo_loss")
+    assert {v.outcome for v, _ in found} == {"variant"}
+    pinned = [{k.rpartition(":")[2]: o for k, o in (v.assignment or {}).items()} for v, _ in found]
+    assert all(a["lengthNorm"] == a["stdNorm"] == "false" and a["kl"] == "none" for a in pinned)
+    assert sorted(a["stdSample"] for a in pinned) == ["false", "true"]  # no std to read
+
+
+def test_log_softmax_is_unsupported_by_name_and_consistent_once_lowered() -> None:
+    found = {tuple(c["lowered"]): v for v, c in runs("log_softmax.py", "grpo_loss")}
+    assert sorted(found) == [(), ("log_softmax",)]
+    assert found[()].outcome == "unsupported"
+    assert "aten.log_softmax.int" in (found[()].reason or "")
+    assert found["log_softmax",].outcome == "consistent"
+
+
+def test_every_committed_verdict_names_a_committed_capture() -> None:
+    """and every committed capture is named by a verdict"""
+    for e in contract.specs((ROOT / "specs.json").read_text(encoding="utf-8")):
+        folder = ROOT / "artifacts" / e.id.removeprefix("rtp:")
+        held = {p.name for p in (folder / bundle.CAPTURES).glob("*.json")}
+        named = set()
+        for p in (folder / store.STORE).glob("verdict.*.json"):
+            v = contract.Verdict.model_validate(doc_of(p))
+            named.add(f"{conformance.RECORD[v.mode]}.{v.inputsHash}.json")
+        assert named == held

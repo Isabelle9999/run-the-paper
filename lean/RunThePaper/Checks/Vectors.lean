@@ -50,6 +50,23 @@ def keptKl (opt : String → Option String) : Except String GRPO.Variants := do
   | .ok () => "agrees"
   | .error e => e)
 
+/-- a spec document's `lean` record, with the source digest when one is given -/
+def leanDoc (source : Option String) : Json :=
+  Json.mkObj [("lean", Json.mkObj ([("module", toJson "RunThePaper.Spec.GRPO")] ++
+    (source.map fun s => [("source", toJson s)]).getD []))]
+
+/--
+info: ok
+the spec document's source is not the text of RunThePaper.Spec.GRPO; run rtp export
+the spec document records no source of RunThePaper.Spec.GRPO; run rtp export
+-/
+#guard_msgs in
+#eval for (d, t) in [(leanDoc (some (Artifact.Sha256.digest "text")), "text"),
+    (leanDoc (some (Artifact.Sha256.digest "text")), "text edited"), (leanDoc none, "text")] do
+  IO.println (match current d t with
+    | .ok () => "ok"
+    | .error e => e)
+
 /-- info: [zero mask, equal rewards] -/
 #guard_msgs in
 #eval IO.println (match grpoEnclosed with

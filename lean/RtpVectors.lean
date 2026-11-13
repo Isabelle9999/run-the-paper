@@ -12,9 +12,10 @@ per single-variant deviation from it. The spec modules are linked, so the inputs
 the ones the definitions declare and no module is read at run time.
 
 A suite is bound to the spec document `latest.json` names: the hash the document's file name says
-is checked against the digest of its text, and the variants and the signature's input ports the
-suite answers to are read out of that document, so a suite states what the exported spec says and
-not what the definition alone would say. The enclosed engine writes every suite, and a linked spec
+is checked against the digest of its text, the source digest it records against the digest of the
+module it names, so a module edited since the export refuses its suites, and the variants and the
+signature's input ports the suite answers to are read out of that document, so a suite states what
+the exported spec says and not what the definition alone would say. The enclosed engine writes every suite, and a linked spec
 carries the proof that its enclosed evaluation encloses its evaluation over the reals, so
 `enclosedSuite_encloses` covers every bound it writes; the exact engine has no suite-level theorem
 and writes none. A drawn case the engine does not determine refuses the suite.
@@ -178,12 +179,24 @@ def document (id : String) : IO (String × Json) := do
     throw (IO.userError s!"{name} holds the document of {digest}")
   return (digest, ← IO.ofExcept (Json.parse text))
 
+/-- the spec document was exported from `text`, the text of the module it names: the source
+digest it records is the digest of that text -/
+def current (doc : Json) (text : String) : Except String Unit := do
+  let l ← doc.getObjVal? "lean"
+  let m ← l.getObjValAs? String "module"
+  let some s := (l.getObjValAs? String "source").toOption
+    | throw s!"the spec document records no source of {m}; run rtp export"
+  unless s == Sha256.digest text do
+    throw s!"the spec document's source is not the text of {m}; run rtp export"
+
 /-- the suites of a spec, each a `Vectors` document: the assignment the argument names, or the
 default assignment and each single-variant deviation -/
 def documents (id : String) (arg : Option String) : IO (List Json) := do
   let some l := registry.lookup id | throw (IO.userError s!"rtp_vectors links no spec {id}")
   let (h, d) ← document id
   let lift {α : Type} (x : Except String α) : IO α := IO.ofExcept (x.mapError IO.userError)
+  let m ← lift (d.getObjVal? "lean" >>= (·.getObjValAs? String "module"))
+  lift (current d (← IO.FS.readFile (modToFilePath "." m.toName "lean")))
   let decl ← lift (d.getObjVal? "lean" >>= (·.getObjValAs? String "declaration"))
   unless decl == l.decl.toString do
     throw (IO.userError s!"rtp_vectors links the inputs of {l.decl}, the document is {decl}'s")

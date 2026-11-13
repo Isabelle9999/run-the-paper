@@ -77,9 +77,11 @@ than importing them, prints the suite of the assignment
 assignment's suite and then one per single-variant deviation, one `Vectors`
 document per line. A suite is bound to the spec document `latest.json`
 names: the executable checks the hash the document's file name says against
-the digest of its text, takes the variants and their defaults and the
-signature's input ports from that document, and refuses a case that does
-not name those ports. Every suite it prints is the enclosed engine's: a
+the digest of its text, refuses the spec when the module's source digest the
+document records is not the digest of that module's text now, so a module
+edited since its export writes no suite, takes the variants and their
+defaults and the signature's input ports from that document, and refuses a
+case that does not name those ports. Every suite it prints is the enclosed engine's: a
 linked spec carries `Sound`, the proof that its enclosed evaluation encloses
 its evaluation over the reals, so `enclosedSuite_encloses` covers every
 bound, and the exact engine, which has no theorem over a whole suite, writes

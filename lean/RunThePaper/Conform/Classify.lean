@@ -13,17 +13,21 @@ bounds, or bounds disjoint from the spec's, separates. The outcomes are decided 
 - `unsupported`, naming the reason: the capture's rejection, a port the spec's signature does not
   have or lacks, a kind the evaluator does not evaluate, graphs that differ across shapes, more
   than 1024 assignments, a case with no graph or a graph that does not evaluate;
-- `consistent`: the graph at the enclosed engine meets the suite, the tolerance its enclosures;
+- `consistent`: the graph meets the suite at the enclosed engine and at the IEEE carrier of the
+  format, the tolerance the suite's enclosures;
 - `numerical`: the graph at the IEEE carrier meets the spec at the same carrier, the tolerance the
-  bound `Ieee.ops_encloses` proves;
+  bound `Ieee.eval_contains` proves;
 - `variant`: every other assignment of the document's variants, in its order, compared the same
   way against its own suite, one verdict per assignment that meets;
-- `structural`: localized at the default assignment. An entry of the clause map is realized by a
-  node whose shape, unit axes dropped, is the entry's and whose IEEE enclosure meets the entry's
-  on every judged case; the clause is the first entry no node realizes. The node is the first that
-  has that entry's shape, realizes no entry, descends from an input, is the output or one of its
-  ancestors, and descends from a realizer of each entry the clause's entry consumes; the output
-  when none does. An entry the default assignment does not compute is left out.
+- `structural`: localized at the default assignment, over the nodes that are the output or one of
+  its ancestors. An entry of the clause map is realized by such a node when its shape, unit axes
+  dropped, is the entry's and its IEEE enclosure meets the entry's on every judged case; the
+  clause is the first entry no node realizes. The node is the first that has that entry's shape,
+  realizes no entry, is no input, descends from exactly the ports the entry's sub-computation
+  reads (`reads`, the probe evaluated over the ports), and descends from a realizer of each entry
+  the clause's entry consumes. An entry the default assignment does not
+  compute is left out. When every entry is realized, or no node is that clause's, the verdict is
+  `unsupported`, naming why: a structural verdict of a graph always names its node.
 
 A run record, what a target gave on every case of the suite, is judged in black mode by the same
 rules with each recorded value, a point, in place of the graph's output enclosures: `unsupported`
@@ -115,9 +119,11 @@ def product (vs : List Var) : List Choice :=
 /-- an assignment by the names the engines read -/
 def names (c : Choice) : List (String × String) := c.map fun (v, o) => (v.name, o)
 
-/-- the graph's output meets the suite's enclosure on every judged case -/
+/-- the graph's output meets the suite's enclosure on every judged case, at the enclosed engine
+and at the IEEE carrier -/
 def enclosed (s : Suite) (vals : List Values) (out : Nat) : Bool :=
-  (s.cases.zip vals).all fun (r, v) => r.out.all fun d => meets (v.encl.getD out none') (bounds d)
+  (s.cases.zip vals).all fun (r, v) => r.out.all fun d =>
+    meets (v.encl.getD out none') (bounds d) && meets (v.ieee.getD out none') (bounds d)
 
 /-- the graph's output at the IEEE carrier meets the spec's at the same carrier, at an assignment,
 on every case its suite judges -/
@@ -135,6 +141,55 @@ def ancestors (g : Graph) : Array (List Nat) :=
 /-- a shape with its unit axes dropped -/
 def flatShape (s : List Nat) : List Nat := s.filter (· != 1)
 
+/-- the ports a value is computed from, every operation the union of its operands' -/
+def Deps := List String
+
+/-- the ports of two values -/
+def Deps.join (a b : Deps) : Deps := (List.append a b).eraseDups
+
+instance : Inhabited Deps := ⟨[]⟩
+instance : Zero Deps := ⟨[]⟩
+instance : One Deps := ⟨[]⟩
+instance : Add Deps := ⟨Deps.join⟩
+instance : Sub Deps := ⟨Deps.join⟩
+instance : Mul Deps := ⟨Deps.join⟩
+instance : Div Deps := ⟨Deps.join⟩
+instance : Min Deps := ⟨Deps.join⟩
+instance : Max Deps := ⟨Deps.join⟩
+instance : Neg Deps := ⟨id⟩
+instance : Pow Deps Deps := ⟨Deps.join⟩
+instance : NatCast Deps := ⟨fun _ => []⟩
+instance : RatCast Deps := ⟨fun _ => []⟩
+instance : BEq Deps := ⟨fun _ _ => false⟩
+instance : LT Deps := ⟨fun _ _ => False⟩
+instance : LE Deps := ⟨fun _ _ => False⟩
+
+instance : MathFunctions Deps where
+  exp := id
+  tanh := id
+  cosh := id
+  sqrt := id
+  abs := id
+  log := id
+  pi := []
+  cos := id
+  sin := id
+  sinh := id
+
+/-- the dependency carrier as a scalar of the tensor library: a comparison never holds, so it
+reads the ports of a definition that does not branch on its scalars -/
+instance : Context Deps where
+  defaultEpsilon := []
+  decidableGT _ _ := isFalse id
+
+/-- the ports a map entry's sub-computation reads on a case at an assignment, every port when the
+probe does not evaluate -/
+def reads (j : Judge) (e : MapEntry) (a : List (String × String)) (c : Case) : List String :=
+  let ins : List (String × Dense Deps) := c.map fun (n, d) => (n, ⟨d.shape, d.data.map fun _ => [n]⟩)
+  match e.probe (List.lookup · a) ins with
+  | .ok d => d.data.foldl Deps.join []
+  | .error _ => j.ports
+
 /-- the clause and the node where a graph separates from the spec at an assignment -/
 def localize (j : Judge) (f : FloatFormat) (g : Graph) (vals : List Values)
     (a : List (String × String)) : Except String (Nat × Nat) := do
@@ -148,18 +203,24 @@ def localize (j : Judge) (f : FloatFormat) (g : Graph) (vals : List Values)
     flatShape (v.ieee.getD n none').shape == flatShape p.shape
   let realizes (n : Nat) (ds : List (Dense Encl)) : Bool := shaped n ds && (rows.zip ds).all
     fun ((_, v), p) => meets ⟨[], (v.ieee.getD n none').data⟩ ⟨[], p.data⟩
-  let idx := List.range g.nodes.size
-  let rz := ps.map fun (e, ds) => (e, ds, idx.filter (realizes · ds))
-  let some (last, _, _) := rz.getLast? | throw "the clause map localizes nothing"
-  let some (e, ds, _) := rz.find? (·.2.2.isEmpty) | return (last.clause, g.output)
   let up := ancestors g
-  let inputs := idx.filter fun m => g.nodes[m]?.any (·.kind == .input)
+  let idx := (List.range g.nodes.size).filter fun n =>
+    n == g.output || (up.getD g.output []).contains n
+  let rz := ps.map fun (e, ds) => (e, ds, idx.filter (realizes · ds))
+  let some (e, ds, _) := rz.find? (·.2.2.isEmpty)
+    | throw "the output separates, yet a node that reaches it realizes every clause of the map"
+  let port (m : Nat) : Option String :=
+    g.nodes[m]?.bind fun x => if x.kind == .input then some x.port else none
+  let needs := (rows.map fun (c, _) => reads j e a c).foldl Deps.join []
   let ok (n : Nat) : Bool :=
-    shaped n ds && !rz.any (·.2.2.contains n) && (up.getD n []).any inputs.contains &&
-      (n == g.output || (up.getD g.output []).contains n) &&
+    let from_ := (up.getD n []).filterMap port
+    shaped n ds && (port n).isNone && from_.all needs.contains && needs.all from_.contains &&
+      !rz.any (·.2.2.contains n) &&
       e.uses.all fun u => (rz.find? (·.1.clause == u)).all fun (_, _, rs) =>
         rs.any (up.getD n []).contains
-  return (e.clause, (idx.find? ok).getD g.output)
+  let some n := idx.find? ok
+    | throw s!"no node that reaches the output realizes clause {e.clause}, and none computes it"
+  return (e.clause, n)
 
 /-- a verdict over inputs of digest `h`: the target, the mode, the capture, an outcome with its
 fields -/
@@ -180,7 +241,7 @@ def tol (source id : String) : List (String × Json) :=
   [("tolerance", Json.mkObj [("source", toJson source), ("id", toJson id)])]
 
 /-- the tolerance of a comparison at the IEEE carrier -/
-def proved : List (String × Json) := tol "proved_bound" (toString ``Ieee.ops_encloses)
+def proved : List (String × Json) := tol "proved_bound" (toString ``Ieee.eval_contains)
 
 /-- the arguments of a target, by port, are the spec's inputs -/
 def bind (j : Judge) (what : String) (ports : List (String × String)) : Except String Unit := do

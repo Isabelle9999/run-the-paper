@@ -482,13 +482,22 @@ def conform(
     else:
         graph.write(folder, doc)
     entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
-    verdicts = judged(id, next(e.module for e in entries if e.id == id), path)
-    if isinstance(verdicts, str):
+    found = judged(id, next(e.module for e in entries if e.id == id), path)
+    verdicts = [] if isinstance(found, str) else found
+    asked = [assigned(id, v) for v in verdicts if variant(v)]
+    suites = [s for s in asked if isinstance(s, contract.Vectors)]
+    why = [found] if isinstance(found, str) else [s for s in asked if isinstance(s, str)]
+    if why:
         if not earlier:
             path.unlink()
-        print(f"rtp conform: {verdicts}")
+        print(f"rtp conform: {why[0]}")
         return 1
     print(f"wrote {path.relative_to(ROOT).as_posix()}")
+    for s in suites:
+        p = folder / f"vectors.{hash.hash_of(s)}.json"
+        text = hash.canonical(s.model_dump(mode="json")) + "\n"
+        p.write_text(text, encoding="utf-8", newline="\n")
+        print(f"wrote {p.relative_to(ROOT).as_posix()}")
     (folder / bundle.STORE).mkdir(exist_ok=True)
     for v in verdicts:
         p = folder / bundle.STORE / f"verdict.{hash.hash_of(v)}.json"
@@ -497,6 +506,27 @@ def conform(
         )
         print(f"wrote {p.relative_to(ROOT).as_posix()} {v.mode} {v.outcome}{said(v)}")
     return 0
+
+
+def variant(v: contract.Verdict) -> bool:
+    """whether a verdict is a variant judged against the enclosures of its own assignment's suite"""
+    return v.outcome == "variant" and v.tolerance is not None and v.tolerance.source == "enclosure"
+
+
+def assigned(id: str, v: contract.Verdict) -> contract.Vectors | str:
+    """the suite `rtp_vectors` writes for a variant verdict's assignment, refused unless it is the
+    suite the verdict's tolerance names; or why there is none"""
+    pairs = ",".join(f"{k.rpartition(':')[2]}={o}" for k, o in (v.assignment or {}).items())
+    code, out, err = lake(["exe", "rtp_vectors", id, pairs])
+    if code != 0:
+        return f"rtp_vectors {id} {pairs} failed\n{err}"
+    try:
+        s = migrate.load(out, contract.Vectors)
+    except (ValueError, TypeError) as x:
+        return f"the suite of {pairs} is not a valid Vectors\n{x}"
+    if v.tolerance is None or hash.hash_of(s) != v.tolerance.id:
+        return f"the suite of {pairs} is not the suite the verdict names"
+    return s
 
 
 def judged(id: str, module: str, path: Path) -> list[contract.Verdict] | str:

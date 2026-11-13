@@ -17,8 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from rtp import check, cli
-from rtp.contract import Verdict
+from rtp import check, cli, hash
+from rtp.capture import graph
+from rtp.contract import Vectors, Verdict
 from rtp.gates import provenance, store
 
 
@@ -1176,6 +1177,11 @@ def records(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, list
         return [Verdict.model_validate_json(first.read_text(encoding="utf-8"))]
 
     monkeypatch.setattr(cli, "judged", judged)
+    monkeypatch.setattr(  # a fresh capture of a file target writes the committed one
+        check,
+        "recaptured",
+        lambda _i, c: f"wrote artifacts/a/captures/capture.{hash.hash_of(c)}.json\n",
+    )
     return art, sorted(held)
 
 
@@ -1214,6 +1220,76 @@ def test_export_current_refuses_a_verdict_a_fresh_conform_does_not_print(
     (tmp_path / "specs.json").write_text("[", encoding="utf-8")
     assert check.export_current() is False
     assert "export: rtp conform did not run\n" in capsys.readouterr().out
+
+
+def test_export_current_captures_a_file_target_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    art, held = records(monkeypatch, tmp_path)
+    for p in held:
+        first = fixtures(p.name.split(".")[1])[0]
+        shutil.copy(first, art / store.STORE / first.name)
+    assert check.export_current() is True
+    torchless = "rtp capture: torch is not installed; run uv sync --group capture\n"
+    monkeypatch.setattr(check, "recaptured", lambda _i, _c: torchless)
+    assert check.export_current() is False
+    (cap,) = [p for p in held if p.name.startswith("capture.")]
+    said = f"artifacts/a/captures/{cap.name}: a fresh capture of its target does not write it\n"
+    assert said + torchless in capsys.readouterr().out
+
+
+def test_recaptured_runs_rtp_capture_with_torch(monkeypatch: pytest.MonkeyPatch) -> None:
+    (p,) = [p for p in sorted(FIXTURES.glob("capture.*.json")) if fixtures(p.name.split(".")[1])][
+        :1
+    ]
+    cap = graph.Capture.model_validate_json(p.read_text(encoding="utf-8"))
+    cap = cap.model_copy(update={"lowered": ["log_softmax"]})
+    seen: list[list[str]] = []
+
+    def run(cmd: list[str]) -> tuple[int, str]:
+        seen.append(cmd)
+        return 0, "wrote it\n"
+
+    monkeypatch.setattr(check, "run", run)
+    assert check.recaptured("rtp:a", cap) == "wrote it\n"
+    ports = ",".join(f"{k}={a}" for k, a in cap.ports.items())
+    target = f"{cap.target.repository}::{cap.target.entry}"
+    uv = ["uv", "run", "--locked", "--group", "capture", "rtp", "capture", "rtp:a", target]
+    assert seen == [[*uv, "--ports", ports, "--format", cap.format, "--lower", "log_softmax"]]
+
+
+def test_export_current_judges_the_suite_of_each_variant_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    art, held = records(monkeypatch, tmp_path)
+    cap, rec = (next(p for p in held if p.name.startswith(k)) for k in ("capture.", "run."))
+    variant = next(
+        p
+        for p in fixtures(cap.name.split(".")[1])
+        if json.loads(p.read_text(encoding="utf-8"))["outcome"] == "variant"
+    )
+    first = fixtures(rec.name.split(".")[1])[0]
+    for v in (variant, first):
+        shutil.copy(v, art / store.STORE / v.name)
+    tol = json.loads(variant.read_text(encoding="utf-8"))["tolerance"]["id"]
+    suite = FIXTURES / f"vectors.{tol}.json"
+    shutil.copy(suite, art / suite.name)
+
+    def judged(_i: str, _m: str, path: Path) -> list[Verdict]:
+        pick = variant if path.name.startswith("capture.") else first
+        return [Verdict.model_validate_json(pick.read_text(encoding="utf-8"))]
+
+    monkeypatch.setattr(cli, "judged", judged)
+    own = Vectors.model_validate_json(suite.read_text(encoding="utf-8"))
+    monkeypatch.setattr(cli, "assigned", lambda _i, _v: own)
+    assert check.export_current() is True  # the variant's suite is no export's, and judged
+    (art / suite.name).write_text("tampered\n", encoding="utf-8")
+    assert check.export_current() is False
+    said = f"artifacts/a/{suite.name}: is not the suite rtp_vectors writes for the variant"
+    assert said in capsys.readouterr().out
+    monkeypatch.setattr(cli, "assigned", lambda _i, _v: "rtp_vectors rtp:a failed")
+    assert check.export_current() is False
+    assert said + "\nrtp_vectors rtp:a failed" in capsys.readouterr().out
 
 
 def test_export_current_refuses_a_capture_no_verdict_names(

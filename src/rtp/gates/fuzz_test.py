@@ -260,7 +260,7 @@ def verdict(
             "clause": draw(st.sampled_from([c["id"] for c in cs])),
             "code": f"{n['aten']} at {n['source']}",
         }
-    proved = {"source": "proved_bound", "id": "RunThePaper.Conform." + draw(NAMES)}
+    proved = {"source": "proved_bound", "id": conformance.PROVED}
     tolerance = {"source": "enclosure", "id": of_suite[0]} if outcome == "consistent" else proved
     assigned = None
     if outcome == "variant":  # every variant pinned, one of them off its default

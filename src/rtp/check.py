@@ -568,34 +568,45 @@ def inputs(data: bytes) -> str | None:
         return None
 
 
+def recaptured(id: str, cap: graph.Capture) -> str:
+    """what a fresh `rtp capture` of a committed capture's target prints, torch synced for it"""
+    t = cap.target
+    ports = ",".join(f"{p}={a}" for p, a in cap.ports.items())
+    lower = [a for x in cap.lowered for a in ("--lower", x)]
+    target = f"{t.repository}::{t.entry}"
+    cmd = ["uv", "run", "--locked", "--group", "capture", "rtp", "capture", id, target]
+    return run([*cmd, "--ports", ports, "--format", cap.format, *lower])[1]
+
+
 def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path]]:
     """Every committed capture and run record judged again, after a fresh export and suite run.
 
-    Each record is put back in place and `rtp_conform` judges it as `rtp conform` did: the verdicts
-    it prints are exactly the committed verdicts whose inputs hash names the record, byte for
-    byte, and a record no committed verdict names is a finding. A file of `captures/` that reads
-    as neither a capture nor a run record is no record. Gives what is wrong, and the committed
-    verdicts judged here.
+    A capture of a file of this repository is first captured again (`recaptured`), which must
+    write that capture byte for byte. Each record is put back in place and `rtp_conform` judges it
+    as `rtp conform` did: the verdicts it prints are exactly the committed verdicts whose inputs
+    hash names the record, byte for byte, and a record no committed verdict names is a finding.
+    The suite of each variant it prints is the one `rtp_vectors` writes for its assignment. A file
+    of `captures/` that reads as neither a capture nor a run record is no record. Gives what is
+    wrong, and the committed verdicts and suites judged here.
     """
     models: dict[str, type[graph.Capture | record.Run]] = {
         "capture": graph.Capture,
         "run": record.Run,
     }
-    held = []
+    held: list[tuple[Path, graph.Capture | record.Run]] = []
     for p in sorted(before):
         kind = p.name.split(".")[0]
         if p.parent.name != bundle.CAPTURES or p.parent.parent.parent != art or kind not in models:
             continue
         with contextlib.suppress(ValueError, TypeError):  # no record
-            migrate.load(before[p].decode("utf-8"), models[kind])
-            held.append(p)
+            held.append((p, migrate.load(before[p].decode("utf-8"), models[kind])))
     if not held:
         return [], set()
     entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
     specs = {e.id.removeprefix("rtp:"): e for e in entries}
     bad: list[str] = []
     judged: set[Path] = set()
-    for p in held:
+    for p, doc in held:
         folder, rel = p.parent.parent, p.relative_to(ROOT).as_posix()
         named = {
             q: data
@@ -611,11 +622,23 @@ def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path
         if e is None:
             bad.append(f"{rel}: specs.json lists no spec of {folder.name}")
             continue
+        if isinstance(doc, graph.Capture) and doc.target.commit.startswith("sha256:"):
+            again = recaptured(e.id, doc)
+            if f"wrote {rel}" not in again.splitlines():
+                bad.append(f"{rel}: a fresh capture of its target does not write it\n{again}")
         p.write_bytes(before[p])
         out = cli.judged(e.id, e.module, p)
         if isinstance(out, str):
             bad.append(f"{rel}: rtp_conform did not judge it\n{out}")
             continue
+        for v in filter(cli.variant, out):
+            s = cli.assigned(e.id, v)
+            q = folder / f"vectors.{v.tolerance.id if v.tolerance else ''}.json"
+            judged.add(q)
+            text = s if isinstance(s, str) else hash.canonical(s.model_dump(mode="json")) + "\n"
+            if before.get(q) != text.encode("utf-8"):
+                at = q.relative_to(ROOT).as_posix()
+                bad.append(f"{at}: is not the suite rtp_vectors writes for the variant\n{text}")
         printed = {
             folder / store.STORE / f"verdict.{hash.hash_of(v)}.json": (
                 hash.canonical(v.model_dump(mode="json")) + "\n"

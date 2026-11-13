@@ -9,8 +9,11 @@ per shape, judged against the suite of the paper's reading of those cases, every
 pinned: the GRPO objective written as a graph is consistent; with its clipping bound a binary32
 rounding of the paper's, judged at binary32, numerical; the Dr. GRPO objective a variant, once
 per reading of the standard deviation, which it does not compute; with the importance ratio
-inverted structural, at the ratio's clause and the node that inverts it; and unsupported, naming
-the reason, for a rejection, a port the capture lacks and a kind the evaluator does not evaluate.
+inverted structural, at the ratio's clause and the node that inverts it; with `c * c - c * c`,
+`c = 2 ^ 100`, added inside the ratio, which is zero over the reals and overflows binary32,
+structural at binary32 at the ratio's clause; with it added to the output, which no clause covers,
+unsupported at binary32, naming why; and unsupported, naming the reason, for a rejection, a port
+the capture lacks and a kind the evaluator does not evaluate.
 A check graph records its wire kind as its operator.
 
 Run records of the same cases are judged in black mode: the suite's own midpoints are consistent; the upper bound of the paper's reading at
@@ -118,7 +121,7 @@ def lines (cap : Json) : String :=
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" (grpoNodes [0, 1] "6/5")))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"numerical","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.ops_encloses","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"numerical","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary32" (grpoNodes [0, 1] "5033165/4194304")))
 
@@ -129,9 +132,36 @@ info: {"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" drNodes))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c4","code":"sub at grpo.py:5","node":5},"mode":"white","outcome":"structural","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.ops_encloses","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c4","code":"sub at grpo.py:5","node":5},"mode":"white","outcome":"structural","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" (grpoNodes [1, 0] "6/5")))
+
+/-- `c * c - c * c` with `c = 2 ^ 100`, as nodes from `k`, then broadcast to the per-token shape -/
+def overflow (k : Nat) (shape : List String) : List Spec :=
+  [cst "1267650600228229401496703205376", op "mul_elem" [k, k] [], op "sub" [k + 1, k + 1] [],
+    op "broadcast_to" [k + 2] shape]
+
+/-- the GRPO objective with the overflow added to the ratio's log difference -/
+def ratioOverflow : List Spec :=
+  ins ++ overflow 5 gt ++ [op "sub" [0, 1] gt, op "add" [9, 8] gt] ++
+    ((grpoNodes [0, 1] "6/5").drop 6).map fun (kind, ps, s, more) =>
+      (kind, ps.map fun p => if p == 5 then 10 else if p > 5 then p + 5 else p, s, more)
+
+/-- the GRPO objective with the overflow added to its output -/
+def outputOverflow : List Spec :=
+  grpoNodes [0, 1] "6/5" ++ (overflow 43 []).take 3 ++ [op "add" [42, 45] []]
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c4","code":"sub at grpo.py:9","node":9},"mode":"white","outcome":"structural","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary32" ratioOverflow))
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the output separates, yet a node that reaches it realizes every clause of the map","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary32" outputOverflow))
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"consistent","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"suite","source":"enclosure"},"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary64" outputOverflow))
 
 /-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the capture rejects aten.gather.default at grpo.py:3: NotImplementedError: unsupported PyTorch op: aten.gather.default","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
@@ -190,7 +220,7 @@ def blackLines (run : Json) : String :=
 #guard_msgs in
 #eval IO.println (blackLines (runOf "binary64" (outputsAt [] mid)))
 
-/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"numerical","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.ops_encloses","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"numerical","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (blackLines (runOf "binary32" binary32Hi))
 
@@ -202,12 +232,12 @@ info: {"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:
 #eval IO.println (blackLines (runOf "binary64"
   (outputsAt [("lengthNorm", "false"), ("stdNorm", "false"), ("kl", "none")] mid)))
 
-/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"structural","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.ops_encloses","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"structural","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (blackLines (runOf "binary64"
   (outputsAt [] fun d => ⟨d.shape, (mid d).data.map (· + 1)⟩)))
 
-/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"structural","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.ops_encloses","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"structural","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (blackLines (runOf "binary64" ((outputsAt [] mid).set 0 none)))
 

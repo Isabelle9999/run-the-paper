@@ -125,6 +125,9 @@ def test_the_runner_child_refuses_sockets_and_processes(
         "os.exec",
         "os.spawn",
         "os.posix_spawn",
+        "os.fork",
+        "os.forkpty",
+        "ctypes.dlopen",
     ):
         with pytest.raises(PermissionError, match=f"refuses {event}"):
             child.guard(event, ())

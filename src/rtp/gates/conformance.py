@@ -8,15 +8,14 @@ about an outcome's fields: a judged outcome names its suite and was not judged o
 holds no graph or no output, an unsupported one names its reason and no tolerance, a variant
 verdict pins every declared variant at an assignment other than the default, a localization is a
 node of every graph of the capture with that node's code, `consistent` is the suite's enclosure,
-`numerical` and `structural` a bound proved in `RunThePaper.Conform`, and a variant's enclosure
-is the suite of its own assignment. Whether the code computes what the verdict says is the
-checker's answer, which this gate never recomputes: it runs no Lean.
+`numerical` and `structural` the one bound the checker proves for its graph evaluation, and a
+variant's enclosure is a committed suite of its own assignment. Whether the code computes what
+the verdict says is the checker's answer, which this gate never recomputes: it runs no Lean.
 """
 
 import contextlib
 import hashlib
 import json
-import re
 from pathlib import Path
 
 from rtp import migrate
@@ -28,14 +27,13 @@ HINTS = {
     "conformance/outcome": "a judged outcome names its suite; an unsupported one only its reason",
     "conformance/assignment": "a variant verdict pins every variant, and not at the default",
     "conformance/localization": "localize at a node of the capture's graphs, with its code",
-    "conformance/tolerance": "consistent is the suite's enclosure; a bound is proved in Conform",
+    "conformance/tolerance": "consistent is the suite's enclosure, a variant's its own suite",
 }
 
 JUDGED = ("consistent", "numerical", "structural", "variant")
 RECORD = {"white": "capture", "black": "run"}  # the record each mode judges
 BOUND = {"consistent": "enclosure", "numerical": "proved_bound", "structural": "proved_bound"}
-PROVED = "RunThePaper.Conform."  # where every bound a verdict names is proved
-HEX = re.compile(r"[0-9a-f]{64}")
+PROVED = "RunThePaper.Conform.Ieee.eval_contains"  # the bound every proved tolerance names
 
 
 def records(folder: Path) -> dict[str, tuple[str, object]]:
@@ -137,9 +135,8 @@ def localization(doc: object, rec: object, path: str) -> list[Finding]:
 def tolerance(doc: object, suites: dict[str | None, object], path: str) -> list[Finding]:
     """The tolerance an outcome is judged with: its source, and the suite or the bound it names.
 
-    A variant's enclosure is the suite of its own assignment; the suites committed are the default
-    and each single-variant deviation, so a suite of another assignment may be absent here, and is
-    then judged only as a digest that is not the default suite's.
+    A variant's enclosure is a suite committed beside the verdict, of the verdict's assignment and
+    not the default suite: `rtp conform` writes the suite of every assignment it reports.
     """
     tol = bundle.obj(doc, "tolerance")
     if not tol:
@@ -154,12 +151,12 @@ def tolerance(doc: object, suites: dict[str | None, object], path: str) -> list[
         out.append(
             Finding("conformance/tolerance", path, f"the enclosure {i} is not the suite {vh}")
         )
-    other = i in suites and bundle.obj(suites[i], "assignment") != bundle.obj(doc, "assignment")
-    if src == "enclosure" and o == "variant" and (i == vh or not HEX.fullmatch(i or "") or other):
+    own = i in suites and bundle.obj(suites[i], "assignment") == bundle.obj(doc, "assignment")
+    if src == "enclosure" and o == "variant" and (i == vh or not own):
         says = f"the enclosure {i} is no suite of the verdict's assignment"
         out.append(Finding("conformance/tolerance", path, says))
-    if src == "proved_bound" and not (i or "").startswith(PROVED):
-        says = f"the bound {i} is no theorem of {PROVED.removesuffix('.')}"
+    if src == "proved_bound" and i != PROVED:
+        says = f"the bound {i} is not {PROVED}"
         out.append(Finding("conformance/tolerance", path, says))
     return out
 

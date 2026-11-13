@@ -232,8 +232,8 @@ def lower_graph(g: dict[str, Any], fmt: str, lowered: list[str]) -> Graph | Reje
         return ids[a["node"]]
 
     def widen(r: dict[str, Any], i: int, shape: list[int]) -> int:
-        if nodes[i].shape == shape:
-            return i
+        """an operand broadcast to `shape`, a node even where it is the identity, so a graph
+        is one graph at every shape"""
         if not fits(nodes[i].shape, shape):
             raise Refused(f"shape {nodes[i].shape} does not broadcast to {shape}")
         return emit(r, "broadcast_to", [i], shape)

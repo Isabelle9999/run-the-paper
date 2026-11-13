@@ -183,46 +183,72 @@ def group (s axes : List Nat) (k : Nat) : Nat :=
 def groups {α : Type} (n : Nat) (key : Nat → Nat) (xs : Array α) : Array (Array α) :=
   xs.zipIdx.foldl (fun b (x, j) => b.modify (key j) (·.push x)) (Array.replicate n #[])
 
-variable {α : Type} [Context α]
+/-- the axes a reduction node sums over, of an operand of shape `s` -/
+def Node.over (n : Node) (s : List Nat) : List Nat :=
+  if n.kind == .sum then List.range s.length else n.axes
 
-/-- the value of one node, given the values of the nodes before it -/
-def step (sum : Array α → α) (ins : List (String × Dense α)) (vals : Array (Dense α)) (n : Node) :
-    Except String (Dense α) := do
+/-- what `step` refuses of a node, from the shape and the number of entries of each operand and
+of the input the node reads, the reason naming the node -/
+def check (n : Node) (ps : List (List Nat × Nat)) (input : Option (List Nat × Nat)) :
+    Except String Unit := do
   let fail {β : Type} (m : String) : Except String β :=
     throw s!"node {n.id} ({Interop.PyTorch.Wire.tag n.kind}): {m}"
-  unless n.id == vals.size do fail "a node's id is its position"
-  unless supported.contains n.kind do fail "the kind is not evaluated"
-  let ps ← n.parents.mapM fun p => (vals[p]?).elim (fail s!"node {p} is not before it") pure
-  let same (d : Dense α) : Except String Unit := do
-    unless d.shape == n.shape && d.data.size == size n.shape do
-      fail s!"an operand of shape {d.shape} is not of the node's shape {n.shape}"
-  let unary (op : α → α) : Except String (Dense α) := do
+  let same (d : List Nat × Nat) : Except String Unit := do
+    unless d.1 == n.shape && d.2 == size n.shape do
+      fail s!"an operand of shape {d.1} is not of the node's shape {n.shape}"
+  let one : Except String (List Nat × Nat) := do
     let [a] := ps | fail s!"{ps.length} operands, not one"
-    same a
-    return ⟨n.shape, a.data.map op⟩
-  let binary (op : α → α → α) : Except String (Dense α) := do
+    return a
+  let two : Except String Unit := do
     let [a, b] := ps | fail s!"{ps.length} operands, not two"
     same a
     same b
-    return ⟨n.shape, a.data.zipWith op b.data⟩
-  let reduced : Except String (Dense α × List Nat × Array (Array α)) := do
-    let [a] := ps | fail s!"{ps.length} operands, not one"
-    unless a.data.size == size a.shape do fail "an operand's entries do not fill its shape"
-    let axes := if n.kind == .sum then List.range a.shape.length else n.axes
-    unless axes.all (· < a.shape.length) do fail s!"an axis of {axes} is not one of {a.shape}"
-    let out := if n.keepdim then kept a.shape axes
-      else (a.shape.zipIdx.filter fun (_, i) => i ∉ axes).map (·.1)
+  let reduced : Except String Unit := do
+    let (s, k) ← one
+    unless k == size s do fail "an operand's entries do not fill its shape"
+    let axes := n.over s
+    unless axes.all (· < s.length) do fail s!"an axis of {axes} is not one of {s}"
+    let out := if n.keepdim then kept s axes
+      else (s.zipIdx.filter fun (_, i) => i ∉ axes).map (·.1)
     unless out == n.shape do fail s!"the reduction gives shape {out}, not {n.shape}"
-    return (a, axes, groups (size out) (group a.shape axes) a.data)
   match n.kind with
   | .input =>
-    let some d := List.lookup n.port ins | fail s!"the case has no input {n.port}"
+    let some d := input | fail s!"the case has no input {n.port}"
     unless ps.isEmpty do fail "an input reads no node"
     same d
-    return d
   | .const =>
     unless ps.isEmpty && n.value.size == size n.shape do fail "a constant's entries fill its shape"
-    return ⟨n.shape, n.value.map (fun q : ℚ => (q : α))⟩
+  | .detach | .inv | .abs | .sqrt | .exp | .log => same (← one)
+  | .add | .sub | .mulElem | .maxElem | .minElem => two
+  | .reshape =>
+    let (s, k) ← one
+    unless k == size n.shape do fail s!"shape {s} is not reshaped to {n.shape}"
+  | .broadcastTo =>
+    let (s, k) ← one
+    unless fits s n.shape && k == size s do fail s!"shape {s} does not broadcast to {n.shape}"
+  | .reduceSum | .sum | .reduceMean => reduced
+  | .softmax =>
+    same (← one)
+    unless n.axis < n.shape.length do fail s!"the axis {n.axis} is not one of {n.shape}"
+  | _ => fail "the kind is not evaluated"
+
+variable {α : Type} [Context α]
+
+/-- the empty tensor -/
+def empty : Dense α := ⟨[], #[]⟩
+
+/-- the value of a node `check` admits, from its operands and the input it reads -/
+def compute (sum : Array α → α) (n : Node) (ps : List (Dense α)) (input : Option (Dense α)) :
+    Dense α :=
+  let a := ps.headD empty
+  let b := ps.getD 1 empty
+  let unary (op : α → α) : Dense α := ⟨n.shape, a.data.map op⟩
+  let binary (op : α → α → α) : Dense α := ⟨n.shape, a.data.zipWith op b.data⟩
+  let axes := n.over a.shape
+  let gs := groups (size n.shape) (group a.shape axes) a.data
+  match n.kind with
+  | .input => input.getD empty
+  | .const => ⟨n.shape, n.value.map (fun q : ℚ => (q : α))⟩
   | .detach => unary id
   | .add => binary (· + ·)
   | .sub => binary (· - ·)
@@ -234,34 +260,36 @@ def step (sum : Array α → α) (ins : List (String × Dense α)) (vals : Array
   | .sqrt => unary MathFunctions.sqrt
   | .exp => unary MathFunctions.exp
   | .log => unary MathFunctions.log
-  | .reshape =>
-    let [a] := ps | fail s!"{ps.length} operands, not one"
-    unless a.data.size == size n.shape do fail s!"shape {a.shape} is not reshaped to {n.shape}"
-    return ⟨n.shape, a.data⟩
-  | .broadcastTo =>
-    let [a] := ps | fail s!"{ps.length} operands, not one"
-    unless fits a.shape n.shape && a.data.size == size a.shape do
-      fail s!"shape {a.shape} does not broadcast to {n.shape}"
-    return ⟨n.shape, (Array.range (size n.shape)).map fun k =>
+  | .reshape => ⟨n.shape, a.data⟩
+  | .broadcastTo => ⟨n.shape, (Array.range (size n.shape)).map fun k =>
       a.data.getD (spread a.shape n.shape k) default⟩
-  | .reduceSum | .sum =>
-    let (_, _, gs) ← reduced
-    return ⟨n.shape, gs.map sum⟩
+  | .reduceSum | .sum => ⟨n.shape, gs.map sum⟩
   | .reduceMean =>
-    let (a, axes, gs) ← reduced
     let count := size (axes.map fun i => a.shape.getD i 0)
-    return ⟨n.shape, gs.map fun g => sum g / (count : α)⟩
+    ⟨n.shape, gs.map fun g => sum g / (count : α)⟩
   | .softmax =>
-    let [a] := ps | fail s!"{ps.length} operands, not one"
-    same a
-    unless n.axis < n.shape.length do fail s!"the axis {n.axis} is not one of {n.shape}"
     let key := group n.shape [n.axis]
     let ms := (groups (size (kept n.shape [n.axis])) key a.data).map fun g =>
       g.foldl max (g.getD 0 default)
     let es := a.data.zipIdx.map fun (x, j) => MathFunctions.exp (x - ms.getD (key j) default)
     let ss := (groups ms.size key es).map sum
-    return ⟨n.shape, es.zipIdx.map fun (e, j) => e / ss.getD (key j) default⟩
-  | _ => fail "the kind is not evaluated"
+    ⟨n.shape, es.zipIdx.map fun (e, j) => e / ss.getD (key j) default⟩
+  | _ => empty
+
+/-- the shape and the number of entries of a tensor -/
+def dims (d : Dense α) : List Nat × Nat := (d.shape, d.data.size)
+
+/-- the value of one node, given the values of the nodes before it -/
+def step (sum : Array α → α) (ins : List (String × Dense α)) (vals : Array (Dense α)) (n : Node) :
+    Except String (Dense α) := do
+  let fail {β : Type} (m : String) : Except String β :=
+    throw s!"node {n.id} ({Interop.PyTorch.Wire.tag n.kind}): {m}"
+  unless n.id == vals.size do fail "a node's id is its position"
+  unless supported.contains n.kind do fail "the kind is not evaluated"
+  let ps ← n.parents.mapM fun p => (vals[p]?).elim (fail s!"node {p} is not before it") pure
+  let input := List.lookup n.port ins
+  check n (ps.map dims) (input.map dims)
+  return compute sum n ps input
 
 /-- every node's value in graph order, on one case's inputs; `sum` sums an array of the carrier -/
 def eval (sum : Array α → α) (g : Graph) (ins : List (String × Dense α)) :

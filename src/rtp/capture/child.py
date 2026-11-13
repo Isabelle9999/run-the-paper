@@ -1,9 +1,10 @@
 """The capture child, run as `python -I child.py` in the sandbox with its request on stdin.
 
 It imports nothing of `rtp`, so it runs with the standard library and torch alone. Before the
-target is loaded it installs an audit hook that refuses sockets and new processes, so the code
-under capture can reach neither through Python. It exports the target function once per shape of
-the request with `torch.export`, offers every node to the tensor library's adapter on its own, and
+target is loaded it installs an audit hook that refuses sockets, new processes, forks and native
+libraries, so the code under capture can reach none of them through Python. It exports the target
+function once per shape of the request with `torch.export` in strict mode, whose trace keeps the
+target's own frames, offers every node to the tensor library's adapter on its own, and
 writes per graph every node with its arguments, shape, dtype, source line in the target and the
 adapter's answer, and every lifted constant with its values as exact rationals. A target that does
 not load, does not take the ports, or does not export is written as the reason.
@@ -21,12 +22,22 @@ from fractions import Fraction
 from types import ModuleType
 from typing import IO, Any
 
-REFUSED = ("socket.", "subprocess.Popen", "os.system", "os.exec", "os.spawn", "os.posix_spawn")
+REFUSED = (  # a socket, a new process, a fork that outlives the timeout, native code
+    "socket.",
+    "subprocess.Popen",
+    "os.system",
+    "os.exec",
+    "os.spawn",
+    "os.posix_spawn",
+    "os.fork",
+    "os.forkpty",
+    "ctypes.dlopen",
+)
 DTYPES = {"binary32": "float32", "binary64": "float64"}
 
 
 def guard(event: str, _args: tuple[object, ...]) -> None:
-    """the audit hook: a socket or a new process is refused"""
+    """the audit hook: a socket, a new process, a fork or a native library is refused"""
     if event.startswith(REFUSED):
         raise PermissionError(f"the capture sandbox refuses {event}")
 
@@ -154,7 +165,7 @@ def run(torch: Any, req: dict[str, Any]) -> dict[str, Any]:
                 ).reshape(g[names[q]]["shape"])
                 for q in order
             )
-            ep = torch.export.export(model, xs)
+            ep = torch.export.export(model, xs, strict=True)
             if "log_softmax" in req["lower"]:
                 ep = ep.run_decompositions({torch.ops.aten.log_softmax.int: naive})
             if any(s.kind.name != "USER_OUTPUT" for s in ep.graph_signature.output_specs):

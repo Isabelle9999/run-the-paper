@@ -133,7 +133,7 @@ fed in.
   with no outputs), and no tolerance; `consistent` when every judged case
   meets the suite's enclosure, the tolerance that suite; `numerical` when it
   meets the spec evaluated at the same IEEE carrier, the tolerance the bound
-  `Ieee.ops_encloses` proves; `variant`, once per other assignment of the
+  `Ieee.eval_contains` proves; `variant`, once per other assignment of the
   variants whose suite it meets, with that assignment; and `structural`
   otherwise.
 - Localization. A white `structural` verdict names the first entry of the

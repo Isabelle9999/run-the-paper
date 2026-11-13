@@ -41,10 +41,13 @@ sum divided by its count.
   addition of such a tree errs by at most `u` times its exact sum, with no
   underflow term, since a sum below the normal range is exact. So the bound
   holds for every order and every grouping of the same leaves.
-- `ops_encloses` is the conjunction of these theorems. It is the bound a
-  `numerical` verdict names: the IEEE enclosure of every node holds every
-  value a correctly rounded execution of that node can produce from values
-  its operands hold.
+- `eval_contains` carries these theorems through `eval` node by node
+  (`eval_sim`). It is the bound a `numerical` or `structural` verdict names:
+  where the graph evaluates at the IEEE carrier, every node's enclosure holds
+  the node's real value and its value in every execution in the format with
+  every operation rounded to nearest-even and every sum in any order. The
+  second claim assumes `exp` and `log` correctly rounded, which a math
+  library need not give.
 - A kind without such a theorem is not approximated. `eval` refuses it,
   naming the node. Powers, the trigonometric and hyperbolic functions and
   every activation other than those listed in `supported` are refused, and

@@ -803,15 +803,25 @@ def test_capture_fails_on_an_adapter_or_a_child_result_that_does_not_read(
     assert not (folder / "captures").exists()
 
 
-PROVED = {"source": "proved_bound", "id": "RunThePaper.Conform.Ieee.ops_encloses"}
+PROVED = {"source": "proved_bound", "id": "RunThePaper.Conform.Ieee.eval_contains"}
+VARIANT = contract.Vectors.model_validate(
+    {**suite(), "assignment": {"rtp:grpo:v:lengthNorm": "sequence"}}
+)
+SUITE = (0, hash.canonical(VARIANT.model_dump(mode="json")) + "\n", "")
+OWN = {"source": "enclosure", "id": hash.hash_of(VARIANT)}  # the variant's own suite
 Printed = Callable[[str], tuple[int, str, str]]
 
 
-def judge(seen: list[list[str]], printed: Printed, build: int = 0) -> Callable[..., Answer]:
-    """lake for conform: the adapter, the build, and rtp_conform on the record it is given"""
+def judge(
+    seen: list[list[str]], printed: Printed, build: int = 0, vectors: Printed = lambda _: SUITE
+) -> Callable[..., Answer]:
+    """lake for conform: the adapter, the build, a variant's suite, and rtp_conform on the
+    record it is given"""
 
     def run(args: list[str]) -> tuple[int, str, str]:
         seen.append(args)
+        if args[:2] == ["exe", "rtp_vectors"]:
+            return vectors(args[3])
         if args == ["exe", "rtp_conform", "adapter"]:
             return 0, "the adapter\n", ""
         if args[0] == "build":
@@ -849,7 +859,11 @@ def test_conform_writes_every_verdict_rtp_conform_prints_by_its_hash(
     where = {"node": 1, "clause": "rtp:grpo:c1", "code": "aten.exp.default at t.py:2"}
     printed = verdicts(
         {"outcome": "structural", "tolerance": PROVED, "localization": where},
-        {"outcome": "variant", "assignment": {"rtp:grpo:v:lengthNorm": "sequence"}},
+        {
+            "outcome": "variant",
+            "assignment": {"rtp:grpo:v:lengthNorm": "sequence"},
+            "tolerance": OWN,
+        },
         {"outcome": "unsupported", "tolerance": None, "reason": "a kind is not evaluated"},
         {},
     )
@@ -863,7 +877,10 @@ def test_conform_writes_every_verdict_rtp_conform_prints_by_its_hash(
         ["exe", "rtp_conform", "adapter"],
         ["build", "RunThePaper.Spec.GRPO"],
         ["exe", "rtp_conform", "rtp:grpo", at],
+        ["exe", "rtp_vectors", "rtp:grpo", "lengthNorm=sequence"],
     ]
+    written = folder / f"vectors.{hash.hash_of(VARIANT)}.json"
+    assert written.read_text(encoding="utf-8") == SUITE[1]
     vs = stored_verdicts(folder)
     assert sorted(vs) == sorted(f"verdict.{hash.hash_of(v)}.json" for v in vs.values())
     assert {v.outcome for v in vs.values()} == {
@@ -875,7 +892,8 @@ def test_conform_writes_every_verdict_rtp_conform_prints_by_its_hash(
     assert all(v.inputsHash == hash.hash_of(c) for v in vs.values())
     out = capsys.readouterr().out.splitlines()
     assert out[0] == f"wrote {at.removeprefix('../')}"
-    said = {line.split(" ", 2)[2] for line in out[1:]}
+    assert out[1] == f"wrote artifacts/grpo/vectors.{hash.hash_of(VARIANT)}.json"
+    said = {line.split(" ", 2)[2] for line in out[2:]}
     assert said == {
         "white structural at rtp:grpo:c1 node 1: aten.exp.default at t.py:2",
         "white variant lengthNorm=sequence",
@@ -887,6 +905,41 @@ def test_conform_writes_every_verdict_rtp_conform_prints_by_its_hash(
     assert cli.conform("rtp:grpo", "t.py::f", {}, "binary64", [], False) == 1
     after = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
     assert after == before  # the capture an earlier run wrote stays
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [
+        ((1, "", "no suite"), "rtp_vectors rtp:grpo lengthNorm=sequence failed\nno suite"),
+        ((0, "not json\n", ""), "the suite of lengthNorm=sequence is not a valid Vectors"),
+        (
+            (0, hash.canonical(suite()) + "\n", ""),
+            "the suite of lengthNorm=sequence is not the suite the verdict names",
+        ),
+    ],
+)
+def test_conform_writes_nothing_without_the_suite_of_a_variant_it_reports(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    answer: tuple[int, str, str],
+    why: str,
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+    printed = verdicts(
+        {
+            "outcome": "variant",
+            "assignment": {"rtp:grpo:v:lengthNorm": "sequence"},
+            "tolerance": OWN,
+        }
+    )
+    monkeypatch.setattr(cli, "lake", judge([], printed, vectors=lambda _: answer))
+    monkeypatch.setattr(cli, "sandbox", sandbox([]))
+    assert cli.main(["conform", "rtp:grpo", "t.py::f"]) == 1
+    assert why in capsys.readouterr().out
+    assert not list((folder / "captures").glob("*"))  # the record goes again
+    assert not (folder / store.STORE).exists()
+    assert len(list(folder.glob("vectors.*.json"))) == 1  # the default suite alone
 
 
 def runner_sandbox(

@@ -168,44 +168,53 @@ LOWERED = [
     (
         [port("y"), op("d", "aten.div.Tensor", ref("x"), ref("y"))],
         TWO,
-        ["input", "input", "inv", "mul_elem"],
-        [[], [], [1], [0, 2]],
+        ["input", "input", "broadcast_to", "inv", "broadcast_to", "mul_elem"],
+        [[], [], [1], [2], [0], [4, 3]],
     ),
     (
         [op("d", "aten.div.Tensor", ref("x"), {"float": "2"})],
         None,
-        ["input", "const", "broadcast_to", "inv", "mul_elem"],
-        [[], [], [1], [2], [0, 3]],
+        ["input", "const", "broadcast_to", "inv", "broadcast_to", "mul_elem"],
+        [[], [], [1], [2], [0], [4, 3]],
     ),
     (
         [op("d", "aten.neg.default", ref("x"))],
         None,
-        ["input", "const", "broadcast_to", "sub"],
-        [[], [], [1], [2, 0]],
+        ["input", "const", "broadcast_to", "broadcast_to", "sub"],
+        [[], [], [1], [0], [2, 3]],
     ),
     (
         [op("d", "aten.rsub.Scalar", ref("x"), 1)],
         None,
-        ["input", "const", "broadcast_to", "sub"],
-        [[], [], [1], [2, 0]],
+        ["input", "const", "broadcast_to", "broadcast_to", "sub"],
+        [[], [], [1], [0], [2, 3]],
     ),
     (
         [op("d", "aten.clamp.default", ref("x"), {"float": "4/5"}, {"float": "6/5"})],
         None,
-        ["input", "const", "broadcast_to", "max_elem", "const", "broadcast_to", "min_elem"],
-        [[], [], [1], [0, 2], [], [4], [3, 5]],
+        [
+            "input",
+            "broadcast_to",
+            "const",
+            "broadcast_to",
+            "max_elem",
+            "const",
+            "broadcast_to",
+            "min_elem",
+        ],
+        [[], [0], [], [2], [1, 3], [], [5], [4, 6]],
     ),
     (
         [op("d", "aten.add.Tensor", ref("x"), {"float": "1/2"})],
         None,
-        ["input", "const", "broadcast_to", "add"],
-        [[], [], [1], [0, 2]],
+        ["input", "broadcast_to", "const", "broadcast_to", "add"],
+        [[], [0], [], [2], [1, 3]],
     ),
     (
         [op("d", "aten.mul.Tensor", ref("x"), 2)],
         None,
-        ["input", "const", "broadcast_to", "mul_elem"],
-        [[], [], [1], [0, 2]],
+        ["input", "broadcast_to", "const", "broadcast_to", "mul_elem"],
+        [[], [0], [], [2], [1, 3]],
     ),
     (
         [op("d", "aten.unsqueeze.default", ref("x"), -1, shape=(2, 1))],
@@ -226,10 +235,11 @@ LOWERED = [
             "reduce_sum",
             "const",
             "inv",
+            "broadcast_to",
             "mul_elem",
             "sqrt",
         ],
-        [[], [0], [1], [0, 2], [3, 3], [4], [], [6], [5, 7], [8]],
+        [[], [0], [1], [0, 2], [3, 3], [4], [], [6], [7], [5, 8], [9]],
     ),
     (
         [
@@ -237,8 +247,8 @@ LOWERED = [
             op("d", "aten.add.Tensor", ref("x"), ref("y"), shape=(2, 3), kind={"kind": "add"}),
         ],
         {"x": [2, 1], "y": [2, 3]},
-        ["input", "input", "broadcast_to", "add"],
-        [[], [], [0], [2, 1]],
+        ["input", "input", "broadcast_to", "broadcast_to", "add"],
+        [[], [], [0], [1], [2, 3]],
     ),
 ]
 IDS = [
@@ -294,8 +304,8 @@ def test_lowering_writes_the_exact_constants_of_each_rule() -> None:
     g = lowered(
         raw(port("x"), op("d", "aten.clamp.default", ref("x"), None, {"float": "6/5"}), output("d"))
     )
-    assert kinds(g) == ["input", "const", "broadcast_to", "min_elem"]
-    assert g.nodes[1].value == contract.Tensor(shape=[], data=[str(Fraction(1.2))])  # rounded
+    assert kinds(g) == ["input", "broadcast_to", "const", "broadcast_to", "min_elem"]
+    assert g.nodes[2].value == contract.Tensor(shape=[], data=[str(Fraction(1.2))])  # rounded
     g = lowered(raw(port("x"), op("d", "aten.neg.default", ref("x")), output("d")))
     assert g.nodes[1].value == contract.Tensor(shape=[], data=["0"])
 
@@ -386,12 +396,13 @@ def test_a_constant_is_the_exact_rational_of_its_float() -> None:
     assert g.nodes[1].kind == "const"
     assert g.nodes[1].value == contract.Tensor(shape=[2], data=lifted["value"]["data"])
     assert g.nodes[1].aten == ""  # a lifted constant is no operator
-    assert g.nodes[2].value == contract.Tensor(
+    assert g.nodes[2].kind == "broadcast_to"  # every operand is widened, the identity too
+    assert g.nodes[3].value == contract.Tensor(
         shape=[], data=["3602879701896397/36028797018963968"]
     )
     single = [{**n, "dtype": "torch.float32"} if n["dtype"] else n for n in nodes]
     g = lowered(raw(*single), "binary32")  # the scalar 0.1 as the kernel takes it: float32(0.1)
-    assert g.nodes[2].value == contract.Tensor(shape=[], data=["13421773/134217728"])
+    assert g.nodes[3].value == contract.Tensor(shape=[], data=["13421773/134217728"])
     r = rejected(
         raw(*[{**n, "args": [ref("x"), 1e39]} if n["name"] == "d" else n for n in single]),
         "binary32",

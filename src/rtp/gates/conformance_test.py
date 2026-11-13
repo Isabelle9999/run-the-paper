@@ -317,8 +317,24 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
         (
             "black",
             "variant",
-            lambda d, _f: d.update(tolerance={"source": "proved_bound", "id": "Ieee.ops_encloses"}),
-            "the bound Ieee.ops_encloses is no theorem of RunThePaper.Conform",
+            lambda d, _f: d.update(
+                tolerance={"source": "proved_bound", "id": "Ieee.eval_contains"}
+            ),
+            "the bound Ieee.eval_contains is not RunThePaper.Conform.Ieee.eval_contains",
+        ),
+        (
+            "white",
+            "numerical",
+            lambda d, _f: d.update(
+                tolerance={"source": "proved_bound", "id": "RunThePaper.Conform.anything"}
+            ),
+            "the bound RunThePaper.Conform.anything is not RunThePaper.Conform.Ieee.eval_contains",
+        ),
+        (
+            "white",
+            "variant",
+            lambda d, _f: d.update(tolerance={"source": "enclosure", "id": "ab" * 32}),
+            "ababab is no suite of the verdict's assignment",
         ),
     ],
     ids=[
@@ -331,6 +347,8 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
         "a variant enclosure that is another assignment's suite",
         "a variant enclosure that is no digest",
         "a bound proved elsewhere",
+        "a bound of the checker that is not its graph's",
+        "a variant enclosure no committed suite has",
     ],
 )
 def test_a_rule_the_tamper_table_does_not_reach_raises_its_finding(

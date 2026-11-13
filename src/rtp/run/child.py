@@ -1,8 +1,9 @@
 """The runner child, run as `python -I child.py` in the sandbox with its request on stdin.
 
 Like the capture child it imports nothing of `rtp`, and before the target is loaded it installs
-an audit hook that refuses sockets and new processes. It calls the target function once per case
-of the request, one keyword argument per mapped port, each a tensor of the format's dtype, and
+an audit hook that refuses sockets, new processes, forks and native libraries. It calls the
+target function once per case of the request, one keyword argument per mapped port, each a
+tensor of the format's dtype, and
 writes per case what came back: its shape and every entry as the exact rational of its float, an
 entry that is not finite as such, or the reason the call raised. A target that does not load is
 written as the reason, once.
@@ -18,12 +19,22 @@ from fractions import Fraction
 from types import ModuleType
 from typing import IO, Any
 
-REFUSED = ("socket.", "subprocess.Popen", "os.system", "os.exec", "os.spawn", "os.posix_spawn")
+REFUSED = (  # a socket, a new process, a fork that outlives the timeout, native code
+    "socket.",
+    "subprocess.Popen",
+    "os.system",
+    "os.exec",
+    "os.spawn",
+    "os.posix_spawn",
+    "os.fork",
+    "os.forkpty",
+    "ctypes.dlopen",
+)
 DTYPES = {"binary32": "float32", "binary64": "float64"}
 
 
 def guard(event: str, _args: tuple[object, ...]) -> None:
-    """the audit hook: a socket or a new process is refused"""
+    """the audit hook: a socket, a new process, a fork or a native library is refused"""
     if event.startswith(REFUSED):
         raise PermissionError(f"the runner sandbox refuses {event}")
 

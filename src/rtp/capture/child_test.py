@@ -80,7 +80,8 @@ class Module:
 def standin(file: Path, seen: list[Any], outputs: str = "USER_OUTPUT") -> SimpleNamespace:
     """a stand-in torch whose export runs the module and gives a fixed program per shape"""
 
-    def export(model: Module, xs: tuple[Tensor, ...]) -> SimpleNamespace:
+    def export(model: Module, xs: tuple[Tensor, ...], strict: bool) -> SimpleNamespace:
+        assert strict  # the strict tracer keeps the target's frames in a node's trace
         y = model(*xs)
         seen.append(("export", [x.shape for x in xs], [x.data for x in xs], [x.dtype for x in xs]))
         args = [Node(f"args_{i}", "placeholder", f"args_{i}", val=x) for i, x in enumerate(xs)]
@@ -202,6 +203,24 @@ def test_the_child_exports_each_shape_and_records_every_node(
     assert capsys.readouterr().err == "the target prints\n" * 2  # the result alone on stdout
 
 
+def test_a_node_s_source_is_its_innermost_frame_in_the_target(tmp_path: Path) -> None:
+    """Traces as torch.export writes them: the non-strict one holds only the wrapper's frame."""
+    file = str(tmp_path / "benchmark" / "reference.py")
+    node = SimpleNamespace(meta={})
+    assert child.source(node, file, str(tmp_path)) == ""  # a node with no trace
+    loose = 'File "/tmp/rtp-probe/trace_probe.py", line 13, in forward\n    return m.grpo_loss(*xs)'
+    node.meta["stack_trace"] = loose
+    assert child.source(node, file, str(tmp_path)) == ""
+    node.meta["stack_trace"] = (
+        f'  File "{child.__file__}", line 152, in forward\n'
+        "    return fn(**{q: xs[i] for i, q in enumerate(order)})\n"
+        f'  File "{file}", line 26, in grpo_loss\n'
+        "    mean = reward.mean()\n"
+        "           ^^^^^^^^^^^^^\n"
+    )
+    assert child.source(node, file, str(tmp_path)) == "benchmark/reference.py:26"
+
+
 def test_the_child_refuses_sockets_and_processes_once_the_target_is_loaded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -223,6 +242,9 @@ def test_the_child_refuses_sockets_and_processes_once_the_target_is_loaded(
         "os.exec",
         "os.spawn",
         "os.posix_spawn",
+        "os.fork",
+        "os.forkpty",
+        "ctypes.dlopen",
     ):
         with pytest.raises(PermissionError, match=f"refuses {event}"):
             child.guard(event, ())

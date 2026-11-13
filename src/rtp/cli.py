@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -242,27 +243,41 @@ def gate(ids: list[str]) -> int:
 def sandbox(script: Path, request: str, timeout: float = TIMEOUT) -> tuple[int | None, str, str]:
     """Run a child script isolated: its exit code, standard output and standard error.
 
-    `python -I` in a fresh empty folder, with an environment holding only what the platform needs
-    to start Python and the request on standard input; a child still running at the timeout is
-    killed, and its exit code is None.
+    `python -I` in a fresh empty folder, with an empty environment and the request on standard
+    input. The kernel contains it: `unshare` starts it in new user, network and process
+    namespaces, so it and every process it starts have no network but a loopback that is down, and
+    all of them die with `unshare`, which is killed at the timeout, the exit code then None. Where
+    no such namespaces can be made, on a platform other than Linux or without `unshare`, nothing
+    runs and the exit code is None.
     """
-    env = {k: os.environ[k] for k in ("SYSTEMROOT",) if k in os.environ}  # windows needs it
-    with tempfile.TemporaryDirectory() as tmp:
+    jail = shutil.which("unshare") if sys.platform == "linux" else None
+    if jail is None:
+        return (
+            None,
+            "",
+            f"the sandbox needs Linux namespaces and unshare, which {sys.platform} lacks",
+        )
+    cmd = [jail, "--user", "--map-root-user", "--net", "--pid", "--fork", "--kill-child"]
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        subprocess.Popen(
+            [*cmd, sys.executable, "-I", str(script)],
+            cwd=tmp,
+            env={},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        ) as p,
+    ):
         try:
-            p = subprocess.run(
-                [sys.executable, "-I", str(script)],
-                cwd=tmp,
-                env=env,
-                input=request,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=timeout,
-                check=False,
-            )
+            out, err = p.communicate(request, timeout=timeout)
         except subprocess.TimeoutExpired:
+            p.kill()  # the namespace goes with it
+            p.communicate()
             return None, "", f"no result within {timeout} s"
-    return p.returncode, p.stdout, p.stderr
+    return p.returncode, out, err
 
 
 def named[M: contract.Base](p: Path, model: type[M]) -> M:

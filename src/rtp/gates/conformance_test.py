@@ -411,13 +411,33 @@ def test_the_reference_is_consistent_in_white_mode() -> None:
     assert (v.tolerance.source, v.tolerance.id) == ("enclosure", v.vectorsHash)
 
 
+MUTATED = {  # the operator and line of the mutated computation
+    "c1": ("aten.sum.default", 17),
+    "c2": ("aten.mean.default", 18),
+    "c3": ("aten.div.Tensor", 20),
+    "c4": ("aten.sub.Tensor", 21),
+    "c5": ("aten.maximum.default", 24),
+    "c6": ("aten.clamp.default", 24),
+    "c7": ("aten.sub.Tensor", 26),
+    "c8": ("aten.add.Tensor", 28),
+    "c9": ("aten.mul.Tensor", 28),
+    "c10": ("aten.div.Tensor", 32),
+    "c11": ("aten.sum.default", 37),
+    "c12": ("aten.div.Tensor", 34),
+}
+
+
 @pytest.mark.parametrize("clause", [f"c{k}" for k in range(1, 13)])
-def test_each_mutant_is_structural_at_the_clause_it_mutates(clause: str) -> None:
-    ((v, _),) = runs("mutants.py", clause)
+def test_each_mutant_is_structural_at_the_clause_and_the_line_it_mutates(clause: str) -> None:
+    ((v, c),) = runs("mutants.py", clause)
     assert (v.mode, v.outcome) == ("white", "structural")
     assert v.localization is not None
     assert v.localization.clause == f"rtp:grpo:{clause}"
-    assert f'"""rtp:grpo:{clause}, ' in (TARGETS / "mutants.py").read_text(encoding="utf-8")
+    text = (TARGETS / "mutants.py").read_text(encoding="utf-8")
+    assert f'"""rtp:grpo:{clause}, ' in text
+    aten, line = MUTATED[clause]
+    assert v.localization.code == f"{aten} at benchmark/targets/grpo/mutants.py:{line}"
+    assert all(g["nodes"][v.localization.node]["aten"] == aten for g in c["graphs"])
 
 
 def test_the_dr_grpo_target_is_a_variant_without_length_or_std_normalization() -> None:

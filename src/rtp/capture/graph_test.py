@@ -234,12 +234,16 @@ LOWERED = [
             "mul_elem",
             "reduce_sum",
             "const",
-            "inv",
             "broadcast_to",
+            "reduce_sum",
+            "const",
+            "broadcast_to",
+            "sub",
+            "inv",
             "mul_elem",
             "sqrt",
         ],
-        [[], [0], [1], [0, 2], [3, 3], [4], [], [6], [7], [5, 8], [9]],
+        [[], [0], [1], [0, 2], [3, 3], [4], [], [6], [7], [], [9], [8, 10], [11], [5, 12], [13]],
     ),
     (
         [
@@ -299,8 +303,13 @@ def test_lowering_writes_the_exact_constants_of_each_rule() -> None:
         )
     )
     assert kinds(g)[-1] == "mul_elem"  # var has no root
-    assert [n.value.data for n in g.nodes if n.value] == [["3"]]  # three degrees of freedom
+    assert [n.value.data for n in g.nodes if n.value] == [["1"], ["0"]]  # a count, no correction
     assert (g.nodes[5].axes, g.nodes[5].keepdim, g.nodes[5].shape) == ([0], True, [1])
+    assert (g.nodes[8].kind, g.nodes[8].axes, g.nodes[8].shape) == ("reduce_sum", [0], [1])
+    kw = {"correction": 0, "keepdim": True}
+    var = op("d", "aten.var.correction", ref("x"), [0], shape=(1,), kwargs=kw)
+    wider = raw(port("x", (5,)), var, output("d"), x=[5])
+    assert [n.value for n in lowered(wider).nodes] == [n.value for n in g.nodes]  # one graph
     g = lowered(
         raw(port("x"), op("d", "aten.clamp.default", ref("x"), None, {"float": "6/5"}), output("d"))
     )

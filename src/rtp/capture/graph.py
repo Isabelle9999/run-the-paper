@@ -272,11 +272,13 @@ def lower_graph(g: dict[str, Any], fmt: str, lowered: list[str]) -> Graph | Reje
         return emit(r, "reshape", [ref(r["args"][0])], r["shape"])
 
     def spread(r: dict[str, Any]) -> int:
-        """`std` and `var`: the sum of squared deviations over the degrees of freedom left"""
+        """`std` and `var`: the sum of squared deviations over the degrees of freedom left, the
+        count summed in the graph, so its constants are the same at every shape"""
         x = ref(r["args"][0])
         xs, dim, c = nodes[x].shape, arg(r, 1, "dim"), r["kwargs"].get("correction")
         axes = sorted({d % len(xs) for d in (range(len(xs)) if dim is None else dim)})
-        k = math.prod(xs[a] for a in axes) - (1 if c is None else number(c))
+        c = Fraction(1) if c is None else number(c)
+        k = math.prod(xs[a] for a in axes) - c
         if k <= 0:
             raise Refused(f"the correction leaves {k} degrees of freedom")
         keep = [1 if i in axes else s for i, s in enumerate(xs)]
@@ -285,8 +287,14 @@ def lower_graph(g: dict[str, Any], fmt: str, lowered: list[str]) -> Graph | Reje
         keepdim = bool(r["kwargs"].get("keepdim", False))
         sq = emit(r, "mul_elem", [d, d], xs)
         s = emit(r, "reduce_sum", [sq], r["shape"], axes=axes, keepdim=keepdim)
-        n = emit(r, "const", [], [], value=contract.Tensor(shape=[], data=[str(Fraction(k))]))
-        v = emit(r, "mul_elem", [s, widen(r, emit(r, "inv", [n], []), r["shape"])], r["shape"])
+
+        def const(q: Fraction) -> int:
+            return emit(r, "const", [], [], value=contract.Tensor(shape=[], data=[str(q)]))
+
+        ones = widen(r, const(Fraction(1)), xs)
+        n = emit(r, "reduce_sum", [ones], r["shape"], axes=axes, keepdim=keepdim)
+        dof = emit(r, "sub", [n, widen(r, const(c), r["shape"])], r["shape"])
+        v = emit(r, "mul_elem", [s, emit(r, "inv", [dof], r["shape"])], r["shape"])
         return emit(r, "sqrt", [v], r["shape"]) if r["target"].startswith("aten.std.") else v
 
     rules: dict[str, Callable[[dict[str, Any]], int]] = {

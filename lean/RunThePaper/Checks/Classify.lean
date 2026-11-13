@@ -9,11 +9,14 @@ per shape, judged against the suite of the paper's reading of those cases, every
 pinned: the GRPO objective written as a graph is consistent; with its clipping bound a binary32
 rounding of the paper's, judged at binary32, numerical; the Dr. GRPO objective a variant, once
 per reading of the standard deviation, which it does not compute; with the importance ratio
-inverted structural, at the ratio's clause and the node that inverts it; with `c * c - c * c`,
-`c = 2 ^ 100`, added inside the ratio, which is zero over the reals and overflows binary32,
-structural at binary32 at the ratio's clause; with it added to the output, which no clause covers,
-unsupported at binary32, naming why; and unsupported, naming the reason, for a rejection, a port
-the capture lacks and a kind the evaluator does not evaluate.
+inverted structural, at the ratio's clause and the node that inverts it; with
+`c * c - c * c`, `c = 2 ^ 100`, added inside the ratio, which is zero over the reals and overflows
+binary32, structural at binary32 at the ratio's clause; with it added to the output, after the
+last clause, structural at binary32 at the group mean's clause and the node that adds it; the
+objective plus one plus `e - e`, `e = exp 100`, or plus one plus `s - s` of a sum of `2 ^ 100`
+that the IEEE carrier widens by its reordering bound, structural at the group mean's clause,
+never consistent or numerical, since a wide enclosure does not accord; and unsupported, naming
+the reason, for a rejection, a port the capture lacks and a kind the evaluator does not evaluate.
 A check graph records its wire kind as its operator.
 
 Run records of the same cases are judged in black mode: the suite's own midpoints are consistent; the upper bound of the paper's reading at
@@ -155,9 +158,34 @@ def outputOverflow : List Spec :=
 #guard_msgs in
 #eval IO.println (lines (capture "binary32" ratioOverflow))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the output separates, yet a node that reaches it realizes every clause of the map","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c11","code":"add at grpo.py:46","node":46},"mode":"white","outcome":"structural","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary32" outputOverflow))
+
+/-- the GRPO objective plus one plus `e - e`, `e = exp 100`: wide at both carriers, one off -/
+def expOffByOne : List Spec :=
+  grpoNodes [0, 1] "6/5" ++ [cst "100", op "exp" [43] [], op "sub" [44, 44] [], cst "1",
+    op "add" [46, 45] [], op "add" [42, 47] []]
+
+/-- the GRPO objective plus one plus `s - s`, `s` the sum of `2 ^ 100` once per output: exact at
+the enclosed engine, wide at the IEEE carrier by the reordering bound, one off -/
+def sumOffByOne : List Spec :=
+  grpoNodes [0, 1] "6/5" ++ [cst "0", op "broadcast_to" [43] gs, op "mul_elem" [3, 44] gs,
+    cst "1267650600228229401496703205376", op "broadcast_to" [46] gs, op "add" [45, 47] gs,
+    red "reduce_sum" 48 0 [], op "sub" [49, 49] [], cst "1", op "add" [51, 50] [],
+    op "add" [42, 52] []]
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c11","code":"add at grpo.py:48","node":48},"mode":"white","outcome":"structural","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary64" expOffByOne))
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c11","code":"add at grpo.py:53","node":53},"mode":"white","outcome":"structural","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary64" sumOffByOne))
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c11","code":"add at grpo.py:53","node":53},"mode":"white","outcome":"structural","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary32" sumOffByOne))
 
 /-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"consistent","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"suite","source":"enclosure"},"vectorsHash":"suite"} -/
 #guard_msgs in

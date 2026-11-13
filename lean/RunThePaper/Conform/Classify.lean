@@ -7,27 +7,40 @@ import RunThePaper.Vectors.Bind
 
 A capture judged against a spec: its graphs evaluated on every case of the default assignment's
 suite at the enclosed engine and at the IEEE carrier of the capture's format, then the outcome.
-A judged case is one whose suite case has an output; on a judged case a graph value with no
-bounds, or bounds disjoint from the spec's, separates. The outcomes are decided in this order:
+A judged case is one whose suite case has an output. On a judged case a node accords with a
+reference enclosure when its enclosure at the enclosed engine meets the reference and is no wider,
+and its enclosure at the IEEE carrier meets the reference; anything else separates, a value with
+no bounds among it. The width bound is what makes agreement a tolerance: the node's value over the
+reals then lies within twice the reference's width of the reference, where meeting alone would
+let a wide enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in this
+order:
 
 - `unsupported`, naming the reason: the capture's rejection, a port the spec's signature does not
   have or lacks, a kind the evaluator does not evaluate, graphs that differ across shapes, more
   than 1024 assignments, a case with no graph or a graph that does not evaluate;
-- `consistent`: the graph meets the suite at the enclosed engine and at the IEEE carrier of the
-  format, the tolerance the suite's enclosures;
-- `numerical`: the graph at the IEEE carrier meets the spec at the same carrier, the tolerance the
-  bound `Ieee.eval_contains` proves;
+- `consistent`: the graph's output accords with the suite's enclosures, the tolerance the suite's
+  enclosures;
+- `numerical`: it accords with the spec at the IEEE carrier of the format, the tolerance the bound
+  `Ieee.eval_contains` proves;
 - `variant`: every other assignment of the document's variants, in its order, compared the same
-  way against its own suite, one verdict per assignment that meets;
+  way against its own suite, one verdict per assignment that accords;
 - `structural`: localized at the default assignment, over the nodes that are the output or one of
   its ancestors. An entry of the clause map is realized by such a node when its shape, unit axes
-  dropped, is the entry's and its IEEE enclosure meets the entry's on every judged case; the
-  clause is the first entry no node realizes. The node is the first that has that entry's shape,
-  realizes no entry, is no input, descends from exactly the ports the entry's sub-computation
-  reads (`reads`, the probe evaluated over the ports), and descends from a realizer of each entry
-  the clause's entry consumes. An entry the default assignment does not
-  compute is left out. When every entry is realized, or no node is that clause's, the verdict is
-  `unsupported`, naming why: a structural verdict of a graph always names its node.
+  dropped, is the entry's and it accords with the entry at the IEEE carrier on every judged case;
+  the clause is the first entry no node realizes. Its candidates are the nodes that have that
+  entry's shape, realize no entry, are no input, descend from exactly the ports the entry's
+  sub-computation reads (`reads`, the probe evaluated over the ports), and descend from a realizer
+  of each entry the clause's entry consumes; a node that only moves values, `broadcast_to` or
+  `reshape`, is none. The node is the first candidate that is the output, or that is read, looking
+  through the moves, by a node that is no candidate or by one that combines it with no other value
+  computed from the ports: where the sub-computation is consumed, or carried on by a step of one
+  operand that may as well be a later clause's, never a part that a candidate combines with
+  another. When every
+  entry is realized, the clause is the first entry no other entry consumes whose shape is the
+  output's, and the node the first that descends from one of its realizers, has its shape and does
+  not realize it. An entry the default assignment does not compute is left out. When no node is
+  the clause's, the verdict is `unsupported`, naming why: a structural verdict of a graph always
+  names its node.
 
 A run record, what a target gave on every case of the suite, is judged in black mode by the same
 rules with each recorded value, a point, in place of the graph's output enclosures: `unsupported`
@@ -70,9 +83,20 @@ def floatFormat : Precision → FloatFormat
 /-- two enclosures meet: both have bounds, and the bounds intersect -/
 def touch (a b : Encl) : Bool := (Encl.bin (intersect? Encl.R) a b).isSome
 
+/-- an enclosure lies within reach of another: they meet, and it is no wider -/
+def within : Encl → Encl → Bool
+  | some x, some y => touch (some x) (some y) && decide (x.hi - x.lo ≤ y.hi - y.lo)
+  | _, _ => false
+
+/-- two tensors of enclosures, entry by entry: one shape, and `r` holds of every pair -/
+def pairs (r : Encl → Encl → Bool) (a b : Dense Encl) : Bool :=
+  a.shape == b.shape && a.data.size == b.data.size && (a.data.zip b.data).all fun (x, y) => r x y
+
 /-- two tensors of enclosures meet: one shape, and every entry's enclosures meet -/
-def meets (a b : Dense Encl) : Bool :=
-  a.shape == b.shape && a.data.size == b.data.size && (a.data.zip b.data).all fun (x, y) => touch x y
+def meets : Dense Encl → Dense Encl → Bool := pairs touch
+
+/-- a tensor of enclosures fits another: one shape, and every entry lies within reach of its own -/
+def snug : Dense Encl → Dense Encl → Bool := pairs within
 
 /-- an output of a suite as enclosures -/
 def bounds (d : Dense (ℚ × ℚ)) : Dense Encl := ⟨d.shape, d.data.map fun (lo, hi) => some ⟨lo, hi⟩⟩
@@ -119,19 +143,23 @@ def product (vs : List Var) : List Choice :=
 /-- an assignment by the names the engines read -/
 def names (c : Choice) : List (String × String) := c.map fun (v, o) => (v.name, o)
 
-/-- the graph's output meets the suite's enclosure on every judged case, at the enclosed engine
-and at the IEEE carrier -/
-def enclosed (s : Suite) (vals : List Values) (out : Nat) : Bool :=
-  (s.cases.zip vals).all fun (r, v) => r.out.all fun d =>
-    meets (v.encl.getD out none') (bounds d) && meets (v.ieee.getD out none') (bounds d)
+/-- node `n` accords with a reference: at the enclosed engine it fits the reference, at the IEEE
+carrier it meets it, so its value over the reals is within twice the reference's width of the
+reference and an execution lies in what meets -/
+def accords (v : Values) (n : Nat) (ref : Dense Encl) : Bool :=
+  snug (v.encl.getD n none') ref && meets (v.ieee.getD n none') ref
 
-/-- the graph's output at the IEEE carrier meets the spec's at the same carrier, at an assignment,
-on every case its suite judges -/
+/-- the graph's output accords with the suite's enclosure on every judged case -/
+def enclosed (s : Suite) (vals : List Values) (out : Nat) : Bool :=
+  (s.cases.zip vals).all fun (r, v) => r.out.all fun d => accords v out (bounds d)
+
+/-- the graph's output accords with the spec at the IEEE carrier, at an assignment, on every case
+its suite judges -/
 def rounded (i : Inputs) (f : FloatFormat) (a : List (String × String)) (s : Suite)
     (vals : List Values) (out : Nat) : Bool :=
   (s.cases.zip vals).all fun (r, v) => r.out.isNone ||
     match i.eval (List.lookup · a) (ieeeCase f r.inputs) with
-    | .ok d => meets (v.ieee.getD out none') (ieeeEncl d)
+    | .ok d => accords v out (ieeeEncl d)
     | .error _ => false
 
 /-- the ancestors of every node -/
@@ -201,14 +229,22 @@ def localize (j : Judge) (f : FloatFormat) (g : Graph) (vals : List Values)
     | none => none
   let shaped (n : Nat) (ds : List (Dense Encl)) : Bool := (rows.zip ds).all fun ((_, v), p) =>
     flatShape (v.ieee.getD n none').shape == flatShape p.shape
+  let flat (v : Values) : Values :=
+    { encl := v.encl.map fun d => ⟨[], d.data⟩, ieee := v.ieee.map fun d => ⟨[], d.data⟩ }
   let realizes (n : Nat) (ds : List (Dense Encl)) : Bool := shaped n ds && (rows.zip ds).all
-    fun ((_, v), p) => meets ⟨[], (v.ieee.getD n none').data⟩ ⟨[], p.data⟩
+    fun ((_, v), p) => accords (flat v) n ⟨[], p.data⟩
   let up := ancestors g
   let idx := (List.range g.nodes.size).filter fun n =>
     n == g.output || (up.getD g.output []).contains n
   let rz := ps.map fun (e, ds) => (e, ds, idx.filter (realizes · ds))
-  let some (e, ds, _) := rz.find? (·.2.2.isEmpty)
-    | throw "the output separates, yet a node that reaches it realizes every clause of the map"
+  let some (e, ds, _) := rz.find? (·.2.2.isEmpty) | do
+    let top := rz.find? fun (e, ds, _) =>
+      shaped g.output ds && !ps.any (·.1.uses.contains e.clause)
+    let some (e, ds, rs) := top
+      | throw "the output separates, yet every clause is realized and none computes the output"
+    let some n := idx.find? fun n => rs.any (up.getD n []).contains && shaped n ds && !realizes n ds
+      | throw s!"the output separates, yet no node after clause {e.clause} separates from it"
+    return (e.clause, n)
   let port (m : Nat) : Option String :=
     g.nodes[m]?.bind fun x => if x.kind == .input then some x.port else none
   let needs := (rows.map fun (c, _) => reads j e a c).foldl Deps.join []
@@ -218,7 +254,18 @@ def localize (j : Judge) (f : FloatFormat) (g : Graph) (vals : List Values)
       !rz.any (·.2.2.contains n) &&
       e.uses.all fun u => (rz.find? (·.1.clause == u)).all fun (_, _, rs) =>
         rs.any (up.getD n []).contains
-  let some n := idx.find? ok
+  let moves (m : Nat) : Bool :=
+    (g.nodes[m]?.map fun x => x.kind == .broadcastTo || x.kind == .reshape).getD false
+  let cands := idx.filter fun n => ok n && !moves n
+  let parents (m : Nat) : List Nat := (g.nodes[m]?.map (·.parents)).getD []
+  let computed (p : Nat) : Bool := (p :: up.getD p []).any fun q => (port q).isSome
+  let combines (m : Nat) : Bool := ((parents m).eraseDups.filter computed).length ≥ 2
+  -- readers, through moves
+  let ahead := (List.range g.nodes.size).reverse.foldl (init := Array.replicate g.nodes.size [])
+    fun (o : Array (List Nat)) n => o.set! n ((idx.filter (parents · |>.contains n)).flatMap
+      fun m => if moves m && m != g.output then o.getD m [] else [m])
+  let some n := cands.find? fun n => n == g.output ||
+      (ahead.getD n []).any fun m => !cands.contains m || !combines m
     | throw s!"no node that reaches the output realizes clause {e.clause}, and none computes it"
   return (e.clause, n)
 

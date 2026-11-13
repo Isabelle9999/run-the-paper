@@ -2,7 +2,8 @@
 
 It imports nothing of `rtp`, so it runs with the standard library and torch alone. Before the
 target is loaded it installs an audit hook that refuses sockets, new processes, forks and native
-libraries, so the code under capture can reach none of them through Python. It exports the target
+libraries where Python raises an audit event for them; the sandbox's namespaces contain the rest,
+such as `_posixsubprocess.fork_exec`, which raises none. It exports the target
 function once per shape of the request with `torch.export` in strict mode, whose trace keeps the
 target's own frames, offers every node to the tensor library's adapter on its own, and
 writes per graph every node with its arguments, shape, dtype, source line in the target and the

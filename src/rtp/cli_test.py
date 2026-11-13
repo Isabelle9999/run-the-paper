@@ -2,6 +2,8 @@ import hashlib
 import json
 import shutil
 import subprocess
+import sys
+import time
 import tomllib
 from collections.abc import Callable
 from importlib import metadata
@@ -477,6 +479,14 @@ def test_the_lean_package_has_the_project_s_version() -> None:
     assert lake["version"] == project["project"]["version"]
 
 
+def refused_off_linux(script: Path) -> bool:
+    """off linux the sandbox runs nothing, which a test of a real child asserts instead"""
+    off = sys.platform != "linux"
+    why = f"the sandbox needs Linux namespaces and unshare, which {sys.platform} lacks"
+    assert not off or cli.sandbox(script, "") == (None, "", why)
+    return off
+
+
 def test_sandbox_runs_isolated_in_a_fresh_folder_with_a_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -491,6 +501,8 @@ def test_sandbox_runs_isolated_in_a_fresh_folder_with_a_timeout(
         encoding="utf-8",
     )
     monkeypatch.setenv("RTP_SECRET", "not for the child")
+    if refused_off_linux(script):
+        return
     code, out, err = cli.sandbox(script, "the request")
     doc = json.loads(out)
     assert (code, err, doc["files"], doc["isolated"]) == (3, "said", [], 1)
@@ -501,6 +513,47 @@ def test_sandbox_runs_isolated_in_a_fresh_folder_with_a_timeout(
     slow = tmp_path / "slow.py"
     slow.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
     assert cli.sandbox(slow, "", timeout=0.5) == (None, "", "no result within 0.5 s")
+
+
+def test_a_process_the_child_starts_has_no_network_and_dies_at_the_timeout(tmp_path: Path) -> None:
+    marks = tmp_path / "marks"
+    marks.mkdir()
+    script = tmp_path / "s.py"
+    script.write_text(
+        "import _posixsubprocess, subprocess, sys, time\n"
+        "assert subprocess._fork_exec is _posixsubprocess.fork_exec  # no audit event\n"
+        "at = sys.stdin.read()\n"
+        "net = 'import socket; print(socket.if_nameindex())'\n"
+        "seen = subprocess.run([sys.executable, '-I', '-c', net], capture_output=True, text=True)\n"
+        "open(at + '/seen', 'w').write(seen.stdout)\n"
+        'late = f\'import time; time.sleep(2); open({at!r} + "/escaped", "w")\'\n'
+        "subprocess.Popen([sys.executable, '-I', '-c', late], start_new_session=True)\n"
+        "open(at + '/started', 'w')\n"
+        "time.sleep(60)\n",
+        encoding="utf-8",
+    )
+    if refused_off_linux(script):
+        return
+    assert cli.sandbox(script, str(marks), timeout=1.5) == (None, "", "no result within 1.5 s")
+    time.sleep(3)
+    assert (marks / "seen").read_text(encoding="utf-8") == "[(1, 'lo')]\n"  # loopback alone
+    assert (marks / "started").exists()
+    assert not (marks / "escaped").exists()  # its own session died with the namespace
+
+
+def test_sandbox_runs_nothing_where_it_cannot_contain_the_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = tmp_path / "s.py"
+    script.write_text(f"open({str(tmp_path / 'ran')!r}, 'w')\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "platform", "win32")
+    want = "the sandbox needs Linux namespaces and unshare, which win32 lacks"
+    assert cli.sandbox(script, "") == (None, "", want)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(shutil, "which", lambda _: None)
+    want = "the sandbox needs Linux namespaces and unshare, which linux lacks"
+    assert cli.sandbox(script, "") == (None, "", want)
+    assert not (tmp_path / "ran").exists()
 
 
 def case(shape: list[int], judged: bool = True, datum: str = "1/2") -> dict[str, object]:

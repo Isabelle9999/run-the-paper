@@ -1,7 +1,8 @@
 """The runner child, run as `python -I child.py` in the sandbox with its request on stdin.
 
 Like the capture child it imports nothing of `rtp`, and before the target is loaded it installs
-an audit hook that refuses sockets, new processes, forks and native libraries. It calls the
+an audit hook that refuses sockets, new processes, forks and native libraries where Python raises
+an audit event for them, the sandbox's namespaces containing the rest. It calls the
 target function once per case of the request, one keyword argument per mapped port, each a
 tensor of the format's dtype, and
 writes per case what came back: its shape and every entry as the exact rational of its float, an

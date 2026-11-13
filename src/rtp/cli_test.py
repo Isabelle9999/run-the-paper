@@ -1,12 +1,18 @@
+import hashlib
 import json
 import shutil
 import subprocess
 import tomllib
+from collections.abc import Callable
+from importlib import metadata
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from rtp import cli, contract, hash
+from rtp.capture import child, graph
+from rtp.capture.graph_test import op, output, port, ref
 from rtp.contract_test import H, spec
 from rtp.contract_test import vectors as suite
 from rtp.gates import store
@@ -27,8 +33,8 @@ def test_unknown_command_is_usage(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_unimplemented_command_names_what_is_missing(capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main(["capture"]) == 2
-    assert "graph capture is missing" in capsys.readouterr().out
+    assert cli.main(["card"]) == 2
+    assert "method cards is missing" in capsys.readouterr().out
 
 
 def test_schema_writes_one_file_per_model(tmp_path: Path) -> None:
@@ -462,3 +468,329 @@ def test_the_lean_package_has_the_project_s_version() -> None:
     project = tomllib.loads((cli.ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     lake = tomllib.loads((cli.ROOT / "lean/lakefile.toml").read_text(encoding="utf-8"))
     assert lake["version"] == project["project"]["version"]
+
+
+def test_sandbox_runs_isolated_in_a_fresh_folder_with_a_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = tmp_path / "s.py"
+    script.write_text(
+        "import json, os, sys\n"
+        "doc = {'cwd': os.getcwd(), 'files': os.listdir('.'), 'env': sorted(os.environ),\n"
+        "       'isolated': sys.flags.isolated, 'stdin': sys.stdin.read()}\n"
+        "print(json.dumps(doc))\n"
+        "sys.stderr.write('said')\n"
+        "sys.exit(3)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("RTP_SECRET", "not for the child")
+    code, out, err = cli.sandbox(script, "the request")
+    doc = json.loads(out)
+    assert (code, err, doc["files"], doc["isolated"]) == (3, "said", [], 1)
+    assert doc["stdin"] == "the request"
+    assert Path(doc["cwd"]) != tmp_path
+    assert not Path(doc["cwd"]).exists()  # the folder goes with the child
+    assert set(doc["env"]) <= {"SYSTEMROOT", "LC_CTYPE"}  # what python needs or sets itself
+    slow = tmp_path / "slow.py"
+    slow.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+    assert cli.sandbox(slow, "", timeout=0.5) == (None, "", "no result within 0.5 s")
+
+
+def case(shape: list[int], judged: bool = True, datum: str = "1/2") -> dict[str, object]:
+    out = {"loss": {"shape": [], "lo": ["0"], "hi": ["1"]}} if judged else {}
+    return {"inputs": {"logp": {"shape": shape, "data": [datum] * shape[0]}}, "outputs": out}
+
+
+def stored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *cases: dict[str, object]) -> Path:
+    """a project whose spec has a default suite of these cases, a target file, torch and lake"""
+    out = project(tmp_path, monkeypatch, entry())
+    s = spec()
+    v = contract.Vectors.model_validate(
+        {**suite(), "specHash": hash.hash_of(s), "cases": list(cases) or [case([1])]}
+    )
+    folder = out / "grpo"
+    folder.mkdir(parents=True)
+    for doc, kind in ((s, "spec"), (v, "vectors")):
+        text = hash.canonical(doc.model_dump(mode="json")) + "\n"
+        (folder / f"{kind}.{hash.hash_of(doc)}.json").write_text(text, encoding="utf-8")
+    latest(folder, spec=f"spec.{hash.hash_of(s)}.json", vectors=f"vectors.{hash.hash_of(v)}.json")
+    (tmp_path / "t.py").write_text("def f(logp):\n    return logp.exp()\n", encoding="utf-8")
+    monkeypatch.setattr(metadata, "version", lambda _: "2.14.1")
+    monkeypatch.setattr(cli, "lake", lambda _: (0, "the adapter\n", ""))
+    return folder
+
+
+def latest(folder: Path, **names: str) -> None:
+    """`latest.json` with these names changed"""
+    p = folder / "latest.json"
+    doc = {**(json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}), **names}
+    p.write_text(json.dumps({k: v for k, v in doc.items() if v}), encoding="utf-8")
+
+
+def exported(req: dict[str, Any]) -> str:
+    """what the child writes for a request: per shape, the port and its exp"""
+    graphs = []
+    for g in req["graphs"]:
+        shape = tuple(g["logp"]["shape"])
+        nodes = [
+            port("logp", shape),
+            op("e", "aten.exp.default", ref("logp"), shape=shape, kind={"kind": "exp"}),
+            output("e"),
+        ]
+        graphs.append({"shapes": {"logp": list(shape)}, "nodes": nodes})
+    return json.dumps({"graphs": graphs})
+
+
+Answer = tuple[int | None, str, str]
+
+
+def sandbox(seen: list[dict[str, Any]], answer: Answer | None = None) -> Callable[..., Answer]:
+    """the sandbox of a capture: what the child was given, and the child's answer"""
+
+    def run(script: Path, request: str) -> Answer:
+        req = json.loads(request)
+        req["script"], req["adapter text"] = script, Path(req["adapter"]).read_text()
+        req["target text"] = Path(req["file"]).read_text(encoding="utf-8")
+        seen.append(req)
+        return answer or (0, exported(req), "")
+
+    return run
+
+
+def captured(folder: Path) -> graph.Capture:
+    (p,) = (folder / "captures").glob("capture.*.json")
+    c = graph.Capture.model_validate_json(p.read_text(encoding="utf-8"))
+    assert p.name == f"capture.{hash.hash_of(c)}.json"
+    return c
+
+
+def test_capture_writes_a_capture_of_the_default_suite_s_shapes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+    seen: list[dict[str, Any]] = []
+    monkeypatch.setattr(cli, "sandbox", sandbox(seen))
+    assert cli.main(["capture", "rtp:grpo", "t.py::f"]) == 0
+    c = captured(folder)
+    digest = hashlib.sha256((tmp_path / "t.py").read_bytes()).hexdigest()
+    assert c.target == contract.Target(
+        repository="t.py", commit=f"sha256:{digest}", entry="f", framework="torch", version="2.14.1"
+    )
+    v = next(folder.glob("vectors.*.json")).name
+    assert (c.specHash, f"vectors.{c.vectorsHash}.json") == (hash.hash_of(spec()), v)
+    assert (c.format, c.lowered, c.ports, c.rejection) == ("binary64", [], {"logp": "logp"}, None)
+    assert c.graphs is not None
+    assert [[n.kind for n in g.nodes] for g in c.graphs] == [["input", "exp"]]
+    (req,) = seen
+    assert req["script"] == Path(child.__file__)
+    assert (req["file"], req["root"]) == (str(tmp_path / "t.py"), str(tmp_path))
+    assert (req["function"], req["ports"], req["lower"]) == ("f", {"logp": "logp"}, [])
+    assert req["adapter text"] == "the adapter\n"
+    assert req["graphs"] == [{"logp": {"shape": [1], "data": ["1/2"]}}]
+    name = f"capture.{hash.hash_of(c)}.json"
+    assert capsys.readouterr().out == f"wrote artifacts/grpo/captures/{name}\n"
+
+
+def test_one_graph_is_captured_per_shape_of_the_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cases = [case([1]), case([2]), case([1], datum="3"), case([3], judged=False)]
+    folder = stored(tmp_path, monkeypatch, *cases)
+    seen: list[dict[str, Any]] = []
+    monkeypatch.setattr(cli, "sandbox", sandbox(seen))
+    assert cli.capture("rtp:grpo", "t.py::f", {}, "binary64", []) == 0
+    assert seen[0]["graphs"] == [  # the first judged case of each shape, an unjudged one none
+        {"logp": {"shape": [1], "data": ["1/2"]}},
+        {"logp": {"shape": [2], "data": ["1/2", "1/2"]}},
+    ]
+    graphs = captured(folder).graphs
+    assert graphs is not None
+    assert [g.shapes for g in graphs] == [{"logp": [1]}, {"logp": [2]}]
+
+
+def test_capture_refuses_a_spec_without_a_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+    latest(folder, vectors="")
+    assert cli.capture("rtp:grpo", "t.py::f", {}, "binary64", []) == 1
+    assert "rtp:grpo has no exported spec with a default suite" in capsys.readouterr().out
+    assert not (folder / "captures").exists()
+
+
+def renamed(folder: Path) -> None:
+    """the suite under a name that is not its hash"""
+    next(folder.glob("vectors.*.json")).rename(folder / "vectors.other.json")
+    latest(folder, vectors="vectors.other.json")
+
+
+def rebound(folder: Path) -> None:
+    """a suite of another spec, under its own hash"""
+    v = contract.Vectors.model_validate_json(next(folder.glob("vectors.*.json")).read_text())
+    v.specHash = H
+    (folder / f"vectors.{hash.hash_of(v)}.json").write_text(v.model_dump_json(), encoding="utf-8")
+    latest(folder, vectors=f"vectors.{hash.hash_of(v)}.json")
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [(renamed, "vectors.other.json does not name its content"), (rebound, "names another spec")],
+    ids=["a suite not named by its hash", "a suite of another spec"],
+)
+def test_capture_refuses_a_suite_that_does_not_bind_the_spec(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    change: Callable[[Path], None],
+    why: str,
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+    change(folder)
+    assert cli.capture("rtp:grpo", "t.py::f", {}, "binary64", []) == 1
+    assert why in capsys.readouterr().out
+
+
+def test_capture_records_a_timeout_as_the_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    unfinished(tmp_path, monkeypatch, capsys, (None, "", "no result within 300 s"))
+
+
+def test_capture_records_a_crashed_child_as_the_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    answer = (-11, "", "loaded\nsegfault\n")
+    unfinished(tmp_path, monkeypatch, capsys, answer, "the child exited -11: loaded\nsegfault")
+
+
+def unfinished(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    answer: Answer,
+    why: str = "no result within 300 s",
+) -> None:
+    """a child that gives no result: the capture is its rejection"""
+    folder = stored(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli, "sandbox", sandbox([], answer))
+    assert cli.capture("rtp:grpo", "t.py::f", {}, "binary64", []) == 0
+    c = captured(folder)
+    assert c.graphs is None
+    assert c.rejection == graph.Rejection(operator="sandbox", source="", reason=why)
+    assert capsys.readouterr().out.startswith(f"rtp capture: rejected sandbox at f: {why}\n")
+
+
+def test_capture_names_the_capture_group_when_torch_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+
+    def version(name: str) -> str:
+        raise metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(metadata, "version", version)
+    assert cli.main(["capture", "rtp:grpo", "t.py::f"]) == 1
+    assert "torch is not installed; run uv sync --group capture" in capsys.readouterr().out
+    assert not (folder / "captures").exists()
+
+
+def test_capture_refuses_an_unknown_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stored(tmp_path, monkeypatch)
+    assert cli.main(["capture", "rtp:nope", "t.py::f"]) == 2
+    assert "specs.json lists no spec rtp:nope" in capsys.readouterr().out
+
+
+def test_capture_refuses_an_unknown_port_and_a_target_it_cannot_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stored(tmp_path, monkeypatch)
+    assert cli.capture("rtp:grpo", "t.py::f", {"nope": "x"}, "binary64", []) == 2
+    assert "rtp:grpo has no port nope" in capsys.readouterr().out
+    assert cli.capture("rtp:grpo", "t.py", {}, "binary64", []) == 2
+    assert "a target is <file.py>::<function>" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        [],
+        ["rtp:grpo"],
+        ["rtp:grpo", "t.py::f", "x"],
+        ["rtp:grpo", "t.py::f", "--format", "exact"],
+        ["rtp:grpo", "t.py::f", "--lower", "exp"],
+        ["rtp:grpo", "t.py::f", "--ports", "logp"],
+        ["rtp:grpo", "t.py::f", "--ports", "=x"],
+        ["rtp:grpo", "t.py::f", "--format"],
+    ],
+)
+def test_capture_prints_its_usage_for_arguments_it_does_not_take(
+    capsys: pytest.CaptureFixture[str], args: list[str]
+) -> None:
+    assert cli.main(["capture", *args]) == 2
+    assert capsys.readouterr().out == cli.CAPTURE + "\n"
+
+
+def test_capture_takes_ports_a_format_and_the_lowering(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[object, ...]] = []
+
+    def run(*a: object) -> int:
+        seen.append(a)
+        return 0
+
+    monkeypatch.setattr(cli, "capture", run)
+    args = ["--ports", "logp=lp,mask=m", "--format", "binary32", "--lower", "log_softmax"]
+    assert cli.main(["capture", "rtp:grpo", "t.py::f", *args]) == 0
+    assert cli.main(["capture", "rtp:grpo", "t.py::f"]) == 0
+    assert seen == [
+        ("rtp:grpo", "t.py::f", {"logp": "lp", "mask": "m"}, "binary32", ["log_softmax"]),
+        ("rtp:grpo", "t.py::f", {}, "binary64", []),
+    ]
+
+
+def git(cwd: Path, *args: str) -> str:
+    p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True)
+    return p.stdout.strip()
+
+
+def test_capture_clones_a_repository_target_at_its_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "project").mkdir()
+    folder = stored(tmp_path / "project", monkeypatch)
+    repo = tmp_path / "repo"
+    (repo / "pkg").mkdir(parents=True)
+    (repo / "pkg" / "m.py").write_text("def f(logp):\n    return logp\n", encoding="utf-8")
+    git(repo, "init", "--quiet")
+    git(repo, "add", ".")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "--quiet", "-m", "m")
+    commit = git(repo, "rev-parse", "HEAD")
+    (repo / "pkg" / "m.py").write_text("def f(logp):\n    return -logp\n", encoding="utf-8")
+    seen: list[dict[str, Any]] = []
+    monkeypatch.setattr(cli, "sandbox", sandbox(seen))
+    assert cli.capture("rtp:grpo", f"{repo}@{commit}::pkg.m:f", {}, "binary64", []) == 0
+    (req,) = seen
+    assert Path(req["file"]) == Path(req["root"]) / "pkg" / "m.py"
+    assert req["target text"] == "def f(logp):\n    return logp\n"  # the commit, not the tree
+    assert not Path(req["root"]).exists()  # the clone goes with the capture
+    t = captured(folder).target
+    assert (t.repository, t.commit, t.entry) == (str(repo), commit, "pkg.m:f")
+    capsys.readouterr()
+    assert cli.capture("rtp:grpo", f"{repo}@{'0' * 40}::pkg.m:f", {}, "binary64", []) == 1
+    assert f"cannot check out {repo} at {'0' * 40}" in capsys.readouterr().out
+
+
+def test_capture_fails_on_an_adapter_or_a_child_result_that_does_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli, "lake", lambda _: (1, "", "no executable"))
+    assert cli.capture("rtp:grpo", "t.py::f", {}, "binary64", []) == 1
+    assert "rtp_conform adapter failed\nno executable" in capsys.readouterr().out
+    monkeypatch.setattr(cli, "lake", lambda _: (0, "the adapter\n", ""))
+    for out in ("not json", json.dumps({"graphs": [{"shapes": {}}]}), json.dumps({"graphs": []})):
+        monkeypatch.setattr(cli, "sandbox", sandbox([], (0, out, "")))
+        assert cli.capture("rtp:grpo", "t.py::f", {}, "binary64", []) == 1
+        assert "the child's result is no capture" in capsys.readouterr().out
+    assert not (folder / "captures").exists()

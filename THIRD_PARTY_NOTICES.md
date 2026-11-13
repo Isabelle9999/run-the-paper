@@ -23,8 +23,9 @@ licenses. Adapted material carries its notice here as well.
   leansqlite's C code, SQLite included; UnicodeBasic's C code is linked into every
   executable only on Windows, where this package does not build.
 
-On Linux `rtp_vectors` links TorchLean's native objects, since it links the
-tensor library rather than importing it: the packed host tensor primitives,
+On Linux `rtp_vectors` and `rtp_conform` link TorchLean's native objects,
+since they link the tensor library rather than importing it, `rtp_conform`
+for the graph adapter it prints: the packed host tensor primitives,
 the stubs that stand in for an unlinked GPU library, and the allocator its
 own build steps build at the revision `lean/lake-manifest.json` locks,
 which uses mimalloc, MIT, Copyright (c) 2018-2026 Microsoft Research, Daan

@@ -1,15 +1,24 @@
 """Command-line entry: `uv run rtp <command>`."""
 
 import json
+import os
 import subprocess
 import sys
+import tempfile
 from fractions import Fraction
+from importlib import metadata
 from pathlib import Path
 
 from rtp import contract, hash, migrate
+from rtp.capture import child, graph
 from rtp.gates import bundle, corpus, store
 
 ROOT = Path(__file__).resolve().parents[2]
+TIMEOUT = 300  # seconds a capture child may run
+CAPTURE = (
+    "usage: rtp capture <id> <target> [--ports port=param,...] [--format binary32|binary64]"
+    " [--lower log_softmax]"
+)
 
 COMMANDS: dict[str, str] = {
     "schema": "the contract",
@@ -205,6 +214,167 @@ def gate(ids: list[str]) -> int:
     return 1 if found else 0
 
 
+def sandbox(script: Path, request: str, timeout: float = TIMEOUT) -> tuple[int | None, str, str]:
+    """Run a child script isolated: its exit code, standard output and standard error.
+
+    `python -I` in a fresh empty folder, with an environment holding only what the platform needs
+    to start Python and the request on standard input; a child still running at the timeout is
+    killed, and its exit code is None.
+    """
+    env = {k: os.environ[k] for k in ("SYSTEMROOT",) if k in os.environ}  # windows needs it
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            p = subprocess.run(
+                [sys.executable, "-I", str(script)],
+                cwd=tmp,
+                env=env,
+                input=request,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return None, "", f"no result within {timeout} s"
+    return p.returncode, p.stdout, p.stderr
+
+
+def named[M: contract.Base](p: Path, model: type[M]) -> M:
+    """a document of the store, refused under a name that is not its content hash"""
+    doc = migrate.load(p, model)
+    if p.name != f"{p.name.split('.')[0]}.{hash.hash_of(doc)}.json":
+        raise ValueError(f"{p.name} does not name its content")
+    return doc
+
+
+def capture(id: str, text: str, ports: dict[str, str], fmt: str, lowered: list[str]) -> int:
+    """Capture one target against a spec's default suite: `artifacts/<name>/captures/`.
+
+    The function is exported once per distinct shape of the suite's judged cases, in the sandbox,
+    from a temporary clone at its commit for a repository target; a refused operator, a target
+    that does not load or export, and a child that does not finish are written as the capture's
+    rejection. An unknown id or port exits 2; torch missing, a spec without a suite, a failed clone
+    or adapter, or a child result that does not read exits 1.
+    """
+    entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
+    if id not in {e.id for e in entries}:
+        print(f"rtp capture: specs.json lists no spec {id}")
+        return 2
+    try:
+        version = metadata.version("torch")
+    except metadata.PackageNotFoundError:
+        print("rtp capture: torch is not installed; run uv sync --group capture")
+        return 1
+    folder = ROOT / "artifacts" / id.removeprefix("rtp:")
+    try:
+        latest = json.loads((folder / "latest.json").read_text(encoding="utf-8"))
+        spec = named(folder / latest["spec"], contract.Spec)
+        suite = named(folder / latest["vectors"], contract.Vectors)
+    except (OSError, ValueError, TypeError, KeyError) as x:
+        print(f"rtp capture: {id} has no exported spec with a default suite: {x!r}")
+        return 1
+    if suite.specHash != hash.hash_of(spec):
+        print(f"rtp capture: {latest['vectors']} names another spec than {latest['spec']}")
+        return 1
+    names = [p.name for p in spec.signature.inputs + spec.signature.parameters]
+    unknown = sorted(set(ports) - set(names))
+    if unknown:
+        print(f"rtp capture: {id} has no port {', '.join(unknown)}")
+        return 2
+    ports = {n: ports.get(n, n) for n in names}
+    shapes: dict[str, dict[str, object]] = {}
+    for c in suite.cases:
+        if c.outputs:  # a judged case
+            key = hash.canonical({n: t.shape for n, t in c.inputs.items()})
+            shapes.setdefault(key, {n: t.model_dump(mode="json") for n, t in c.inputs.items()})
+    try:
+        t = graph.target(text, ROOT, version)
+    except ValueError as x:
+        print(f"rtp capture: {x}")
+        return 2
+    with tempfile.TemporaryDirectory() as tmp:
+        root, file = ROOT, ROOT / t.repository
+        if not t.commit.startswith("sha256:"):
+            root = Path(tmp) / "repository"
+            module, _, _ = t.entry.partition(":")
+            file = root / (module.replace(".", "/") + ".py")
+            clone = ["clone", "--quiet", "--no-checkout", t.repository, str(root)]
+            for args in (clone, ["-C", str(root), "checkout", "--quiet", t.commit]):
+                p = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+                if p.returncode != 0:
+                    print(f"rtp capture: cannot check out {t.repository} at {t.commit}\n{p.stderr}")
+                    return 1
+        code, out, err = lake(["exe", "rtp_conform", "adapter"])
+        if code != 0:
+            print(f"rtp capture: rtp_conform adapter failed\n{err}")
+            return 1
+        (Path(tmp) / "adapter.py").write_text(out, encoding="utf-8")
+        request = {
+            "file": str(file),
+            "function": t.entry.rpartition(":")[2],
+            "root": str(root),
+            "ports": ports,
+            "format": fmt,
+            "graphs": list(shapes.values()),
+            "lower": lowered,
+            "adapter": str(Path(tmp) / "adapter.py"),
+        }
+        done, out, err = sandbox(Path(child.__file__), json.dumps(request))
+    try:
+        if done == 0:
+            result = graph.lower(json.loads(out), fmt, lowered)
+        else:
+            why = err if done is None else f"the child exited {done}: {err.strip()[-500:]}"
+            result = graph.Rejection(operator="sandbox", source="", reason=why)
+        rejected = isinstance(result, graph.Rejection)
+        cap = graph.Capture.model_validate(
+            {
+                "schemaVersion": contract.SCHEMA_VERSION,
+                "specHash": hash.hash_of(spec),
+                "vectorsHash": hash.hash_of(suite),
+                "target": t,
+                "format": fmt,
+                "lowered": lowered,
+                "ports": ports,
+                "graphs": None if rejected else result,
+                "rejection": result if rejected else None,
+            }
+        )
+    except (ValueError, TypeError, KeyError, IndexError) as x:
+        print(f"rtp capture: the child's result is no capture: {x!r}")
+        return 1
+    if cap.rejection is not None:
+        r = cap.rejection
+        print(f"rtp capture: rejected {r.operator} at {r.source or t.entry}: {r.reason}")
+    print(f"wrote {graph.write(folder, cap).relative_to(ROOT).as_posix()}")
+    return 0
+
+
+def capture_args(args: list[str]) -> int:
+    """`rtp capture` from its command line, or its usage and exit 2"""
+    flags = {"--ports": "", "--format": "binary64", "--lower": ""}
+    rest, i = [], 0
+    while i < len(args):
+        if args[i] in flags and i + 1 < len(args):
+            flags[args[i]] = args[i + 1]
+            i += 2
+        else:
+            rest.append(args[i])
+            i += 1
+    pairs = [p.partition("=") for p in flags["--ports"].split(",") if p]
+    if (
+        len(rest) != 2
+        or flags["--format"] not in graph.DTYPES
+        or flags["--lower"] not in ("", "log_softmax")
+        or not all(eq and a and b for a, eq, b in pairs)
+    ):
+        print(CAPTURE)
+        return 2
+    lowered = [flags["--lower"]] if flags["--lower"] else []
+    return capture(rest[0], rest[1], {a: b for a, _, b in pairs}, flags["--format"], lowered)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if not args or args[0] not in COMMANDS:
@@ -218,6 +388,8 @@ def main(argv: list[str] | None = None) -> int:
         return vectors(args[1:])
     if args[0] == "gate":
         return gate(args[1:])
+    if args[0] == "capture":
+        return capture_args(args[1:])
     print(f"rtp {args[0]}: not implemented yet ({COMMANDS[args[0]]} is missing)")
     return 2
 

@@ -293,12 +293,18 @@ class Verdict(Artifact):
     outcome: Outcome
     assignment: ByVariant | None
     localization: Localization | None
-    tolerance: Tolerance
+    tolerance: Tolerance | None
     inputsHash: Hex64
     captureHash: Hex64 | None
+    # why nothing is judged, from 1.1.0
+    reason: str | None = Field(default=None, exclude_if=lambda s: s is None)
 
     @model_validator(mode="after")
     def outcome_matches_fields(self) -> Self:
+        if (self.outcome == "unsupported") != (self.reason is not None):
+            raise ValueError("an unsupported verdict names its reason, and only it")
+        if (self.outcome == "unsupported") != (self.tolerance is None):
+            raise ValueError("every verdict but an unsupported one names its tolerance")
         if self.mode == "black" and (self.captureHash is not None or self.localization is not None):
             raise ValueError("a black-box verdict has no capture and no localization")
         if self.mode == "white" and self.captureHash is None:

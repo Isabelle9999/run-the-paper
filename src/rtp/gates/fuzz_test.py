@@ -210,6 +210,11 @@ def verdict(
             "code": draw(WORDS),
         }
     ran = suites and (full or draw(st.booleans()))
+    tolerance = {
+        "source": draw(st.sampled_from(("proved_bound", "enclosure"))),
+        "id": draw(WORDS),
+    }
+    why = {"tolerance": None, "reason": draw(WORDS)} if outcome == "unsupported" else {}
     return {
         "schemaVersion": contract.SCHEMA_VERSION,
         "specHash": of_spec,
@@ -225,12 +230,10 @@ def verdict(
         "outcome": outcome,
         "assignment": assign(draw, vs) if outcome == "variant" else None,
         "localization": where,
-        "tolerance": {
-            "source": draw(st.sampled_from(("proved_bound", "enclosure"))),
-            "id": draw(WORDS),
-        },
+        "tolerance": tolerance,
         "inputsHash": draw(HASHES),
         "captureHash": draw(HASHES) if mode == "white" else None,
+        **why,
     }
 
 

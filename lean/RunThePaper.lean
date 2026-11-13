@@ -21,3 +21,6 @@ import RunThePaper.Conform.Ieee
 import RunThePaper.Conform.Graph
 import RunThePaper.Conform.Map
 import RunThePaper.Checks.Conform
+import RunThePaper.Vectors.Bind
+import RunThePaper.Conform.Classify
+import RunThePaper.Checks.Classify

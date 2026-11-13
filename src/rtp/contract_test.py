@@ -331,6 +331,29 @@ def test_verdict_outcome_rules() -> None:
             contract.Verdict.model_validate(verdict(outcome=outcome, localization=where, **over))
 
 
+def test_an_unsupported_verdict_names_its_reason_and_no_tolerance() -> None:
+    v = contract.Verdict.model_validate(
+        verdict(outcome="unsupported", tolerance=None, reason="node 4 (relu): not evaluated")
+    )
+    assert v.model_dump(mode="json")["reason"] == "node 4 (relu): not evaluated"
+    with pytest.raises(ValidationError, match="names its reason"):
+        contract.Verdict.model_validate(verdict(outcome="unsupported", tolerance=None))
+    with pytest.raises(ValidationError, match="names its tolerance"):
+        contract.Verdict.model_validate(verdict(outcome="unsupported", reason="r"))
+    for outcome in ("consistent", "numerical", "structural", "variant"):
+        with pytest.raises(ValidationError, match="names its tolerance"):
+            contract.Verdict.model_validate(verdict(outcome=outcome, tolerance=None))
+
+
+def test_only_an_unsupported_verdict_names_a_reason() -> None:
+    v = contract.Verdict.model_validate(verdict())
+    assert "reason" not in v.model_dump(mode="json")  # a verdict without one hashes as written
+    assert contract.Verdict.model_validate(v.model_dump(mode="json")) == v
+    for outcome in ("consistent", "numerical", "structural", "variant"):
+        with pytest.raises(ValidationError, match="names its reason, and only it"):
+            contract.Verdict.model_validate(verdict(outcome=outcome, reason="r"))
+
+
 def test_card_prose_has_no_numbers_and_review_binds_a_hash() -> None:
     card: dict[str, object] = {
         "schemaVersion": contract.SCHEMA_VERSION,

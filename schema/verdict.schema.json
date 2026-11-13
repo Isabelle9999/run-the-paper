@@ -150,6 +150,18 @@
       "title": "Outcome",
       "type": "string"
     },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reason"
+    },
     "schemaVersion": {
       "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
       "title": "Schemaversion",
@@ -164,7 +176,14 @@
       "$ref": "#/$defs/Target"
     },
     "tolerance": {
-      "$ref": "#/$defs/Tolerance"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Tolerance"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "vectorsHash": {
       "anyOf": [

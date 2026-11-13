@@ -1,0 +1,144 @@
+import RunThePaper.Conform.Classify
+import RunThePaper.Checks.Engines
+
+/-!
+# Checks of classification
+
+Captures written in the module, of graphs over the first two drawn cases of the GRPO vectors, one
+per shape, judged against the suite of the paper's reading of those cases, every verdict line
+pinned: the GRPO objective written as a graph is consistent; with its clipping bound a binary32
+rounding of the paper's, judged at binary32, numerical; the Dr. GRPO objective a variant, once
+per reading of the standard deviation, which it does not compute; with the importance ratio
+inverted structural, at the ratio's clause and the node that inverts it; and unsupported, naming
+the reason, for a rejection, a port the capture lacks and a kind the evaluator does not evaluate.
+A check graph records its wire kind as its operator.
+-/
+
+open Lean RunThePaper RunThePaper.Vectors RunThePaper.Conform
+
+/-- a node of a check graph: its kind, its parents, its symbolic shape and its attributes -/
+abbrev Spec := String × List Nat × List String × List (String × Json)
+
+/-- an input node of a port -/
+def inp (p : String) (shape : List String) : Spec := ("input", [], shape, [("port", toJson p)])
+
+/-- a scalar constant -/
+def cst (q : String) : Spec :=
+  ("const", [], [], [("value", Json.mkObj [("shape", toJson ([] : List Nat)), ("data", toJson [q])])])
+
+/-- a reduction over one axis -/
+def red (kind : String) (p axis : Nat) (shape : List String) : Spec :=
+  (kind, [p], shape, [("axes", toJson [axis]), ("keepdim", toJson false)])
+
+/-- a node with no attribute -/
+def op (kind : String) (ps : List Nat) (shape : List String) : Spec := (kind, ps, shape, [])
+
+/-- the shapes of a check graph's values -/
+def gt : List String := ["g", "t"]
+/-- one value per output -/
+def gs : List String := ["g"]
+
+/-- the five input nodes, the spec's ports in its order -/
+def ins : List Spec :=
+  [inp "logp" gt, inp "logpOld" gt, inp "logpRef" gt, inp "reward" gs, inp "mask" gt]
+
+/-- the GRPO objective, the ratio's subtraction reading `ratio` and the upper clipping bound `hi` -/
+def grpoNodes (ratio : List Nat) (hi : String) : List Spec := ins ++ [
+  op "sub" ratio gt, op "exp" [5] gt,
+  red "reduce_mean" 3 0 [], op "broadcast_to" [7] gs, op "sub" [3, 8] gs,
+  op "mul_elem" [9, 9] gs, red "reduce_mean" 10 0 [], op "sqrt" [11] [],
+  op "broadcast_to" [12] gs, op "inv" [13] gs, op "mul_elem" [9, 14] gs,
+  op "reshape" [15] ["g", "1"], op "broadcast_to" [16] gt,
+  cst "4/5", op "broadcast_to" [18] gt, cst hi, op "broadcast_to" [20] gt,
+  op "max_elem" [6, 19] gt, op "min_elem" [22, 21] gt,
+  op "mul_elem" [6, 17] gt, op "mul_elem" [23, 17] gt, op "min_elem" [24, 25] gt,
+  op "sub" [2, 0] gt, op "exp" [27] gt, op "sub" [28, 27] gt, cst "1", op "broadcast_to" [30] gt,
+  op "sub" [29, 31] gt, cst "1/25", op "broadcast_to" [33] gt, op "mul_elem" [34, 32] gt,
+  op "sub" [26, 35] gt, op "mul_elem" [4, 36] gt, red "reduce_sum" 37 1 gs,
+  red "reduce_sum" 4 1 gs, op "inv" [39] gs, op "mul_elem" [38, 40] gs, red "reduce_mean" 41 0 []]
+
+/-- the Dr. GRPO objective: no standard deviation, no length, no KL term -/
+def drNodes : List Spec := ins ++ [
+  op "sub" [0, 1] gt, op "exp" [5] gt,
+  red "reduce_mean" 3 0 [], op "broadcast_to" [7] gs, op "sub" [3, 8] gs,
+  op "reshape" [9] ["g", "1"], op "broadcast_to" [10] gt,
+  cst "4/5", op "broadcast_to" [12] gt, cst "6/5", op "broadcast_to" [14] gt,
+  op "max_elem" [6, 13] gt, op "min_elem" [16, 15] gt,
+  op "mul_elem" [6, 11] gt, op "mul_elem" [17, 11] gt, op "min_elem" [18, 19] gt,
+  op "mul_elem" [4, 20] gt, red "reduce_sum" 21 1 gs, red "reduce_mean" 22 0 []]
+
+/-- one graph as a capture writes it, at `g` outputs of `t` tokens -/
+def graph (ns : List Spec) (g t : Nat) : Json :=
+  let size : String → Nat := fun | "g" => g | "t" => t | _ => 1
+  Json.mkObj [
+    ("shapes", Json.mkObj [("logp", toJson [g, t]), ("logpOld", toJson [g, t]),
+      ("logpRef", toJson [g, t]), ("reward", toJson [g]), ("mask", toJson [g, t])]),
+    ("inputs", Json.mkObj [("logp", toJson 0), ("logpOld", toJson 1), ("logpRef", toJson 2),
+      ("reward", toJson 3), ("mask", toJson 4)]),
+    ("output", toJson (ns.length - 1)),
+    ("nodes", toJson (ns.zipIdx.map fun ((kind, ps, s, more), k) => Json.mkObj ([
+      ("id", toJson k), ("kind", toJson kind), ("parents", toJson ps), ("shape", toJson (s.map size)),
+      ("aten", toJson kind), ("source", toJson s!"grpo.py:{k}")] ++ more)))]
+
+/-- a capture of a graph in a format, at the shapes of the first two drawn cases -/
+def capture (format : String) (ns : List Spec) : Json :=
+  Json.mkObj [("specHash", toJson "spec"), ("vectorsHash", toJson "suite"),
+    ("target", Json.mkObj [("repository", toJson "grpo.py"), ("entry", toJson "grpo")]),
+    ("format", toJson format), ("lowered", toJson ([] : List String)),
+    ("ports", Json.mkObj (["logp", "logpOld", "logpRef", "reward", "mask"].map fun p => (p, toJson p))),
+    ("graphs", Json.arr #[graph ns 2 1, graph ns 2 2]), ("rejection", .null)]
+
+/-- the first two drawn cases of the GRPO vectors -/
+def few : Inputs := { GRPO.vectors with grid.sizes := [("g", [2]), ("t", [1, 2])], singular := [] }
+
+/-- the GRPO variants, as the spec document lists them, the paper's reading the default -/
+def grpoVars : List Var :=
+  ((registry.lookup "rtp:grpo").map recorded |>.getD []).map fun (n, os) =>
+    { id := s!"rtp:grpo:v:{n}", name := n, options := os, dflt := paperReading.lookup n }
+
+/-- what a check capture is judged against: the two cases at the paper's reading -/
+def checkJudge (s : Suite) : Judge :=
+  { id := "rtp:grpo", specHash := "spec", vectorsHash := "suite", inputs := few,
+    map := GRPO.clauses, vars := grpoVars, ports := ["logp", "logpOld", "logpRef", "reward", "mask"],
+    base := s }
+
+/-- the verdict lines of a capture -/
+def lines (cap : Json) : String :=
+  match defaults grpoVars >>= suite few, Capture.read cap with
+  | .ok s, .ok c => "\n".intercalate ((classify (checkJudge s) c "capture").map (·.compress))
+  | .error e, _ | _, .error e => e
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"consistent","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"suite","source":"enclosure"},"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary64" (grpoNodes [0, 1] "6/5")))
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"numerical","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.ops_encloses","source":"proved_bound"},"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary32" (grpoNodes [0, 1] "5033165/4194304")))
+
+/--
+info: {"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:lengthNorm":"false","rtp:grpo:v:stdNorm":"false","rtp:grpo:v:stdSample":"false"},"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"variant","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"9c2471fa6a2814c3fff904237620642d900bf2e43807edebb705db71bef2134c","source":"enclosure"},"vectorsHash":"suite"}
+{"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:lengthNorm":"false","rtp:grpo:v:stdNorm":"false","rtp:grpo:v:stdSample":"true"},"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"variant","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"0b7ae0c07c79c8ef339427c69724977520bb86b9d03c35696d22049882e18640","source":"enclosure"},"vectorsHash":"suite"}
+-/
+#guard_msgs in
+#eval IO.println (lines (capture "binary64" drNodes))
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c4","code":"sub at grpo.py:5","node":5},"mode":"white","outcome":"structural","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.ops_encloses","source":"proved_bound"},"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary64" (grpoNodes [1, 0] "6/5")))
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the capture rejects aten.gather.default at grpo.py:3: NotImplementedError: unsupported PyTorch op: aten.gather.default","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines ((capture "binary64" drNodes).mergeObj (Json.mkObj [("graphs", .null),
+  ("rejection", Json.mkObj [("operator", toJson "aten.gather.default"),
+    ("source", toJson "grpo.py:3"),
+    ("reason", toJson "NotImplementedError: unsupported PyTorch op: aten.gather.default")])])))
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the capture gives the spec's input mask no argument","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines ((capture "binary64" drNodes).mergeObj (Json.mkObj [("ports",
+  Json.mkObj (["logp", "logpOld", "logpRef", "reward"].map fun p => (p, toJson p)))])))
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"node 6 (relu): the kind is not evaluated","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary64" (drNodes.set 6 (op "relu" [5] gt))))

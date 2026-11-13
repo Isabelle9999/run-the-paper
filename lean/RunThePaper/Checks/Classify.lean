@@ -12,6 +12,12 @@ per reading of the standard deviation, which it does not compute; with the impor
 inverted structural, at the ratio's clause and the node that inverts it; and unsupported, naming
 the reason, for a rejection, a port the capture lacks and a kind the evaluator does not evaluate.
 A check graph records its wire kind as its operator.
+
+Run records of the same cases are judged in black mode: the suite's own midpoints are consistent; the upper bound of the paper's reading at
+the binary32 carrier, judged at binary32, numerical; the midpoints of Dr. GRPO's suite a variant,
+once per reading of the standard deviation; the midpoints shifted by one, and the midpoints with
+the first case not finite, structural with no localization; and a target that did not load
+unsupported, naming the reason.
 -/
 
 open Lean RunThePaper RunThePaper.Vectors RunThePaper.Conform
@@ -142,3 +148,70 @@ info: {"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:
 /-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"node 6 (relu): the kind is not evaluated","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" (drNodes.set 6 (op "relu" [5] gt))))
+
+/-- the midpoint of every enclosure -/
+def mid (d : Dense (ℚ × ℚ)) : Dense ℚ := ⟨d.shape, d.data.map fun (lo, hi) => (lo + hi) / 2⟩
+
+/-- the outputs of the two cases at the paper's reading but for `a`, each enclosure read by `f` -/
+def outputsAt (a : List (String × String)) (f : Dense (ℚ × ℚ) → Dense ℚ) :
+    List (Option (Dense ℚ)) :=
+  let c := grpoVars.map fun v => (v, (a.lookup v.name).getD ((paperReading.lookup v.name).getD ""))
+  match suite few c with
+  | .ok s => s.cases.map (·.out.map f)
+  | .error _ => []
+
+/-- the upper bound of the paper's reading at the binary32 carrier, on every judged case -/
+def binary32Hi : List (Option (Dense ℚ)) :=
+  match defaults grpoVars >>= suite few with
+  | .ok s => s.cases.map fun r => r.out.bind fun _ =>
+    match few.eval (List.lookup · paperReading) (ieeeCase .binary32 r.inputs) with
+    | .ok d => some ⟨d.shape, (ieeeEncl d).data.map fun e => (e.map (·.hi)).getD 0⟩
+    | .error _ => none
+  | .error _ => []
+
+/-- a run record in a format, one output per case, none where no finite value came back -/
+def runOf (format : String) (outs : List (Option (Dense ℚ))) : Json :=
+  Json.mkObj [("specHash", toJson "spec"), ("vectorsHash", toJson "suite"),
+    ("target", Json.mkObj [("repository", toJson "grpo.py"), ("entry", toJson "grpo")]),
+    ("format", toJson format),
+    ("ports", Json.mkObj (["logp", "logpOld", "logpRef", "reward", "mask"].map fun p => (p, toJson p))),
+    ("outputs", toJson (outs.map fun
+      | some d => Json.mkObj [("value", d.json)]
+      | none => Json.mkObj [("notFinite", toJson "entry 0 is nan")])),
+    ("reason", .null)]
+
+/-- the black verdict lines of a run record -/
+def blackLines (run : Json) : String :=
+  match defaults grpoVars >>= suite few, Run.read run with
+  | .ok s, .ok r => "\n".intercalate ((classifyRun (checkJudge s) r "run").map (·.compress))
+  | .error e, _ | _, .error e => e
+
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"consistent","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"suite","source":"enclosure"},"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (blackLines (runOf "binary64" (outputsAt [] mid)))
+
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"numerical","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.ops_encloses","source":"proved_bound"},"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (blackLines (runOf "binary32" binary32Hi))
+
+/--
+info: {"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:lengthNorm":"false","rtp:grpo:v:stdNorm":"false","rtp:grpo:v:stdSample":"false"},"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"variant","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"9c2471fa6a2814c3fff904237620642d900bf2e43807edebb705db71bef2134c","source":"enclosure"},"vectorsHash":"suite"}
+{"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:lengthNorm":"false","rtp:grpo:v:stdNorm":"false","rtp:grpo:v:stdSample":"true"},"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"variant","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"0b7ae0c07c79c8ef339427c69724977520bb86b9d03c35696d22049882e18640","source":"enclosure"},"vectorsHash":"suite"}
+-/
+#guard_msgs in
+#eval IO.println (blackLines (runOf "binary64"
+  (outputsAt [("lengthNorm", "false"), ("stdNorm", "false"), ("kl", "none")] mid)))
+
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"structural","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.ops_encloses","source":"proved_bound"},"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (blackLines (runOf "binary64"
+  (outputsAt [] fun d => ⟨d.shape, (mid d).data.map (· + 1)⟩)))
+
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"structural","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.ops_encloses","source":"proved_bound"},"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (blackLines (runOf "binary64" ((outputsAt [] mid).set 0 none)))
+
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"unsupported","reason":"the run has no outputs: ModuleNotFoundError: No module named 'grpo'","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (blackLines ((runOf "binary64" []).mergeObj (Json.mkObj [("outputs", .null),
+  ("reason", toJson "ModuleNotFoundError: No module named 'grpo'")])))

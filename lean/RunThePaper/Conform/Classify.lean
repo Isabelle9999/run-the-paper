@@ -24,6 +24,14 @@ bounds, or bounds disjoint from the spec's, separates. The outcomes are decided 
   has that entry's shape, realizes no entry, descends from an input, is the output or one of its
   ancestors, and descends from a realizer of each entry the clause's entry consumes; the output
   when none does. An entry the default assignment does not compute is left out.
+
+A run record, what a target gave on every case of the suite, is judged in black mode by the same
+rules with each recorded value, a point, in place of the graph's output enclosures: `unsupported`
+when the target did not load, its ports are not the spec's inputs or it gives another number of
+outputs than the suite has cases; `consistent` when every point lies in the suite's enclosure;
+`numerical` when it lies in the spec evaluated at the IEEE carrier of the record's format; then
+`variant` over the assignments, and `structural` with no localization, there being no graph to
+localize in. A case with no finite value separates when the suite judges it.
 -/
 
 open Lean NN.IR RunThePaper.Vectors RunThePaper.Artifact
@@ -153,13 +161,19 @@ def localize (j : Judge) (f : FloatFormat) (g : Graph) (vals : List Values)
         rs.any (up.getD n []).contains
   return (e.clause, (idx.find? ok).getD g.output)
 
-/-- a verdict of a capture of digest `h`: an outcome with its fields -/
-def verdict (j : Judge) (c : Capture) (h outcome : String) (fields : List (String × Json)) : Json :=
+/-- a verdict over inputs of digest `h`: the target, the mode, the capture, an outcome with its
+fields -/
+def doc (j : Judge) (target : Json) (mode h : String) (capture : Json) (outcome : String)
+    (fields : List (String × Json)) : Json :=
   (Json.mkObj [("schemaVersion", toJson schemaVersion), ("specHash", toJson j.specHash),
-    ("vectorsHash", toJson j.vectorsHash), ("target", c.target), ("mode", toJson "white"),
+    ("vectorsHash", toJson j.vectorsHash), ("target", target), ("mode", toJson mode),
     ("outcome", toJson outcome), ("assignment", .null), ("localization", .null),
-    ("tolerance", .null), ("inputsHash", toJson h), ("captureHash", toJson h)]).mergeObj
+    ("tolerance", .null), ("inputsHash", toJson h), ("captureHash", capture)]).mergeObj
     (Json.mkObj fields)
+
+/-- a verdict of a capture of digest `h`: an outcome with its fields -/
+def verdict (j : Judge) (c : Capture) (h : String) : String → List (String × Json) → Json :=
+  doc j c.target "white" h (toJson h)
 
 /-- a tolerance: its source and its id -/
 def tol (source id : String) : List (String × Json) :=
@@ -168,13 +182,40 @@ def tol (source id : String) : List (String × Json) :=
 /-- the tolerance of a comparison at the IEEE carrier -/
 def proved : List (String × Json) := tol "proved_bound" (toString ``Ieee.ops_encloses)
 
+/-- the arguments of a target, by port, are the spec's inputs -/
+def bind (j : Judge) (what : String) (ports : List (String × String)) : Except String Unit := do
+  for (p, _) in ports do
+    unless j.ports.contains p do throw s!"the spec's signature has no input {p}"
+  for p in j.ports do
+    unless ports.any (·.1 == p) do throw s!"the {what} gives the spec's input {p} no argument"
+
+/-- the variants give at most 1024 assignments -/
+def bounded (j : Judge) : Except String Unit := do
+  let count := (j.vars.map (·.options.length)).foldl (· * ·) 1
+  if count > 1024 then throw s!"the spec's variants give {count} assignments, more than 1024"
+
+/-- the outcomes the output `out` of every case decides, each with its fields: `consistent`,
+`numerical`, or `variant` once per other assignment that meets; none when it meets at none -/
+def compare (j : Judge) (f : FloatFormat) (vals : List Values) (out : Nat) :
+    Except String (List (String × List (String × Json))) := do
+  let d ← defaults j.vars
+  if enclosed j.base vals out then return [("consistent", tol "enclosure" j.vectorsHash)]
+  if rounded j.inputs f (names d) j.base vals out then return [("numerical", proved)]
+  let key (a : Choice) := a.map fun (v, o) => (v.id, o)
+  return ((product j.vars).filter (key · != key d)).filterMap fun a =>
+    match suite j.inputs a with
+    | .error _ => none
+    | .ok s =>
+      let as := [("assignment", Json.mkObj (key a |>.map fun (v, o) => (v, toJson o)))]
+      if enclosed s vals out then
+        some ("variant", as ++ tol "enclosure" (Sha256.digest (vectorsDoc j.specHash s).compress))
+      else if rounded j.inputs f (names a) s vals out then some ("variant", as ++ proved)
+      else none
+
 /-- the verdicts of a capture, or why it cannot be judged -/
 def judge (j : Judge) (c : Capture) (h : String) : Except String (List Json) := do
   if let some r := c.rejection then throw s!"the capture rejects {r.operator} at {r.source}: {r.reason}"
-  for (p, _) in c.ports do
-    unless j.ports.contains p do throw s!"the spec's signature has no input {p}"
-  for p in j.ports do
-    unless c.ports.any (·.1 == p) do throw s!"the capture gives the spec's input {p} no argument"
+  bind j "capture" c.ports
   for g in c.graphs do
     unless g.inputs.length == j.ports.length && g.inputs.all (j.ports.contains ·.1) do
       throw s!"a graph's input nodes {g.inputs.map (·.1)} are not the spec's inputs {j.ports}"
@@ -184,32 +225,15 @@ def judge (j : Judge) (c : Capture) (h : String) : Except String (List Json) := 
   let some g := c.graphs[0]? | throw "the capture holds no graph"
   unless c.graphs.all g.same do throw "the capture's graphs differ across the suite's shapes"
   unless g.output < g.nodes.size do throw s!"the output {g.output} is no node of the graph"
-  let count := (j.vars.map (·.options.length)).foldl (· * ·) 1
-  if count > 1024 then throw s!"the spec's variants give {count} assignments, more than 1024"
+  bounded j
   let f := floatFormat c.format
   let vals ← j.base.cases.mapM fun r => do
     let some g := graphOf c r.inputs
       | throw s!"the capture has no graph of the shapes {r.inputs.map fun (n, d) => (n, d.shape)}"
     values f g r.inputs
-  let d ← defaults j.vars
-  if enclosed j.base vals g.output then
-    return [verdict j c h "consistent" (tol "enclosure" j.vectorsHash)]
-  if rounded j.inputs f (names d) j.base vals g.output then
-    return [verdict j c h "numerical" proved]
-  let key (a : Choice) := a.map fun (v, o) => (v.id, o)
-  let found := ((product j.vars).filter (key · != key d)).filterMap fun a =>
-    match suite j.inputs a with
-    | .error _ => none
-    | .ok s =>
-      let as := [("assignment", Json.mkObj (key a |>.map fun (v, o) => (v, toJson o)))]
-      if enclosed s vals g.output then
-        some (verdict j c h "variant"
-          (as ++ tol "enclosure" (Sha256.digest (vectorsDoc j.specHash s).compress)))
-      else if rounded j.inputs f (names a) s vals g.output then
-        some (verdict j c h "variant" (as ++ proved))
-      else none
-  unless found.isEmpty do return found
-  let (k, n) ← localize j f g vals (names d)
+  let found ← compare j f vals g.output
+  unless found.isEmpty do return found.map fun (o, fs) => verdict j c h o fs
+  let (k, n) ← localize j f g vals (names (← defaults j.vars))
   let some node := g.nodes[n]? | throw s!"node {n} is no node of the graph"
   return [verdict j c h "structural" (proved ++ [("localization", Json.mkObj [
     ("node", toJson n), ("clause", toJson s!"{j.id}:c{k}"),
@@ -220,5 +244,71 @@ def classify (j : Judge) (c : Capture) (h : String) : List Json :=
   match judge j c h with
   | .ok vs => vs
   | .error r => [verdict j c h "unsupported" [("reason", toJson r)]]
+
+/-- a run record: what a target gave on every case of the default suite, or why it gave nothing -/
+structure Run where
+  /-- the hash of the spec -/
+  specHash : String
+  /-- the hash of the suite -/
+  vectorsHash : String
+  /-- the target, as the record writes it -/
+  target : Json
+  /-- the binary format the target computed in -/
+  format : Precision
+  /-- the spec's port each argument of the target receives -/
+  ports : List (String × String)
+  /-- one output per case of the suite, none where no finite value came back -/
+  outputs : List (Option (Dense ℚ))
+  /-- why the target gave nothing -/
+  reason : Option String
+
+/-- read a run record -/
+def Run.read (j : Json) : Except String Run := do
+  let format ← j.getObjValAs? Precision "format"
+  if format == .exact then throw "a run is in a binary format"
+  let value (o : Json) : Except String (Option (Dense ℚ)) := match o.getObjVal? "value" with
+    | .error _ => pure none
+    | .ok v => do
+      let data ← (← v.getObjValAs? (Array String) "data").mapM fun d =>
+        (rat? d).elim (throw s!"{d} is not a rational") pure
+      return some ⟨← v.getObjValAs? (List Nat) "shape", data⟩
+  let outputs ← match j.getObjValD "outputs" with
+    | .null => pure []
+    | os => do (← os.getArr?).toList.mapM value
+  let reason ← match j.getObjValD "reason" with
+    | .null => pure none
+    | r => some <$> r.getStr?
+  return { format, outputs, reason
+           specHash := ← j.getObjValAs? String "specHash"
+           vectorsHash := ← j.getObjValAs? String "vectorsHash"
+           target := ← j.getObjVal? "target"
+           ports := ← entries (← j.getObjVal? "ports") fromJson? }
+
+/-- a recorded output as the values of a graph whose node 0 is the output: the point at both
+carriers, no value where none came back -/
+def point (o : Option (Dense ℚ)) : Values :=
+  let v := o.toArray.map fun d => bounds ⟨d.shape, d.data.map fun q => (q, q)⟩
+  { encl := v, ieee := v }
+
+/-- a black verdict of a run of digest `h`: an outcome with its fields -/
+def black (j : Judge) (r : Run) (h : String) : String → List (String × Json) → Json :=
+  doc j r.target "black" h .null
+
+/-- the verdicts of a run, or why it cannot be judged -/
+def judgeRun (j : Judge) (r : Run) (h : String) : Except String (List Json) := do
+  if let some why := r.reason then throw s!"the run has no outputs: {why}"
+  bind j "run" r.ports
+  unless r.outputs.length == j.base.cases.length do
+    throw s!"the run records {r.outputs.length} outputs for the suite's {j.base.cases.length} cases"
+  bounded j
+  let found ← compare j (floatFormat r.format) (r.outputs.map point) 0
+  if found.isEmpty then return [black j r h "structural" proved]
+  return found.map fun (o, fs) => black j r h o fs
+
+/-- the black verdicts of a run of digest `h`: one per line, an unsupported one naming its reason -/
+def classifyRun (j : Judge) (r : Run) (h : String) : List Json :=
+  match judgeRun j r h with
+  | .ok vs => vs
+  | .error e => [black j r h "unsupported" [("reason", toJson e)]]
 
 end RunThePaper.Conform

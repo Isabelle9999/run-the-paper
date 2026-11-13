@@ -55,6 +55,16 @@ def test_spec_round_trips_through_json() -> None:
     assert contract.Spec.model_validate_json(s.model_dump_json()) == s
 
 
+def test_a_spec_without_a_source_hashes_as_written() -> None:
+    s = spec()
+    assert s.lean.source is None
+    assert "source" not in s.model_dump(mode="json")["lean"]
+    s.lean.source = "a" * 64
+    assert contract.Spec.model_validate_json(s.model_dump_json()) == s
+    with pytest.raises(ValidationError):
+        contract.LeanRef(module="M", declaration="d", axioms=[], source="A" * 64)
+
+
 def test_floats_are_rejected_everywhere() -> None:
     with pytest.raises(ValidationError):
         contract.Tensor.model_validate({"shape": [1], "data": [0.5]})

@@ -202,7 +202,8 @@ def evalCase (opt : String → Option String) (ins : List (String × Vectors.Den
     (Tensor.ofFn fun i : Fin g => reward.getD i.val default) (mat mask))]⟩
 
 /-- the inputs the vectors use: a grid of small groups over short sequences, every token present,
-and the degenerate cases the paper leaves open -/
+the degenerate cases the paper leaves open, and one output with a masked token, the only case
+where the mask's sum is not the sequence length -/
 def vectors : Vectors.Inputs where
   grid := {
     name := "small groups"
@@ -213,7 +214,7 @@ def vectors : Vectors.Inputs where
       { name := "logpRef", shape := ["g", "t"], values := [-2, -1, -1 / 2, 0] },
       { name := "reward", shape := ["g"], values := [0, 1, 2, 3] },
       { name := "mask", shape := ["g", "t"], values := [1] }]
-    seed := 1 }
+    seed := 3 }
   singular := [
     ("zero mask", [("logp", ⟨[2, 2], #[-1, -1, -1, -1]⟩),
       ("logpOld", ⟨[2, 2], #[-1, -2, -1, -2]⟩), ("logpRef", ⟨[2, 2], #[-2, -1, -2, -1]⟩),
@@ -226,7 +227,10 @@ def vectors : Vectors.Inputs where
       ("mask", ⟨[2, 1], #[1, 1]⟩)]),
     ("extreme ratios", [("logp", ⟨[2, 2], #[0, 0, 0, 0]⟩),
       ("logpOld", ⟨[2, 2], #[-10, 10, -10, 10]⟩), ("logpRef", ⟨[2, 2], #[-10, 10, -10, 10]⟩),
-      ("reward", ⟨[2], #[0, 3]⟩), ("mask", ⟨[2, 2], #[1, 1, 1, 1]⟩)])]
+      ("reward", ⟨[2], #[0, 3]⟩), ("mask", ⟨[2, 2], #[1, 1, 1, 1]⟩)]),
+    ("partial mask", [("logp", ⟨[2, 2], #[-1, -1, -1, -1]⟩),
+      ("logpOld", ⟨[2, 2], #[-1, -2, -1, -2]⟩), ("logpRef", ⟨[2, 2], #[-2, -1, -2, -1]⟩),
+      ("reward", ⟨[2], #[1, 2]⟩), ("mask", ⟨[2, 2], #[1, 0, 1, 1]⟩)])]
   eval := fun {_} [_] => evalCase
 
 rtp_variant grpoObjective lengthNorm (options := [false, true]) (reason := implementation)

@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from rtp import check, cli
-from rtp.gates import store
+from rtp.gates import provenance, store
 
 
 def test_run_returns_code_and_output() -> None:
@@ -651,6 +651,28 @@ def test_lean_check_replays_every_root_after_the_build(
     assert not any("leanchecker" in cmd for cmd in seen)
 
 
+@pytest.mark.parametrize("was", [None, "8"])
+def test_lean_check_replays_one_module_at_a_time(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, was: str | None
+) -> None:
+    monkeypatch.setattr(check, "LEAN", tmp_path)
+    if was is None:
+        monkeypatch.delenv("LEAN_NUM_THREADS", raising=False)
+    else:
+        monkeypatch.setenv("LEAN_NUM_THREADS", was)
+    threads: list[str | None] = []
+
+    def run(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
+        if "leanchecker" in cmd:
+            threads.append(os.environ.get("LEAN_NUM_THREADS"))
+        return 0, ""
+
+    monkeypatch.setattr(check, "run", run)
+    assert check.lean_check() is True
+    assert threads == ["1"]
+    assert os.environ.get("LEAN_NUM_THREADS") == was
+
+
 def test_lean_build_rejects_warnings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(check, "LEAN", tmp_path)
     monkeypatch.setattr(check, "run", lambda _cmd, _cwd=None: (0, "x.lean:1:0: warning: unused\n"))
@@ -964,30 +986,56 @@ SPEC_ENTRY = {
 }
 
 
+def producers(monkeypatch: pytest.MonkeyPatch, art: Path) -> None:
+    """Stubs of the exporter and the suite run: each writes what a fresh run of it writes."""
+
+    def export(_ids: list[str]) -> int:
+        art.mkdir(parents=True, exist_ok=True)
+        (art / "spec.h.json").write_text("spec\n", encoding="utf-8")
+        (art / "latest.json").write_text('{"spec":"spec.h.json"}\n', encoding="utf-8")
+        return 0
+
+    def vectors(_ids: list[str]) -> int:
+        (art / "vectors.v.json").write_text("suite\n", encoding="utf-8")
+        latest = '{"spec":"spec.h.json","vectors":"vectors.v.json"}\n'
+        (art / "latest.json").write_text(latest, encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(cli, "export", export)
+    monkeypatch.setattr(cli, "vectors", vectors)
+
+
+def committed() -> None:
+    """what the two stubs write, as if committed"""
+    cli.export([])
+    cli.vectors([])
+
+
 def test_export_current_refuses_what_a_fresh_export_would_not_write(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(check, "ROOT", tmp_path)
     (tmp_path / "specs.json").write_text(json.dumps([SPEC_ENTRY]), encoding="utf-8")
     art = tmp_path / "artifacts" / "a"
-
-    def fresh(_ids: list[str]) -> int:
-        art.mkdir(parents=True, exist_ok=True)
-        (art / "spec.h.json").write_text("spec\n", encoding="utf-8")
-        (art / "latest.json").write_text('{"spec":"spec.h.json"}\n', encoding="utf-8")
-        return 0
-
-    monkeypatch.setattr(cli, "export", fresh)
+    producers(monkeypatch, art)
     assert check.export_current() is False
     assert "artifacts/a/spec.h.json: not committed" in capsys.readouterr().out
     assert not art.exists()  # what the export wrote is removed again, its folder too
-    fresh([])
+    committed()
     assert check.export_current() is True
     (art / "spec.h.json").write_text("tampered\n", encoding="utf-8")
     assert check.export_current() is False
     assert "artifacts/a/spec.h.json: differs from a fresh export" in capsys.readouterr().out
     assert (art / "spec.h.json").read_text(encoding="utf-8") == "tampered\n"  # left as it was
-    fresh([])
+    committed()
+    (art / "vectors.v.json").unlink()
+    assert check.export_current() is False
+    assert "artifacts/a/vectors.v.json: not committed" in capsys.readouterr().out
+    assert not (art / "vectors.v.json").exists()
+    (art / "vectors.v.json").write_text("tampered\n", encoding="utf-8")
+    assert check.export_current() is False
+    assert "artifacts/a/vectors.v.json: differs from a fresh export" in capsys.readouterr().out
+    committed()
     (art / "spec.old.json").write_text("old\n", encoding="utf-8")
     assert check.export_current() is False
     assert "artifacts/a/spec.old.json: no spec exports it" in capsys.readouterr().out
@@ -1002,7 +1050,7 @@ def test_export_current_refuses_what_a_fresh_export_would_not_write(
     monkeypatch.setattr(cli, "export", unreadable)
     assert check.export_current() is False
     assert "export: rtp export did not run\nspecs.json is not JSON" in capsys.readouterr().out
-    assert sorted(p.name for p in art.iterdir()) == ["latest.json", "spec.h.json"]
+    assert sorted(p.name for p in art.iterdir()) == ["latest.json", "spec.h.json", "vectors.v.json"]
 
     for x in (FileNotFoundError("no specs.json"), TypeError("specs.json is a JSON list")):
 
@@ -1015,8 +1063,103 @@ def test_export_current_refuses_what_a_fresh_export_would_not_write(
 
     (art / "verdicts").mkdir()
     (art / "verdicts" / "gate.h.json").write_text("a run\n", encoding="utf-8")
-    monkeypatch.setattr(cli, "export", fresh)
+    producers(monkeypatch, art)
     assert check.export_current() is True  # a run's report under verdicts/ no export writes
+
+
+def test_export_current_refuses_a_suite_a_fresh_run_does_not_write(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A suite of an earlier run, a file no producer writes, and a suite run that fails."""
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    art = tmp_path / "artifacts" / "a"
+    producers(monkeypatch, art)
+    committed()
+    for stray in ("vectors.old.json", "notes.json"):
+        (art / stray).write_text("old\n", encoding="utf-8")
+        assert check.export_current() is False
+        assert f"artifacts/a/{stray}: no spec exports it" in capsys.readouterr().out
+        assert (art / stray).read_text(encoding="utf-8") == "old\n"  # put back
+        (art / stray).unlink()
+    assert check.export_current() is True
+    monkeypatch.setattr(cli, "vectors", lambda _ids: 1)
+    assert check.export_current() is False
+    assert capsys.readouterr().out == ""
+
+    def half(_ids: list[str]) -> int:
+        (art / "vectors.new.json").write_text("half\n", encoding="utf-8")
+        raise OSError("lake is not on the path")
+
+    monkeypatch.setattr(cli, "vectors", half)
+    assert check.export_current() is False
+    assert "export: rtp vectors did not run\nlake is not on the path" in capsys.readouterr().out
+    assert sorted(p.name for p in art.iterdir()) == ["latest.json", "spec.h.json", "vectors.v.json"]
+    assert (art / "latest.json").read_text(encoding="utf-8").endswith('"vectors.v.json"}\n')
+
+
+def test_export_current_refuses_a_stray_file_under_the_store(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Only the gate's own reports are exempt: a verdict or a note under verdicts/ is judged."""
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    (tmp_path / "specs.json").write_text(json.dumps([SPEC_ENTRY]), encoding="utf-8")
+    art = tmp_path / "artifacts" / "a"
+    producers(monkeypatch, art)
+    committed()
+    (art / store.STORE).mkdir()
+    (art / store.STORE / "gate.h.json").write_text("a run\n", encoding="utf-8")
+    assert check.export_current() is True
+    for stray in ("notes.json", f"verdict.{'d' * 64}.json"):
+        (art / store.STORE / stray).write_text("{}\n", encoding="utf-8")
+        assert check.export_current() is False
+        out = capsys.readouterr().out
+        assert f"artifacts/a/{store.STORE}/{stray}: no spec exports it" in out
+        assert "gate.h.json" not in out
+        (art / store.STORE / stray).unlink()
+
+
+def manifest_without_floatlib(root: Path) -> None:
+    """A lean/ whose lake-manifest.json locks every pinned package but floatlib."""
+    (root / "lean").mkdir()
+    (root / "lean" / "lean-toolchain").write_text("leanprover/lean4:v9.9.9\n", encoding="utf-8")
+    packages = [{"name": "TorchLean", "rev": "t"}]
+    (root / "lean" / "lake-manifest.json").write_text(
+        json.dumps({"packages": packages}), encoding="utf-8"
+    )
+    (root / "pyproject.toml").write_text('[project]\nversion = "9.0.1"\n', encoding="utf-8")
+
+
+def test_a_missing_lean_pin_fails_the_gates_gate_without_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The provenance gate reads the pins; a package the manifest lacks fails the run, named."""
+    shutil.copytree(check.ROOT / "artifacts", tmp_path / "artifacts")
+    shutil.copy(check.ROOT / "specs.json", tmp_path / "specs.json")
+    manifest_without_floatlib(tmp_path)
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    monkeypatch.setattr(cli, "ROOT", tmp_path)
+    monkeypatch.setattr(provenance, "ROOT", tmp_path)
+    before = {p: p.read_bytes() for p in (tmp_path / "artifacts").rglob("*") if p.is_file()}
+    assert check.gates_current() is False
+    assert "gates: rtp gate did not run\n'floatlib'" in capsys.readouterr().out
+    after = {p: p.read_bytes() for p in (tmp_path / "artifacts").rglob("*") if p.is_file()}
+    assert after == before  # the stores are put back
+
+
+def test_a_missing_lean_pin_fails_the_export_gate_without_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest_without_floatlib(tmp_path)
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    (tmp_path / "artifacts").mkdir()
+
+    def reads_the_pins(_ids: list[str]) -> int:
+        provenance.pins(tmp_path)
+        return 0
+
+    monkeypatch.setattr(cli, "export", reads_the_pins)
+    assert check.export_current() is False
+    assert "export: rtp export did not run\n'floatlib'" in capsys.readouterr().out
 
 
 def test_the_gates_gate_runs_rtp_gate_on_every_spec_and_judges_the_committed_report(

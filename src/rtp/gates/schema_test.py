@@ -29,7 +29,10 @@ def copied(tmp_path: Path) -> Path:
 
 
 def spec_path(folder: Path) -> Path:
-    return next(folder.glob("spec.*.json"))
+    """The one spec document of the folder; a second one would make the pick an order's."""
+    found = list(folder.glob("spec.*.json"))
+    assert len(found) == 1, found
+    return found[0]
 
 
 def retext(change: Callable[[str], str]) -> Edit:
@@ -57,6 +60,21 @@ def put(name: str) -> Edit:
     return apply
 
 
+def latest(text: str) -> Edit:
+    """latest.json written as this text: it has no model, so only its canonical form judges it."""
+
+    def apply(folder: Path) -> None:
+        (folder / bundle.LATEST).write_text(text, encoding="utf-8", newline="\n")
+
+    return apply
+
+
+def beside(folder: Path) -> None:
+    """A float under a key beside the spec latest.json names: every name it holds still resolves."""
+    text = f'{{"card":0.5,"spec":"{spec_path(folder).name}"}}\n'
+    (folder / bundle.LATEST).write_text(text, encoding="utf-8", newline="\n")
+
+
 def drop(folder: Path) -> None:
     spec_path(folder).unlink()
 
@@ -75,6 +93,7 @@ def wipe(folder: Path) -> None:
 
 def test_load_classifies_every_top_level_file_of_a_spec_folder(tmp_path: Path) -> None:
     folder = copied(tmp_path)
+    suites = {p.name for p in folder.glob("vectors.*.json")}  # the committed ones
     for name in (f"vectors.{HEX}.json", f"verdict.{HEX}.json", f"card.{HEX}.json"):
         (folder / name).write_text("{}\n", encoding="utf-8", newline="\n")
     for name in ("notes.json", "spec.json"):
@@ -89,7 +108,11 @@ def test_load_classifies_every_top_level_file_of_a_spec_folder(tmp_path: Path) -
         "verdict",
     }
     assert b.unknown == ["notes.json", "spec.json"]
-    assert b.docs["latest.json"] == {"spec": spec_path(folder).name}
+    latest = b.docs["latest.json"]
+    assert isinstance(latest, dict)
+    assert set(latest) == {"spec", "vectors"}
+    assert latest["spec"] == spec_path(folder).name
+    assert latest["vectors"] in suites
     assert bundle.at(b, "latest.json") == f"artifacts/{folder.name}/latest.json"
 
 
@@ -99,7 +122,9 @@ def test_load_ignores_a_subfolder_and_a_missing_folder(tmp_path: Path) -> None:
     (folder / "verdicts" / f"verdict.{HEX}.json").write_text("{}\n", encoding="utf-8", newline="\n")
     (folder / f"card.{HEX}.json").mkdir()  # a folder named like a document
     b = bundle.load(tmp_path, entry())
-    assert sorted(b.texts) == sorted(["latest.json", spec_path(folder).name])
+    suites = [p.name for p in folder.glob("vectors.*.json")]
+    assert suites  # the committed suites
+    assert sorted(b.texts) == sorted(["latest.json", spec_path(folder).name, *suites])
     assert b.unknown == []
     gone = bundle.load(tmp_path / "elsewhere", entry())
     assert (gone.texts, gone.docs, gone.unknown) == ({}, {}, [])
@@ -143,8 +168,13 @@ TAMPERS: list[tuple[str, str, Edit]] = [
     ("schema/json", "json list", retext(lambda _t: "[]\n")),
     ("schema/invalid", "wrong field type", rewrite(lambda d: d.update(family=5))),
     ("schema/invalid", "unreadable major", rewrite(lambda d: d.update(schemaVersion="2.0.0"))),
+    ("schema/invalid", "latest naming a float", latest('{"spec":1.5}\n')),
+    ("schema/invalid", "latest naming a wide integer", latest('{"spec":9007199254740993}\n')),
+    ("schema/invalid", "latest naming a surrogate", latest('{"spec":"\\ud800"}\n')),
+    ("schema/invalid", "latest with a float beside the spec", beside),
     ("schema/kind", "name without a kind", put("notes.json")),
     ("schema/kind", "name without a hash", put("spec.json")),
+    ("schema/kind", "name with a kind's name as its prefix", put(f"spec.{HEX}.json.json")),
     ("schema/missing", "no spec document", drop),
     ("schema/missing", "no spec folder", wipe),
     ("schema/missing", "a second spec document", twin),

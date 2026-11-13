@@ -85,7 +85,9 @@ def fixtureInputs : Vectors.Inputs where
   grid := { name := "one", sizes := [("g", [1])],
             ports := [{ name := "x", shape := ["g"], values := [1] }], seed := 0 }
   singular := []
-  eval := fun {_} [_] _ _ => .error "the fixture evaluates nothing"
+  eval := fun {_} [_] _ _ =>
+    let _ := @fixture 1
+    .error "the fixture evaluates nothing"
 
 /-- a definition with an instance argument that carries a tensor of a fixed shape -/
 @[nolint unusedArguments]
@@ -223,6 +225,8 @@ rtp_clause poly "a type and an instance on it" (kind := step) (source := "s") (q
 #guard_msgs in rtp_vectors_inputs unproved unsafePaper
 /-- error: Nat.add is not declared in the module of RunThePaper.Checks.unproved -/
 #guard_msgs in rtp_vectors_inputs unproved Nat.add
+/-- error: RunThePaper.Checks.fixtureInputs does not evaluate RunThePaper.Checks.unproved -/
+#guard_msgs in rtp_vectors_inputs unproved fixtureInputs
 /-- error: remark is not a kind -/
 #guard_msgs in rtp_clause fixture "x" (kind := remark) (source := "s") (quote := "q") (evidence := paper_supported)
 /-- error: obvious is not an evidence status -/

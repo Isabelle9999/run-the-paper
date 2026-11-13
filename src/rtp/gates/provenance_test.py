@@ -33,7 +33,10 @@ def put(folder: Path, name: str, doc: object) -> None:
 
 
 def spec_doc(folder: Path) -> tuple[str, dict[str, Any]]:
-    p = next(folder.glob("spec.*.json"))
+    """The one spec document of the folder; a second one would make the pick an order's."""
+    found = list(folder.glob("spec.*.json"))
+    assert len(found) == 1, found
+    p = found[0]
     doc: dict[str, Any] = json.loads(p.read_text(encoding="utf-8"))
     return p.name, doc
 

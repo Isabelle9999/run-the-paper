@@ -7,7 +7,7 @@ reader, so a schema major this version cannot read is a finding like any other.
 
 import json
 
-from rtp import contract, migrate
+from rtp import contract, hash, migrate
 from rtp.gates import bundle
 from rtp.gates.bundle import Finding
 
@@ -44,6 +44,11 @@ def gate(b: bundle.Bundle) -> list[Finding]:
     for name in sorted(b.texts):
         if not isinstance(b.docs.get(name), dict):
             out.append(Finding("schema/json", bundle.at(b, name), why(b.texts[name])))
+            continue
+        try:  # latest.json too, which has no model
+            hash.canonical(b.docs[name])
+        except (TypeError, ValueError) as x:
+            out.append(Finding("schema/invalid", bundle.at(b, name), str(x)))
             continue
         model = contract.MODELS.get(bundle.kind(name) or "")  # latest.json has no model
         if model is None:

@@ -14,6 +14,8 @@ so the draws are few and the same every run.
 import json
 import tempfile
 from collections.abc import Callable
+from fractions import Fraction
+from math import prod
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -21,7 +23,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from rtp import contract, hash, migrate
-from rtp.gates import binding, bundle, provenance, store, structure
+from rtp.gates import binding, bundle, provenance, store, structure, vectors
 
 PINS = provenance.pins(provenance.ROOT)  # the pins a spec records to pass provenance
 HEX = "a" * 64
@@ -37,6 +39,8 @@ LOCATORS = st.builds(lambda w: "sec. " + w, WORDS)
 HASHES = st.sampled_from("0123456789abcdef").map(lambda c: c * 64)  # never an empty quote's hash
 PAPERS = st.builds(lambda t, u, v: {"title": t, "url": u, "version": v}, WORDS, WORDS, WORDS)
 AXIOMS = st.lists(st.sampled_from(sorted(contract.AXIOMS)), max_size=3, unique=True)
+RATS = st.sampled_from(("0", "1", "-1", "1/2", "-3/4"))  # rationals in lowest terms
+WIDTHS = (Fraction(0), Fraction(1, 8), Fraction(1))  # only the interval engine draws past zero
 
 OPTIONS = ("true", "false", "none", "token", "1/5")
 KINDS = ("definition", "equation", "constraint", "step", "hyperparameter")
@@ -68,24 +72,56 @@ def write(root: Path, drawn: Folder) -> Path:
     return folder
 
 
-def port(draw: st.DrawFn, name: str, role: str) -> dict[str, Any]:
+def port(draw: st.DrawFn, name: str, role: str, least: int = 0) -> dict[str, Any]:
     return {
         "name": name,
-        "shape": draw(st.lists(st.integers(0, 4) | NAMES, max_size=3)),
+        "shape": draw(st.lists(st.integers(least, 4) | NAMES, max_size=3)),
         "role": role,
     }
 
 
-def signature(draw: st.DrawFn) -> dict[str, Any]:
-    """Port names unique across the inputs and the parameters, every role in its own list."""
+def signature(draw: st.DrawFn, full: bool) -> dict[str, Any]:
+    """Port names unique across the inputs and the parameters, every role in its own list.
+
+    `full` fixes no output size at zero, so every output of a case has an entry to edit.
+    """
     ins = draw(st.lists(NAMES, min_size=1, max_size=3, unique=True))
     outs = draw(st.lists(NAMES, min_size=1, max_size=2, unique=True))
     params = [n for n in draw(st.lists(NAMES, max_size=2, unique=True)) if n not in ins]
     return {
         "inputs": [port(draw, n, draw(st.sampled_from(("input", "state")))) for n in ins],
         "parameters": [port(draw, n, "parameter") for n in params],
-        "outputs": [port(draw, n, draw(st.sampled_from(("output", "state")))) for n in outs],
+        "outputs": [
+            port(draw, n, draw(st.sampled_from(("output", "state"))), int(full)) for n in outs
+        ],
     }
+
+
+def sized(shape: list[str | int], sizes: dict[str, int]) -> list[int]:
+    return [sizes[d] if isinstance(d, str) else d for d in shape]
+
+
+def case(draw: st.DrawFn, sig: dict[str, Any], exact: bool, full: bool) -> dict[str, Any]:
+    """One case of the signature: every input port, one size per symbolic dimension, and every
+    output or none; an exact case's outputs are points, an interval case's ordered bounds."""
+    ports = sig["inputs"] + sig["parameters"] + sig["outputs"]
+    dims = sorted({d for p in ports for d in p["shape"] if isinstance(d, str)})
+    sizes = {d: draw(st.integers(int(full), 2)) for d in dims}
+    ins = {}
+    for p in sig["inputs"] + sig["parameters"]:
+        shape = sized(p["shape"], sizes)
+        n = prod(shape)
+        ins[p["name"]] = {"shape": shape, "data": draw(st.lists(RATS, min_size=n, max_size=n))}
+    outs = {}
+    if full or draw(st.booleans()):  # a case without outputs is unjudged
+        for p in sig["outputs"]:
+            shape = sized(p["shape"], sizes)
+            n = prod(shape)
+            lo = draw(st.lists(RATS, min_size=n, max_size=n))
+            wide = st.just(Fraction(0)) if exact else st.sampled_from(WIDTHS)
+            hi = [str(Fraction(x) + draw(wide)) for x in lo]
+            outs[p["name"]] = {"shape": shape, "lo": lo, "hi": hi}
+    return {"inputs": ins, "outputs": outs}
 
 
 def variant(draw: st.DrawFn, vid: str) -> dict[str, Any]:
@@ -130,20 +166,28 @@ def assign(draw: st.DrawFn, vs: list[dict[str, Any]]) -> dict[str, str]:
     return {v["id"]: draw(st.sampled_from(v["options"])) for v in vs}
 
 
-def suite(draw: st.DrawFn, of_spec: str, assignment: dict[str, str]) -> dict[str, Any]:
-    """A vector suite of the drawn spec; no gate rule reads a case, so it carries none."""
+def suite(
+    draw: st.DrawFn, of_spec: str, assignment: dict[str, str], sig: dict[str, Any], full: bool
+) -> dict[str, Any]:
+    """A vector suite of the drawn spec, its engine and its format agreeing.
+
+    `full` draws an exact suite with a case, so every edit of a suite finds a point to widen.
+    """
+    engine = "lean_exact" if full else draw(st.sampled_from(("lean_exact", "lean_interval")))
+    exact = engine == "lean_exact"
+    formats = ("exact",) if exact else ("exact", "binary32", "binary64")
     return {
         "schemaVersion": contract.SCHEMA_VERSION,
         "specHash": of_spec,
         "assignment": assignment,
-        "format": draw(st.sampled_from(("exact", "binary32", "binary64"))),
-        "cases": [],
+        "format": draw(st.sampled_from(formats)),
+        "cases": [case(draw, sig, exact, full) for _ in range(draw(st.integers(int(full), 2)))],
         "generator": {
             "grid": draw(WORDS),
             "singular": draw(st.lists(WORDS, max_size=2)),
             "seed": draw(st.integers(0, 99)),
         },
-        "engine": draw(st.sampled_from(("lean_exact", "lean_interval"))),
+        "engine": engine,
     }
 
 
@@ -203,19 +247,21 @@ def card(
     ps: list[dict[str, Any]],
     full: bool,
 ) -> dict[str, Any]:
-    """A card of the drawn spec, reviewed against its hash or not reviewed at all."""
+    """A card of the drawn spec, reviewed as it reads unreviewed or not reviewed at all."""
     parts = [f"{{clause:{c['id']}}}" for c in cs]
     parts += [f"{{prop:{p['id']}}}" for p in ps] + [f"{{variant:{v['id']}}}" for v in vs]
-    reviewed = full or draw(st.booleans())
-    return {
+    doc: dict[str, Any] = {
         "schemaVersion": contract.SCHEMA_VERSION,
         "specHash": of_spec,
         "summary": prose(draw, parts),
         "variantNotes": {v["id"]: prose(draw, parts) for v in vs if full or draw(st.booleans())},
         "readingGuide": prose(draw, parts),
-        "proseStatus": "human-reviewed" if reviewed else "unreviewed",
-        "reviewHash": of_spec if reviewed else None,
+        "proseStatus": "unreviewed",
+        "reviewHash": None,
     }
+    if full or draw(st.booleans()):  # the review names the card as it was read
+        doc.update(proseStatus="human-reviewed", reviewHash=hash.sha256(hash.canonical(doc)))
+    return doc
 
 
 @st.composite
@@ -244,7 +290,7 @@ def folders(draw: st.DrawFn, full: bool = False) -> Folder:
         "title": title,
         "papers": papers,
         "versions": dict(PINS),
-        "signature": signature(draw),
+        "signature": signature(draw, full),
         "variants": vs,
         "clauses": cs,
         "properties": ps,
@@ -253,7 +299,7 @@ def folders(draw: st.DrawFn, full: bool = False) -> Folder:
     of_spec = hash.sha256(hash.canonical(spec))
     docs: dict[str, dict[str, Any]] = {"spec": spec}
     if full or draw(st.booleans()):
-        docs["vectors"] = suite(draw, of_spec, assign(draw, vs))
+        docs["vectors"] = suite(draw, of_spec, assign(draw, vs), spec["signature"], full)
     if full or draw(st.booleans()):
         suites = [hash.sha256(hash.canonical(docs["vectors"]))] if "vectors" in docs else []
         docs["verdict"] = verdict(draw, of_spec, suites, vs, cs, full)
@@ -274,7 +320,10 @@ def folders(draw: st.DrawFn, full: bool = False) -> Folder:
 
 
 def doc_at(folder: Path, of: str) -> tuple[Path, dict[str, Any]]:
-    p = next(folder.glob(f"{of}.*.json"))
+    """The one document of a kind a drawn folder holds."""
+    found = list(folder.glob(f"{of}.*.json"))
+    assert len(found) == 1, found
+    p = found[0]
     doc: dict[str, Any] = json.loads(p.read_text(encoding="utf-8"))
     return p, doc
 
@@ -319,10 +368,26 @@ def relatest(folder: Path) -> None:
     put(folder / bundle.LATEST, {"spec": f"spec.{HEX}.json"})
 
 
+def bounds(lo: str, hi: str) -> Edit:
+    """The first bound pair of the first case's first output, which `full` draws, set to these."""
+
+    def change(d: dict[str, Any]) -> None:
+        o = next(iter(d["cases"][0]["outputs"].values()))
+        o["lo"][0], o["hi"][0] = lo, hi
+
+    return on("vectors", change)
+
+
+def drop(folder: Path) -> None:
+    """One input port the signature declares left out of the first case."""
+    on("vectors", lambda d: d["cases"][0]["inputs"].popitem())(folder)
+
+
 BY_NAME: dict[str, store.Gate] = {
     "structure": structure.gate,
     "provenance": provenance.gate,
     "binding": binding.gate,
+    "vectors": vectors.gate,
 }
 
 MUTATIONS: list[tuple[str, Edit]] = [
@@ -356,6 +421,10 @@ MUTATIONS: list[tuple[str, Edit]] = [
     ("binding", on("card", lambda d: d.update(reviewHash=HEX))),
     ("binding", rename),
     ("binding", relatest),
+    ("vectors", bounds("2", "-2")),
+    ("vectors", drop),
+    ("vectors", bounds("0", "1")),  # an exact suite, widened
+    ("vectors", on("vectors", lambda d: d.update(format="binary64"))),
 ]
 
 ANY_DOC = st.recursive(

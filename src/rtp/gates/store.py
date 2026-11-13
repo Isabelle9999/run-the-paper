@@ -12,13 +12,15 @@ from collections.abc import Callable
 from pathlib import Path
 
 from rtp import contract, hash
-from rtp.gates import binding, bundle, corpus, provenance, schema, structure
+from rtp.gates import binding, bundle, corpus, provenance, schema, structure, vectors
 from rtp.gates.bundle import Finding
 
 Gate = Callable[[bundle.Bundle], list[Finding]]
 
-GATES: tuple[Gate, ...] = (schema.gate, structure.gate, provenance.gate, binding.gate)
-HINTS = schema.HINTS | structure.HINTS | provenance.HINTS | binding.HINTS | corpus.HINTS
+GATES: tuple[Gate, ...] = (schema.gate, structure.gate, provenance.gate, binding.gate, vectors.gate)
+HINTS = (
+    schema.HINTS | structure.HINTS | provenance.HINTS | binding.HINTS | vectors.HINTS | corpus.HINTS
+)
 STORE = "verdicts"  # a spec's runs; the conformance checker writes its verdicts beside them
 
 

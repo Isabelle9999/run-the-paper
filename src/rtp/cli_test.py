@@ -215,6 +215,56 @@ def test_exporting_a_spec_removes_the_suites_of_its_earlier_artifact(
     }
 
 
+def test_exporting_an_unchanged_spec_keeps_its_suites(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = project(tmp_path, monkeypatch, entry())
+    monkeypatch.setattr(cli, "lake", lake([]))
+    assert cli.export([]) == 0
+    h = hash.hash_of(spec())
+    lines = "".join(
+        json.dumps({**json.loads(line), "specHash": h}) + "\n"
+        for line in printed(("0", "1/2"), ("0", "3")).splitlines()
+    )
+    monkeypatch.setattr(cli, "lake", lake([], exe=(0, lines, "")))
+    assert cli.vectors([]) == 0
+    names = sorted(n for n, _ in written(lines))
+    first = written(lines)[0][0]
+    (out / "grpo" / "vectors.bad.json").write_text("not json\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "lake", lake([]))
+    assert cli.export([]) == 0  # the same spec hash: its suites stay, an unreadable one goes
+    assert sorted(p.name for p in (out / "grpo").glob("vectors.*.json")) == names
+    latest = json.loads((out / "grpo" / "latest.json").read_text())
+    assert latest == {"spec": f"spec.{h}.json", "vectors": first}
+    (out / "grpo" / "latest.json").write_text("not json\n", encoding="utf-8")
+    assert cli.export([]) == 0  # a latest.json with no reading names no suite
+    assert json.loads((out / "grpo" / "latest.json").read_text()) == {"spec": f"spec.{h}.json"}
+    assert sorted(p.name for p in (out / "grpo").glob("vectors.*.json")) == names
+
+
+def test_exporting_an_edited_module_removes_the_suites_of_the_earlier_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = project(tmp_path, monkeypatch, entry())
+    s = spec()
+    s.lean.source = "a" * 64
+    monkeypatch.setattr(cli, "lake", lake([], exe=(0, s.model_dump_json() + "\n", "")))
+    assert cli.export([]) == 0
+    h = hash.hash_of(s)
+    line = json.dumps({**json.loads(printed(("0", "1/2"))), "specHash": h}) + "\n"
+    monkeypatch.setattr(cli, "lake", lake([], exe=(0, line, "")))
+    assert cli.vectors([]) == 0
+    assert len(list((out / "grpo").glob("vectors.*.json"))) == 1
+    s.lean.source = "b" * 64  # the same records, another module text
+    assert hash.hash_of(s) != h
+    monkeypatch.setattr(cli, "lake", lake([], exe=(0, s.model_dump_json() + "\n", "")))
+    assert cli.export([]) == 0
+    assert list((out / "grpo").glob("vectors.*.json")) == []
+    assert json.loads((out / "grpo" / "latest.json").read_text()) == {
+        "spec": f"spec.{hash.hash_of(s)}.json"
+    }
+
+
 def test_vectors_prints_the_maximal_width_of_every_suite(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -306,7 +356,9 @@ def test_gate_writes_a_report_whose_spec_hash_is_the_spec_s_content_hash(
     named = json.loads((folder / "latest.json").read_text(encoding="utf-8"))["spec"]
     r = report(folder)
     assert r.specHash == named.split(".")[1]
-    assert set(r.judged) == {"latest.json", named}
+    suites = {p.name for p in folder.glob("vectors.*.json")}
+    assert suites  # the committed suites are judged with the spec
+    assert set(r.judged) == {"latest.json", named, *suites}
     assert r.findings == []
 
 
@@ -336,9 +388,24 @@ def test_gate_fails_on_a_tampered_spec_artifact_with_binding_findings(
     assert cli.main(["gate"]) == 1
     assert "binding/content" in capsys.readouterr().out
     r = report(folder)
-    assert {f.code for f in r.findings} == {"binding/content"}
+    assert {f.code for f in r.findings} == {"binding/content", "binding/spec-hash"}
+    named = [f.path for f in r.findings if f.code == "binding/spec-hash"]
+    assert all(p.startswith(f"artifacts/{folder.name}/vectors.") for p in named)  # the suites
     assert r.inputsHash != before.inputsHash  # the run is bound to what it judged
     assert all(f.path.startswith("artifacts/") and f.hint for f in r.findings)
+
+
+def test_gate_fails_on_a_latest_document_with_no_canonical_form(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project(tmp_path, monkeypatch, *listed())
+    folder = copied(tmp_path)
+    named = json.loads((folder / "latest.json").read_text(encoding="utf-8"))["spec"]
+    for text in ('{"spec":1.5}', f'{{"card":0.5,"spec":"{named}"}}', '{"spec":"\\ud800"}'):
+        (folder / "latest.json").write_text(text + "\n", encoding="utf-8", newline="\n")
+        assert cli.main(["gate"]) == 1
+        assert f"schema/invalid artifacts/{folder.name}/latest.json" in capsys.readouterr().out
+        assert {f.code for f in report(folder).findings} >= {"schema/invalid"}
 
 
 def test_gate_judges_only_the_named_specs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

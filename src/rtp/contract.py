@@ -21,7 +21,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 from rtp import hash
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 
 
 def lowest_terms(s: str) -> str:
@@ -172,6 +172,8 @@ class LeanRef(Base):
     module: str
     declaration: str
     axioms: list[str]
+    # module text digest, from 1.1.0
+    source: Hex64 | None = Field(default=None, exclude_if=lambda s: s is None)
 
     @model_validator(mode="after")
     def standard_axioms(self) -> Self:

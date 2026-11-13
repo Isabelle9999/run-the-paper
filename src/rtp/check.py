@@ -516,8 +516,23 @@ def lean_build() -> bool:
 
 
 def lean_check() -> bool:
-    """Replay every module, library and executables, through the kernel."""
-    return lean_build() and run(["lake", "env", "leanchecker", *ROOTS], LEAN)[0] == 0
+    """Replay every module, library and executables, through the kernel.
+
+    leanchecker replays each module in its own task, and each task loads that module's imports;
+    one worker thread replays one module at a time, so memory stays that of the largest module
+    instead of growing with the number of modules.
+    """
+    if not lean_build():
+        return False
+    was = os.environ.get("LEAN_NUM_THREADS")
+    os.environ["LEAN_NUM_THREADS"] = "1"  # one module at a time
+    try:
+        return run(["lake", "env", "leanchecker", *ROOTS], LEAN)[0] == 0
+    finally:
+        if was is None:
+            del os.environ["LEAN_NUM_THREADS"]
+        else:
+            os.environ["LEAN_NUM_THREADS"] = was
 
 
 def lean_axioms() -> bool:
@@ -544,19 +559,26 @@ def lean_lint() -> bool:
 
 
 def export_current() -> bool:
-    """`artifacts/` holds exactly what a fresh export of every spec writes, byte for byte.
+    """`artifacts/` holds exactly what a fresh export and suite run write, byte for byte.
 
-    The export runs in place; what it changed is put back, so the gate leaves the tree as it was.
-    An export that cannot run (a `specs.json` it cannot open or read, a `lake` it cannot start)
-    fails the gate with its reason.
+    The export and then the suites run in place, on the tree cleared of its files, so every file
+    the run leaves is one it wrote; the tree is put back after, so the gate leaves it as it was. A
+    run that cannot start (a `specs.json` it cannot open or read, a `lake` it cannot start) fails
+    the gate with its reason.
     """
     art = ROOT / "artifacts"
     before = {p: p.read_bytes() for p in art.rglob("*") if p.is_file()}
     folders = {p for p in art.rglob("*") if p.is_dir()}
+    step = "export"
     try:
+        for p in before:
+            p.unlink()
         code = cli.export([])
-    except (OSError, ValueError, TypeError) as x:
-        print(f"export: rtp export did not run\n{x}")
+        if code == 0:
+            step = "vectors"
+            code = cli.vectors([])
+    except (OSError, ValueError, TypeError, KeyError) as x:
+        print(f"export: rtp {step} did not run\n{x}")
         code = 1
     finally:
         after = {p: p.read_bytes() for p in art.rglob("*") if p.is_file()}
@@ -568,10 +590,7 @@ def export_current() -> bool:
             p.write_bytes(data)
     if code != 0:
         return False
-    written: set[Path] = set()
-    for e in contract.specs((ROOT / "specs.json").read_text(encoding="utf-8")):
-        latest = art / e.id.removeprefix("rtp:") / "latest.json"
-        written |= {latest, latest.with_name(json.loads(after[latest])["spec"])}
+    written = set(after)
     bad = [
         f"{p.relative_to(ROOT).as_posix()}: not committed" for p in sorted(written - before.keys())
     ]
@@ -583,7 +602,11 @@ def export_current() -> bool:
     bad += [
         f"{p.relative_to(ROOT).as_posix()}: no spec exports it"
         for p in sorted(before.keys() - written)
-        if not (p.parent.name == store.STORE and p.parent.parent.parent == art)  # a run's report
+        if not (
+            p.parent.name == store.STORE
+            and p.parent.parent.parent == art
+            and p.name.startswith("gate.")
+        )  # a run's report
     ]
     for line in bad:
         print(line)
@@ -602,7 +625,7 @@ def gates_current() -> bool:
     folders = {p for p in art.rglob("*") if p.is_dir()}
     try:
         code = cli.gate([])
-    except (OSError, ValueError, TypeError) as x:
+    except (OSError, ValueError, TypeError, KeyError) as x:
         print(f"gates: rtp gate did not run\n{x}")
         code = 1
     finally:

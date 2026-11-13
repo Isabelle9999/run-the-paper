@@ -34,7 +34,10 @@ def put(folder: Path, name: str, doc: object) -> None:
 
 
 def spec_doc(folder: Path) -> tuple[str, dict[str, Any]]:
-    p = next(folder.glob("spec.*.json"))
+    """The one spec document of the folder; a second one would make the pick an order's."""
+    found = list(folder.glob("spec.*.json"))
+    assert len(found) == 1, found
+    p = found[0]
     doc: dict[str, Any] = json.loads(p.read_text(encoding="utf-8"))
     return p.name, doc
 
@@ -68,6 +71,25 @@ def silence(folder: Path) -> None:
     doc["properties"] = []
     for c in doc["clauses"]:
         c["variants"] = []
+    put(folder, name, doc)
+
+
+def prefix(folder: Path) -> None:
+    """A second variant whose id is a prefix of the one a property names, named nowhere itself."""
+    name, doc = spec_doc(folder)
+    for c in doc["clauses"]:
+        c["variants"] = []
+    first = doc["variants"][0]
+    doc["properties"] = [
+        {
+            "id": doc["id"] + ":p1",
+            "statement": f"it holds at {first['id']}",
+            "status": "stated",
+            "axioms": [],
+            "lean": None,
+        }
+    ]
+    doc["variants"] = [first, dict(first, id=first["id"][:-1])]
     put(folder, name, doc)
 
 
@@ -238,6 +260,7 @@ TAMPERS: list[tuple[str, str, Edit]] = [
         ),
     ),
     ("structure/orphan", "a second variant named nowhere", silence),
+    ("structure/orphan", "variant id a prefix of a named one", prefix),
     (
         "structure/option",
         "assignment option the variant does not offer",

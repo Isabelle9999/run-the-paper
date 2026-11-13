@@ -46,7 +46,10 @@ property names is followed by `#guard_msgs in #print axioms`.
 `lake exe rtp_export <id>`, loads the JSON through `migrate.load` into the
 `Spec` model, and writes its canonical form to
 `artifacts/<name>/spec.<hash>.json`, with `latest.json` naming it and the
-spec's earlier artifact removed. The
+spec's earlier artifact removed. The spec's `lean.source` is the SHA-256 of
+the module's text, so an edit to the module, a definition's body included,
+changes the spec's hash, and the export removes the suites of the earlier
+text; code of the tensor library and FloatLib is pinned by `versions`. The
 executable imports the module rather than linking it, so it links neither
 the tensor library nor its native code.
 
@@ -74,13 +77,31 @@ than importing them, prints the suite of the assignment
 assignment's suite and then one per single-variant deviation, one `Vectors`
 document per line. A suite is bound to the spec document `latest.json`
 names: the executable checks the hash the document's file name says against
-the digest of its text, takes the variants and their defaults and the
-signature's input ports from that document, and refuses a case that does
-not name those ports. `uv run rtp vectors [<id>]` loads every line through
+the digest of its text, refuses the spec when the module's source digest the
+document records is not the digest of that module's text now, so a module
+edited since its export writes no suite, takes the variants and their
+defaults and the signature's input ports from that document, and refuses a
+case that does not name those ports. Every suite it prints is the enclosed engine's: a
+linked spec carries `Sound`, the proof that its enclosed evaluation encloses
+its evaluation over the reals, so `enclosedSuite_encloses` covers every
+bound, and the exact engine, which has no theorem over a whole suite, writes
+no committed suite. `uv run rtp vectors [<id>]` loads every line through
 its model, writes each as `artifacts/<name>/vectors.<hash>.json` with the
 spec's earlier suites removed, names the default assignment's suite in
 `latest.json`, and prints each suite's assignment, engine, number of cases
 and widest enclosure. An export removes the suites it no longer binds.
+
+The repository commits every suite `uv run rtp vectors` writes with no
+argument: for each spec, the default assignment's suite and one per
+single-variant deviation, so GRPO has six. `latest.json` names the spec
+document and the default assignment's suite. The `export` gate runs the
+export and then the suites on the tree cleared of its files, so every file
+the run leaves is one it wrote, and refuses a written file that is not
+committed or differs, and a committed one the run did not write; the gate's
+reports under `verdicts/` are exempt. `src/rtp/vectors/grpo_test.py` holds
+a reference implementation of the objective over floats, which lies inside
+every judged case of every suite, and one mutant per reading, which fails the
+default suite and passes the suite of its own reading.
 
 ## Gates
 
@@ -92,10 +113,14 @@ and that the parts belong and resolve, `provenance` judges what a spec
 claims about the kernel's axioms and about the spec and the declaration its
 entry names, and re-reads the version pins from the three
 files the exporter read them from, `binding` rehashes every document and
-every name. `corpus` is the fifth and reads the whole corpus at once: one
-report per coverage value no spec carries yet.
+every name, and `vectors` checks every case of a suite: each enclosure
+ordered and filling its shape, the case's ports the signature's inputs and
+parameters (and all of its outputs or none) at one size per symbolic
+dimension, and an exact suite at format exact with points only. `corpus`
+is the sixth and reads the whole corpus at once: one report per coverage
+value no spec carries yet.
 
-`uv run rtp gate [<id>]` runs the four per-spec gates in that order, prints
+`uv run rtp gate [<id>]` runs the five per-spec gates in that order, prints
 each finding with the repair hint `store.hint` gives for its code, and
 writes the run to `artifacts/<name>/verdicts/gate.<hash>.json`: the report
 names every top-level file of the folder by the hash of what it holds, and

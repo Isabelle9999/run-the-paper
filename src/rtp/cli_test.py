@@ -1,3 +1,4 @@
+import contextlib
 import hashlib
 import json
 import shutil
@@ -554,6 +555,46 @@ def test_sandbox_runs_nothing_where_it_cannot_contain_the_child(
     want = "the sandbox needs Linux namespaces and unshare, which linux lacks"
     assert cli.sandbox(script, "") == (None, "", want)
     assert not (tmp_path / "ran").exists()
+
+
+class Jailed:
+    """a child under unshare that answers, or outlives its timeout until killed"""
+
+    def __init__(self, cmd: list[str], late: bool) -> None:
+        self.cmd, self.late, self.returncode = cmd, late, 4
+
+    def communicate(self, request: str = "", timeout: float | None = None) -> tuple[str, str]:
+        if self.late:
+            raise subprocess.TimeoutExpired(self.cmd, timeout or 0)
+        return request, "said"
+
+    def kill(self) -> None:
+        self.late = False
+
+
+def test_sandbox_starts_the_child_under_unshare_on_every_platform(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[tuple[list[str], dict[str, object]]] = []
+    late = [False]
+
+    def popen(cmd: list[str], **kw: object) -> contextlib.nullcontext[Jailed]:
+        started.append((cmd, kw))
+        return contextlib.nullcontext(Jailed(cmd, late[0]))
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(shutil, "which", lambda _: "/bin/unshare")
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    script = tmp_path / "s.py"
+    assert cli.sandbox(script, "the request") == (4, "the request", "said")
+    flags = ["--user", "--map-root-user", "--net", "--pid", "--fork", "--kill-child"]
+    cmd, kw = started[0]
+    assert cmd == ["/bin/unshare", *flags, sys.executable, "-I", str(script)]
+    assert kw["env"] == {}
+    assert not Path(str(kw["cwd"])).exists()  # the folder goes with the child
+    late[0] = True
+    assert cli.sandbox(script, "", timeout=0.5) == (None, "", "no result within 0.5 s")
+    assert len(started) == 2
 
 
 def case(shape: list[int], judged: bool = True, datum: str = "1/2") -> dict[str, object]:

@@ -4,8 +4,8 @@ The constructs `CLAUDE.md` forbids in `lean/RunThePaper/Spec/` (its Lean rules):
 `partial`, skipped kernel checks, `sorry` and native evaluation, and anything that defines or runs a
 metaprogram: commands and terms that run code, syntax, macro and simproc definitions and
 initializers. A spec module imports only Lean, the pinned libraries and this repository's artifact,
-vectors and spec modules, so no helper outside `Spec/` brings notation in; it follows every theorem
-with its axioms guard and filters no message out of a `#guard_msgs`. A spec module's
+vectors, conformance and spec modules, so no helper outside `Spec/` brings notation in; it follows
+every theorem with its axioms guard and filters no message out of a `#guard_msgs`. A spec module's
 attributes, given with `@[...]` or `attribute [...]`, are only those in `ALLOWED`: every other one
 (code the kernel never sees, as `implemented_by`, `extern` and `csimp`, elaborators, printers,
 parsers and initializers among them) is refused. Comments, string and char literals and quoted names
@@ -40,6 +40,7 @@ IMPORTS = [
     "FloatLib",
     "RunThePaper.Artifact",
     "RunThePaper.Vectors",
+    "RunThePaper.Conform",
     "RunThePaper.Spec",
 ]
 THEOREM = re.compile(r"(?<![\w.'])(?:theorem|lemma)\s+([\w.']+)")

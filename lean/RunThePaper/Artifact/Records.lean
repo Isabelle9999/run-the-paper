@@ -5,7 +5,8 @@ import Lean.Expr
 # Records
 
 What a spec declares next to its definition: its variants, its clauses traced to the paper, its
-properties, its paper's reading of every variant and the inputs its vectors use. The fields mirror
+properties, its paper's reading of every variant, the inputs its vectors use and the map of its
+sub-computations to its clauses. The fields mirror
 the contract's `Variant`, `Clause` and `Property`; values and statements are kept as Lean terms,
 and ids, encodings, statements and axioms are computed from them when the spec is exported.
 -/
@@ -79,6 +80,8 @@ inductive Entry where
   | paper (value : Lean.Name)
   /-- the declaration that gives the definition's grid and singular inputs -/
   | inputs (value : Lean.Name)
+  /-- the declaration that maps the definition's sub-computations to its clauses -/
+  | clauseMap (value : Lean.Name)
   deriving Repr, BEq, Inhabited
 
 end RunThePaper.Artifact

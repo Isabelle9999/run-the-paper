@@ -17,3 +17,7 @@ import RunThePaper.Vectors.Exact
 import RunThePaper.Vectors.Enclosed
 import RunThePaper.Checks.Engines
 import RunThePaper.Checks.Vectors
+import RunThePaper.Conform.Ieee
+import RunThePaper.Conform.Graph
+import RunThePaper.Conform.Map
+import RunThePaper.Checks.Conform

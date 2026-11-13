@@ -23,8 +23,9 @@ gives its statement, a proposition that does. The artifact's statement is the pr
 prints it, for a refuted property the one its theorem negates. The inputs of a definition's vectors
 are a safe definition of its module whose type is `RunThePaper.Vectors.Inputs` and whose value
 uses the definition, directly or through definitions of the module, declared once; that it uses
-it is all the record checks, not that it evaluates nothing else. The exporter skips the record, as
-the spec's artifact holds no inputs.
+it is all the record checks, not that it evaluates nothing else. The clause map of a definition is
+a safe definition of its module whose type is `RunThePaper.Conform.ClauseMap`, declared once, after
+every clause it names. The exporter skips both records, as the spec's artifact holds neither.
 `#rtp_entries` prints a declaration's records as the exporter writes them, with
 `rtp:<declaration>` for the spec id, so a check module can pin them under `#guard_msgs`.
 
@@ -35,6 +36,7 @@ rtp_vectors_inputs grpoObjective vectors
 rtp_clause grpoObjective "advantage" (kind := equation) (source := "eq. 3") (quote := "...")
   (evidence := ambiguous) (variants := [stdNorm]) (lean := advantage)
 rtp_property grpoObjective (status := proved) (lean := clip_bounds)
+rtp_clause_map grpoObjective clauses
 #rtp_entries grpoObjective
 ```
 -/
@@ -52,6 +54,9 @@ syntax (name := rtpDefaults) "rtp_defaults " ident ident : command
 
 /-- record the declaration that gives the definition's grid and singular inputs -/
 syntax (name := rtpVectorsInputs) "rtp_vectors_inputs " ident ident : command
+
+/-- record the declaration that maps the definition's sub-computations to its clauses -/
+syntax (name := rtpClauseMap) "rtp_clause_map " ident ident : command
 
 /-- record a clause: a statement of the paper the definition realizes -/
 syntax (name := rtpClause) "rtp_clause " ident str " (" &"kind" " := " ident ")"
@@ -73,6 +78,12 @@ def contextName : Name := `Context
 
 /-- the type of a definition's grid and singular inputs, named without importing its module -/
 def inputsName : Name := `RunThePaper.Vectors.Inputs
+
+/-- the type of a definition's clause map, named without importing its module -/
+def clauseMapName : Name := `RunThePaper.Conform.ClauseMap
+
+/-- the clause numbers of a clause map, named without importing its module -/
+def clausesName : Name := `RunThePaper.Conform.ClauseMap.clauses
 
 /-- the constructor of an enumeration a name spells -/
 def choose {α : Type} [FromJson α] (what : String) (id : Ident) : CommandElabM α :=
@@ -268,6 +279,21 @@ def check (decl : Name) (before : Array Entry) : Entry → MetaM Unit
     unless i.type.getAppFn.isConstOf inputsName do
       throwError "{n} is not a value of {inputsName}"
     unless (← parts n).contains decl do throwError "{n} does not evaluate {decl}"
+  | .clauseMap n => do
+    if before.any (· matches .clauseMap _) then
+      throwError "the clause map of {decl} is already declared"
+    let some (.defnInfo i) := (← getEnv).find? n | throwError "{n} is not a definition"
+    unless i.safety == .safe do throwError "{n} is not a safe definition"
+    unless (← getEnv).getModuleIdxFor? n == (← getEnv).getModuleIdxFor? decl do
+      throwError "{n} is not declared in the module of {decl}"
+    unless i.type.getAppFn.isConstOf clauseMapName do
+      throwError "{n} is not a value of {clauseMapName}"
+    let e ← withTransparency .all (reduce (mkApp (mkConst clausesName) (mkConst n)))
+    let some (_, ks) := e.listLit? | throwError "the clauses of {n} are not a list of numerals"
+    let count := (before.filter (· matches .clause _)).size
+    for k in ks do
+      let some k ← (evalNat k).run | throwError "the clause {k} of {n} is not a numeral"
+      unless 1 ≤ k && k ≤ count do throwError "clause {k} of {decl} is not declared before its map"
   | .clause r => do
     for v in r.variants do
       unless (variantNames before).contains v do throwError "variant {v} of {decl} is not declared"
@@ -342,7 +368,7 @@ def records (decl : Name) (id : String) (es : Array Entry) :
       properties := properties.push <| Json.mkObj [("id", s!"{id}:p{properties.size + 1}"),
         ("statement", statement), ("status", toJson r.status), ("axioms", toJson axioms),
         ("lean", toJson (r.lean.map toString))]
-    | .paper _ | .inputs _ => pure ()
+    | .paper _ | .inputs _ | .clauseMap _ => pure ()
   return (variants, clauses, properties)
 
 /-- the records of a declaration, from the module that declares it -/
@@ -395,6 +421,13 @@ def add (d : Ident) (decl : Name) (r : Entry) : CommandElabM Unit := do
   | `(rtp_vectors_inputs $d $v) => do
     let decl ← definition d
     add d decl (.inputs (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo v))
+  | _ => throwUnsupportedSyntax
+
+/-- elaborate `rtp_clause_map` -/
+@[command_elab rtpClauseMap] def elabClauseMap : CommandElab
+  | `(rtp_clause_map $d $v) => do
+    let decl ← definition d
+    add d decl (.clauseMap (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo v))
   | _ => throwUnsupportedSyntax
 
 /-- elaborate `rtp_clause` -/

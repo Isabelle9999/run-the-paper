@@ -164,6 +164,33 @@ suite run, and fails when the verdicts it prints are not exactly the
 committed verdicts whose inputs hash names the record, or when no committed
 verdict names a record.
 
+## Benchmark
+
+A committed verdict is evidence only while what it is expected to say is
+frozen apart from it. `benchmark/cases/<name>.json` is one `bench.Case`, its
+canonical text and one newline: the spec, the target as `rtp conform` takes
+it and the commit its verdicts record, the mode, the format, the ports and
+the lowering, and what the verdicts are expected to say, the outcome, the
+clause for a white structural case only, the distinct assignments for a
+variant case only, and the source of the case (`reference`, `mutant`, or a
+row of the public discrepancy dataset). A clause or a variant of another
+spec, and a black case that lowers, are refused. `benchmark/manifest.json`
+pins every case file by the digest `rtp_conform` takes of a record, the
+SHA-256 of its text without the final newline, and is written only by
+`rtp bench --freeze`.
+
+`uv run rtp bench` reads the manifest and the cases first and stops on any
+problem: a case file the manifest does not name, a name with no file, a
+digest that differs, a file that is not its canonical case. Then each case,
+in file name order, is captured or run through the same steps as
+`rtp conform`, the record written into a temporary folder and judged there
+by `rtp_conform`, so a run leaves `artifacts/` as it was; the variant
+suites `rtp conform` writes beside a variant verdict are not asked for. A
+case matches when the summaries of the verdicts printed, the outcome, the
+localization's clause and the assignment as `name=option`, with the mode or
+the target commit where it is not the case's, equal the expected ones in
+any order; a failed step is a summary of its own and never matches.
+
 ## Gates
 
 `src/rtp/gates/` holds one module per gate, each a function from one spec's

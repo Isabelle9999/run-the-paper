@@ -1,0 +1,1 @@
+{"assignments":[],"clause":null,"commit":"sha256:dbd1fe858c93334ca13c3e81054ee58c3cdd921250b7e2943e6f793bfb4a624f","format":"binary64","lower":[],"mode":"white","outcome":"consistent","ports":{},"schemaVersion":"1.1.0","source":"reference","spec":"rtp:grpo","target":"benchmark/targets/grpo/reference.py::grpo_loss"}

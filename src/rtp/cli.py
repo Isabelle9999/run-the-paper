@@ -10,6 +10,7 @@ from fractions import Fraction
 from importlib import metadata
 from pathlib import Path
 
+from rtp import bench as benchmark
 from rtp import contract, hash, migrate
 from rtp.capture import child, graph
 from rtp.gates import bundle, corpus, store
@@ -26,6 +27,7 @@ CONFORM = (
     "usage: rtp conform <id> <target> [--ports port=param,...] [--format binary32|binary64]"
     " [--lower log_softmax | --black]"
 )
+BENCH = "usage: rtp bench [--freeze]"
 
 COMMANDS: dict[str, str] = {
     "schema": "the contract",
@@ -560,6 +562,76 @@ def judged(id: str, module: str, path: Path) -> list[contract.Verdict] | str:
     return verdicts or f"rtp_conform {id} printed no verdict"
 
 
+def rerun(c: benchmark.Case, modules: dict[str, str]) -> list[contract.Verdict] | str:
+    """the verdicts of one case run as `rtp conform` runs it, the record in a temporary folder
+    rather than under `artifacts/`; or the step that failed"""
+    if c.spec not in modules:
+        return f"specs.json lists no spec {c.spec}"
+    black = c.mode == "black"
+    made = (
+        ran(c.spec, c.target, c.ports, c.format)
+        if black
+        else captured(c.spec, c.target, c.ports, c.format, list(c.lower))
+    )
+    if isinstance(made, int):
+        return f"exit {made}"
+    doc = made[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        if isinstance(doc, record.Run):
+            path = record.write(Path(tmp), doc)
+        else:
+            path = graph.write(Path(tmp), doc)
+        return judged(c.spec, modules[c.spec], path)
+
+
+def freeze() -> int:
+    """`rtp bench --freeze`: the manifest of every case file, and no case run"""
+    try:
+        text = benchmark.manifest(ROOT)
+    except ValueError as x:
+        print(f"rtp bench: {x}")
+        return 1
+    (ROOT / benchmark.MANIFEST).write_text(text, encoding="utf-8", newline="\n")
+    print(f"wrote {benchmark.MANIFEST}")
+    for name, d in json.loads(text).items():
+        print(f"{name} {d}")
+    return 0
+
+
+def bench(args: list[str]) -> int:
+    """Run every frozen case again and compare what its verdicts say with what it expects.
+
+    A case or manifest problem prints and exits 1 before any case runs. Each case is captured or
+    run, judged by `rtp_conform` and printed as one row: its name, the expected summaries, `==` or
+    `!=`, the observed ones; nothing is written under `artifacts/`. A case that differs exits 1.
+    """
+    if args == ["--freeze"]:
+        return freeze()
+    if args:
+        print(BENCH)
+        return 2
+    cases, problems = benchmark.frozen(ROOT)
+    for p in problems:
+        print(p)
+    if problems:
+        return 1
+    entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
+    modules = {e.id: e.module for e in entries}
+    names = {n: n.removesuffix(".json") for n in cases}
+    w = max(map(len, ["case", *names.values()]))
+    print(f"{'case':<{w}} expected observed")
+    differ = 0
+    for n, c in cases.items():
+        found = rerun(c, modules)
+        same = benchmark.matches(c, found)
+        differ += not same
+        want = " | ".join(sorted(benchmark.expected(c)))
+        got = " | ".join(sorted(benchmark.observed(c, found)))
+        print(f"{names[n]:<{w}} {want} {'==' if same else '!='} {got}")
+    print(f"{len(cases)} cases, {differ} differ")
+    return 1 if differ else 0
+
+
 def parse(
     args: list[str], usage: str
 ) -> tuple[list[str], dict[str, str], str, list[str], bool] | None:
@@ -622,6 +694,8 @@ def main(argv: list[str] | None = None) -> int:
         return capture_args(args[1:])
     if args[0] == "conform":
         return conform_args(args[1:])
+    if args[0] == "bench":
+        return bench(args[1:])
     print(f"rtp {args[0]}: not implemented yet ({COMMANDS[args[0]]} is missing)")
     return 2
 

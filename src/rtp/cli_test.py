@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from rtp import cli, contract, hash
+from rtp.bench_test import put
 from rtp.capture import child, graph
 from rtp.capture.graph_test import op, output, port, ref
 from rtp.contract_test import H, spec, verdict
@@ -1230,3 +1231,178 @@ def test_exporting_a_spec_removes_its_verdicts_and_captures(
     monkeypatch.setattr(cli, "lake", lake([], exe=(0, s.model_dump_json() + "\n", "")))
     assert cli.export([]) == 0  # another spec: no verdict and no record binds it
     assert [p.name for p in folder.glob("*/*")] == ["gate.g.json"]
+
+
+def turns(*printed: Printed) -> Printed:
+    """rtp_conform giving each answer in turn, one per record, in case file order"""
+    left = list(printed)
+
+    def out(h: str) -> tuple[int, str, str]:
+        return left.pop(0)(h)
+
+    return out
+
+
+STRUCTURAL: dict[str, object] = {
+    "outcome": "structural",
+    "tolerance": PROVED,
+    "localization": {"node": 1, "clause": "rtp:grpo:c1", "code": "aten.exp.default at t.py:2"},
+}
+
+
+def test_bench_prints_one_row_per_case_and_exits_0_when_every_case_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stored(tmp_path, monkeypatch)
+    put(tmp_path, ok={}, mutant={"outcome": "structural", "clause": "rtp:grpo:c1"})
+    seen: list[list[str]] = []
+    monkeypatch.setattr(cli, "lake", judge(seen, turns(verdicts(STRUCTURAL), verdicts({}))))
+    monkeypatch.setattr(cli, "sandbox", sandbox([]))
+    assert cli.main(["bench"]) == 0
+    assert capsys.readouterr().out == (
+        "case   expected observed\n"
+        "mutant structural rtp:grpo:c1 == structural rtp:grpo:c1\n"
+        "ok     consistent == consistent\n"
+        "2 cases, 0 differ\n"
+    )
+    assert [a[1] for a in seen].count("rtp_conform") == 4  # the adapter and a judgment, per case
+
+
+def test_bench_exits_1_on_a_case_whose_verdict_differs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stored(tmp_path, monkeypatch)
+    put(tmp_path, ok={})
+    printed = verdicts({"outcome": "numerical", "tolerance": PROVED})
+    monkeypatch.setattr(cli, "lake", judge([], printed))
+    monkeypatch.setattr(cli, "sandbox", sandbox([]))
+    assert cli.bench([]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[1:] == ["ok   consistent != numerical", "1 cases, 1 differ"]
+
+
+def test_bench_exits_1_with_manifest_and_runs_no_case_when_a_case_is_edited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stored(tmp_path, monkeypatch)
+    put(tmp_path, c1={"outcome": "structural", "clause": "rtp:grpo:c1"})
+    p = tmp_path / "benchmark" / "cases" / "c1.json"
+    p.write_text(p.read_text(encoding="utf-8").replace(":c1", ":c2"), encoding="utf-8")
+    ran: list[object] = []
+    monkeypatch.setattr(cli, "lake", ran.append)
+    monkeypatch.setattr(cli, "sandbox", ran.append)
+    assert cli.main(["bench"]) == 1
+    (line,) = capsys.readouterr().out.splitlines()
+    assert line.startswith("manifest: c1.json is ")
+    assert ran == []
+
+
+def test_bench_runs_a_black_case_through_the_runner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stored(tmp_path, monkeypatch)
+    put(tmp_path, black={"mode": "black", "format": "binary32", "ports": {"logp": "x"}})
+    calls: list[dict[str, Any]] = []
+    seen: list[list[str]] = []
+    black: dict[str, object] = {"mode": "black", "captureHash": None}
+    monkeypatch.setattr(cli, "lake", judge(seen, verdicts(black)))
+    monkeypatch.setattr(cli, "sandbox", runner_sandbox(calls))
+    assert cli.bench([]) == 0
+    (req,) = calls
+    assert req["script"] == Path(runner.__file__)
+    assert (req["format"], req["ports"]) == ("binary32", {"logp": "x"})
+    assert seen[0] == ["build", "RunThePaper.Spec.GRPO"]
+    assert seen[1][3].rpartition("/")[2].startswith("run.")
+    assert "black consistent == consistent" in capsys.readouterr().out
+
+
+def test_bench_judges_each_record_outside_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+    art = tmp_path / "artifacts"
+    before = {p: p.read_bytes() for p in art.rglob("*") if p.is_file()}
+    put(tmp_path, v={"outcome": "variant", "assignments": [dict(VARIANT.assignment)]})
+    seen: list[list[str]] = []
+    printed = verdicts({"outcome": "variant", "assignment": VARIANT.assignment, "tolerance": OWN})
+    monkeypatch.setattr(cli, "lake", judge(seen, printed, vectors=lambda _: (1, "", "not asked")))
+    asked: list[dict[str, Any]] = []
+    monkeypatch.setattr(cli, "sandbox", sandbox(asked))
+    assert cli.bench([]) == 0
+    assert {p: p.read_bytes() for p in art.rglob("*") if p.is_file()} == before
+    assert not (folder / "captures").exists()  # no capture, no verdict, no suite
+    at = next(a[3] for a in seen if a[:2] == ["exe", "rtp_conform"] and len(a) == 4)
+    held = (tmp_path / "lean" / at).resolve()
+    assert held.name.startswith("capture.")
+    assert art not in held.parents
+    assert not held.exists()  # the temporary folder goes with the run
+    assert not [a for a in seen if a[:2] == ["exe", "rtp_vectors"]]  # the suite is not asked for
+    assert asked[0]["lower"] == []
+
+
+def test_bench_counts_a_run_that_fails_as_a_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stored(tmp_path, monkeypatch)
+    put(
+        tmp_path,
+        a={"spec": "rtp:other"},
+        b={"target": "nope.py::f"},
+        c={"lower": ["log_softmax"]},
+    )
+    asked: list[dict[str, Any]] = []
+    monkeypatch.setattr(cli, "lake", judge([], fails(1, "the suite moved\nmore")))
+    monkeypatch.setattr(cli, "sandbox", sandbox(asked))
+    assert cli.main(["bench"]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "case expected observed"
+    assert out[1] == "a    consistent != failed: specs.json lists no spec rtp:other"
+    assert out[2] == "rtp capture: nope.py::f: nope.py is no Python file"  # what the step said
+    assert out[3] == "b    consistent != failed: exit 2"
+    assert out[4] == "c    consistent != failed: rtp_conform rtp:grpo failed"
+    assert out[5:] == ["3 cases, 3 differ"]
+    assert [r["lower"] for r in asked] == [["log_softmax"]]
+
+
+def test_bench_freeze_writes_the_manifest_and_runs_no_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stored(tmp_path, monkeypatch)
+    put(tmp_path, b={}, a={"outcome": "unsupported"})
+    m = tmp_path / "benchmark" / "manifest.json"
+    want = m.read_bytes()
+    m.unlink()
+    ran: list[object] = []
+    monkeypatch.setattr(cli, "lake", ran.append)
+    monkeypatch.setattr(cli, "sandbox", ran.append)
+    assert cli.main(["bench", "--freeze"]) == 0
+    assert m.read_bytes() == want
+    pinned = json.loads(want)
+    assert capsys.readouterr().out.splitlines() == [
+        "wrote benchmark/manifest.json",
+        f"a.json {pinned['a.json']}",
+        f"b.json {pinned['b.json']}",
+    ]
+    assert ran == []
+
+
+def test_bench_freeze_refuses_a_case_it_cannot_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stored(tmp_path, monkeypatch)
+    put(tmp_path, a={})
+    m = tmp_path / "benchmark" / "manifest.json"
+    before = m.read_bytes()
+    (tmp_path / "benchmark" / "cases" / "b.json").write_text("{}\n", encoding="utf-8")
+    assert cli.bench(["--freeze"]) == 1
+    (line,) = capsys.readouterr().out.splitlines()
+    assert line.startswith("rtp bench: b.json is no case: ")
+    assert m.read_bytes() == before
+
+
+def test_bench_prints_its_usage_for_arguments_it_does_not_take(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    for args in (["x"], ["--freeze", "x"], ["--freeze=1"], ["--black"]):
+        assert cli.main(["bench", *args]) == 2
+        assert capsys.readouterr().out == cli.BENCH + "\n"

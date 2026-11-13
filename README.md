@@ -78,6 +78,27 @@ is `unsupported`, naming `aten.log_softmax.int`, without
 `rtp_conform` on every committed capture again and fails on a verdict it no
 longer prints.
 
+The benchmark freezes what those runs are expected to say, apart from the
+runs themselves: one case per target and options under `benchmark/cases/`,
+pinned by `benchmark/manifest.json`:
+
+```powershell
+uv run rtp bench            # every case run again, expected against observed
+uv run rtp bench --freeze   # benchmark/manifest.json from the case files; runs no case
+```
+
+`rtp bench` captures or runs each case's target as `rtp conform` would,
+judges the record with `rtp_conform` in a temporary folder, writes nothing
+under `artifacts/`, and prints one row per case: its name, the verdicts it
+expects (the outcome, the clause a white structural verdict is localized at,
+each assignment a variant matches), `==` or `!=`, and the verdicts observed,
+with the mode or target commit when it is not the case's, or the step that
+failed. It exits 1 when any case differs, and before any case runs when a
+case file is not its canonical case or the manifest does not pin exactly
+the case files by their digests. A case is evidence: it changes only in a
+commit that says why and names the digest it replaces, with the manifest
+written again by `--freeze`.
+
 The client `rtp.vectors.check.run` judges one suite against one function
 and needs no Lean. The function takes one keyword argument per input port,
 as nested lists unless an adapter is given (`adapt=lambda r:

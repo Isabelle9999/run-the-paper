@@ -1,0 +1,1 @@
+{"assignments":[],"clause":null,"commit":"sha256:198a103b9252e95b4f46efe182f647cc890c32ec5791dcfb91d780e9a2b61390","format":"binary64","lower":["log_softmax"],"mode":"white","outcome":"consistent","ports":{},"schemaVersion":"1.1.0","source":"reference","spec":"rtp:grpo","target":"benchmark/targets/grpo/log_softmax.py::grpo_loss"}

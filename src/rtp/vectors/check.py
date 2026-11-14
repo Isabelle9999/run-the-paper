@@ -231,11 +231,12 @@ def run(
 
     The function is called with one keyword argument per input port, through the adapter when the
     caller gave one, and gives one value per output port by name, or the value itself when the
-    case has one output. A case the suite leaves without an expected output is counted unjudged.
-    Every failing case prints; the summary line prints after them, ending with the clauses of the
-    variants this assignment reads against the spec's default when the spec document is there to
-    read and the assignment deviates, and the code is nonzero when a case is outside or when no
-    case has an output to judge.
+    case has one output. A case the suite leaves without an expected output is counted unjudged;
+    only a singular case may be, so a drawn one fails the run. Every failing case prints; the
+    summary line prints after them, ending with the clauses of the variants this assignment reads
+    against the spec's default when the spec document is there to read and the assignment
+    deviates, and the code is nonzero when a case is outside, when a drawn case has no output, or
+    when no case has an output to judge.
     """
     p = Path(path)
     v = load(p)
@@ -261,6 +262,9 @@ def run(
         if j.status == "outside":
             at = f"case {j.case}" + (f" {j.singular}" if j.singular else "")
             say(f"{at}: {j.reason}")
+        elif j.status == "unjudged" and j.singular is None:
+            say(f"case {j.case} has no expected output")
+    blank = any(j.status == "unjudged" and j.singular is None for j in judged)
     outside = sum(1 for j in judged if j.status == "outside")
     unjudged = sum(1 for j in judged if j.status == "unjudged")
     pairs = ",".join(f"{i.rpartition(':')[2]}={o}" for i, o in v.assignment.items())
@@ -273,4 +277,4 @@ def run(
     if unjudged == len(judged):
         say("no case of this suite has an expected output")
         return Report(judged, 1)
-    return Report(judged, 1 if outside else 0)
+    return Report(judged, 1 if outside or blank else 0)

@@ -269,6 +269,12 @@ TAMPERS: list[tuple[str, str, Edit]] = [
         "an exact suite judged in another format",
         swap(lambda d: d.update(format="binary64")),
     ),
+    ("vectors/unjudged", "a drawn case without its output", first(lambda c: c.update(outputs={}))),
+    (
+        "vectors/unjudged",
+        "fewer cases than singular inputs",
+        swap(lambda d: d["generator"].update(singular=["zero mask", "one token", "equal rewards"])),
+    ),
 ]
 
 

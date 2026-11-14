@@ -101,9 +101,12 @@ def sized(shape: list[str | int], sizes: dict[str, int]) -> list[int]:
     return [sizes[d] if isinstance(d, str) else d for d in shape]
 
 
-def case(draw: st.DrawFn, sig: dict[str, Any], exact: bool, full: bool) -> dict[str, Any]:
+def case(
+    draw: st.DrawFn, sig: dict[str, Any], exact: bool, full: bool, judged: bool
+) -> dict[str, Any]:
     """One case of the signature: every input port, one size per symbolic dimension, and every
-    output or none; an exact case's outputs are points, an interval case's ordered bounds."""
+    output, or none when it is not `judged`; an exact case's outputs are points, an interval
+    case's ordered bounds."""
     ports = sig["inputs"] + sig["parameters"] + sig["outputs"]
     dims = sorted({d for p in ports for d in p["shape"] if isinstance(d, str)})
     sizes = {d: draw(st.integers(int(full), 2)) for d in dims}
@@ -113,7 +116,7 @@ def case(draw: st.DrawFn, sig: dict[str, Any], exact: bool, full: bool) -> dict[
         n = prod(shape)
         ins[p["name"]] = {"shape": shape, "data": draw(st.lists(RATS, min_size=n, max_size=n))}
     outs = {}
-    if full or draw(st.booleans()):  # a case without outputs is unjudged
+    if judged or draw(st.booleans()):  # a singular case without outputs is unjudged
         for p in sig["outputs"]:
             shape = sized(p["shape"], sizes)
             n = prod(shape)
@@ -171,20 +174,24 @@ def suite(
 ) -> dict[str, Any]:
     """A vector suite of the drawn spec, its engine and its format agreeing.
 
-    `full` draws an exact suite with a case, so every edit of a suite finds a point to widen.
+    `full` draws an exact suite with a case, so every edit of a suite finds a point to widen. The
+    drawn cases come first, each with its outputs, then one case per singular input, which may
+    have none.
     """
     engine = "lean_exact" if full else draw(st.sampled_from(("lean_exact", "lean_interval")))
     exact = engine == "lean_exact"
     formats = ("exact",) if exact else ("exact", "binary32", "binary64")
+    singular = draw(st.lists(WORDS, max_size=2))
+    drawn = [case(draw, sig, exact, full, True) for _ in range(draw(st.integers(int(full), 2)))]
     return {
         "schemaVersion": contract.SCHEMA_VERSION,
         "specHash": of_spec,
         "assignment": assignment,
         "format": draw(st.sampled_from(formats)),
-        "cases": [case(draw, sig, exact, full) for _ in range(draw(st.integers(int(full), 2)))],
+        "cases": drawn + [case(draw, sig, exact, full, full) for _ in singular],
         "generator": {
             "grid": draw(WORDS),
-            "singular": draw(st.lists(WORDS, max_size=2)),
+            "singular": singular,
             "seed": draw(st.integers(0, 99)),
         },
         "engine": engine,

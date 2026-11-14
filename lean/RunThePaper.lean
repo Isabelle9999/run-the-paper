@@ -16,4 +16,5 @@ import RunThePaper.Checks.Grid
 import RunThePaper.Vectors.Exact
 import RunThePaper.Vectors.Enclosed
 import RunThePaper.Checks.Engines
+import RunThePaper.Vectors.Bind
 import RunThePaper.Checks.Vectors

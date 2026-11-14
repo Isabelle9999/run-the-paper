@@ -1,6 +1,7 @@
-import contextlib
+import errno
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -9,12 +10,13 @@ import tomllib
 from collections.abc import Callable
 from importlib import metadata
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import pytest
 
 from rtp import cli, contract, hash
 from rtp.capture import child, graph
+from rtp.capture.child_test import request as child_request
 from rtp.capture.graph_test import op, output, port, ref
 from rtp.contract_test import H, spec, verdict
 from rtp.contract_test import vectors as suite
@@ -480,12 +482,23 @@ def test_the_lean_package_has_the_project_s_version() -> None:
     assert lake["version"] == project["project"]["version"]
 
 
-def refused_off_linux(script: Path) -> bool:
-    """off linux the sandbox runs nothing, which a test of a real child asserts instead"""
-    off = sys.platform != "linux"
-    why = f"the sandbox needs Linux namespaces and unshare, which {sys.platform} lacks"
-    assert not off or cli.sandbox(script, "") == (None, "", why)
-    return off
+def contained() -> bool:
+    """whether this machine makes the sandbox's namespaces, which some kernels refuse"""
+    jail = shutil.which("unshare") if sys.platform == "linux" else None
+    if jail is None:
+        return False
+    p = subprocess.run([jail, *cli.UNSHARE, "true"], capture_output=True, check=False)
+    return p.returncode == 0
+
+
+def refused(script: Path) -> bool:
+    """where the namespaces cannot be made the sandbox refuses, which a test of a real child
+    asserts instead"""
+    if contained():
+        return False
+    with pytest.raises(OSError, match="the sandbox"):
+        cli.sandbox(script, "")
+    return True
 
 
 def test_sandbox_runs_isolated_in_a_fresh_folder_with_a_timeout(
@@ -493,53 +506,133 @@ def test_sandbox_runs_isolated_in_a_fresh_folder_with_a_timeout(
 ) -> None:
     script = tmp_path / "s.py"
     script.write_text(
-        "import json, os, sys\n"
-        "doc = {'cwd': os.getcwd(), 'files': os.listdir('.'), 'env': sorted(os.environ),\n"
-        "       'isolated': sys.flags.isolated, 'stdin': sys.stdin.read()}\n"
-        "print(json.dumps(doc))\n"
-        "sys.stderr.write('said')\n"
+        "import ctypes, json, os, sys\n"
+        "open('own', 'w').write('a file of its own')\n"
+        "c = ctypes.CDLL(None, use_errno=True)\n"
+        "c.syscall.argtypes = [ctypes.c_long] * 2 + [ctypes.c_char_p, ctypes.c_long] * 2\n"
+        "c.mount.argtypes = [ctypes.c_char_p] * 3 + [ctypes.c_ulong, ctypes.c_char_p]\n"
+        "rw = bytes(8) + (1).to_bytes(8, sys.byteorder) + bytes(16)  # rdonly cleared\n"
+        "undone = [c.syscall(442, -100, b'/', 0x8000, rw, 32) or 0, ctypes.get_errno()]\n"
+        "undone += [c.mount(b'', b'/', b'', 32 | 4096, None) or 0, ctypes.get_errno()]  # rw\n"
+        "doc = {'cwd': os.getcwd(), 'files': os.listdir('.'), 'env': dict(os.environ),\n"
+        "       'isolated': sys.flags.isolated, 'stdin': sys.stdin.read(), 'undone': undone}\n"
+        "os.write(int(sys.argv[1]), json.dumps(doc).encode())\n"
+        "print('printed')\n"
+        "print('said', file=sys.stderr)\n"
         "sys.exit(3)\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("RTP_SECRET", "not for the child")
-    if refused_off_linux(script):
+    if refused(script):
         return
-    code, out, err = cli.sandbox(script, "the request")
+    code, out, log = cli.sandbox(script, "the request")
     doc = json.loads(out)
-    assert (code, err, doc["files"], doc["isolated"]) == (3, "said", [], 1)
+    assert (code, sorted(log.splitlines()), doc["files"], doc["isolated"]) == (
+        3,
+        ["printed", "said"],
+        ["own"],
+        1,
+    )
     assert doc["stdin"] == "the request"
+    assert doc["undone"] == [-1, errno.EPERM] * 2  # the mounts stay read-only, locked
     assert Path(doc["cwd"]) != tmp_path
     assert not Path(doc["cwd"]).exists()  # the folder goes with the child
-    assert set(doc["env"]) <= {"SYSTEMROOT", "LC_CTYPE"}  # what python needs or sets itself
+    env = {k: v for k, v in doc["env"].items() if k != "LC_CTYPE"}  # python sets it itself
+    assert env == {"HOME": doc["cwd"], "TMPDIR": doc["cwd"]}
     slow = tmp_path / "slow.py"
     slow.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
     assert cli.sandbox(slow, "", timeout=0.5) == (None, "", "no result within 0.5 s")
 
 
-def test_a_process_the_child_starts_has_no_network_and_dies_at_the_timeout(tmp_path: Path) -> None:
-    marks = tmp_path / "marks"
-    marks.mkdir()
+def test_a_process_the_child_starts_has_no_network_and_dies_with_it(tmp_path: Path) -> None:
     script = tmp_path / "s.py"
     script.write_text(
-        "import _posixsubprocess, subprocess, sys, time\n"
+        "import _posixsubprocess, errno, os, socket, subprocess, sys, time\n"
         "assert subprocess._fork_exec is _posixsubprocess.fork_exec  # no audit event\n"
-        "at = sys.stdin.read()\n"
         "net = 'import socket; print(socket.if_nameindex())'\n"
         "seen = subprocess.run([sys.executable, '-I', '-c', net], capture_output=True, text=True)\n"
-        "open(at + '/seen', 'w').write(seen.stdout)\n"
-        'late = f\'import time; time.sleep(2); open({at!r} + "/escaped", "w")\'\n'
+        "try:\n"
+        "    socket.create_connection(('192.0.2.1', 9), timeout=1)\n"
+        "except OSError as e:\n"
+        "    seen.stdout += errno.errorcode[e.errno]\n"
+        "late = 'import time; time.sleep(30)'  # holds the log open while it lives\n"
         "subprocess.Popen([sys.executable, '-I', '-c', late], start_new_session=True)\n"
-        "open(at + '/started', 'w')\n"
-        "time.sleep(60)\n",
+        "os.write(int(sys.argv[1]), seen.stdout.encode())\n"
+        "time.sleep(float(sys.stdin.read()))\n",
         encoding="utf-8",
     )
-    if refused_off_linux(script):
+    if refused(script):
         return
-    assert cli.sandbox(script, str(marks), timeout=1.5) == (None, "", "no result within 1.5 s")
-    time.sleep(3)
-    assert (marks / "seen").read_text(encoding="utf-8") == "[(1, 'lo')]\n"  # loopback alone
-    assert (marks / "started").exists()
-    assert not (marks / "escaped").exists()  # its own session died with the namespace
+    began = time.monotonic()
+    code, out, _ = cli.sandbox(script, "0", timeout=20)
+    assert (code, out) == (0, "[(1, 'lo')]\nENETUNREACH")  # a loopback alone, and down
+    assert cli.sandbox(script, "60", timeout=1.5) == (None, "", "no result within 1.5 s")
+    assert time.monotonic() - began < 15  # its own session died with the namespace both times
+
+
+PROBE = """
+import errno, json, os, socket, sys
+seen = {}
+for p in PLACES + [os.environ["HOME"]]:
+    try:
+        os.makedirs(p, exist_ok=True)
+        open(os.path.join(p, "rtp-probe"), "w").close()
+        seen[p] = "wrote"
+    except OSError as e:
+        seen[p] = errno.errorcode.get(e.errno, type(e).__name__)
+try:
+    socket.create_connection(("192.0.2.1", 9), timeout=1)
+    seen["socket"] = "opened"
+except OSError as e:
+    seen["socket"] = errno.errorcode.get(e.errno, type(e).__name__)
+print("forged by print")
+os.write(1, FORGED.encode())
+print("probe", json.dumps(seen), file=sys.stderr)
+
+
+def f(a, b, scale=2):
+    return a + b
+"""
+
+
+def test_the_sandbox_keeps_the_target_out_of_the_repository_and_off_stdout(
+    tmp_path: Path,
+) -> None:
+    """The capture child in the sandbox, with the stand-in torch of its own tests, so that no
+    library is needed; the probe is the target it loads."""
+    places = [ROOT, ROOT / "lean/.lake/build", ROOT / "artifacts", ROOT.parent, Path.home()]
+    places.append(tmp_path / "elsewhere")  # any folder of the user outside the repository
+    forged = json.dumps({"graphs": []}) + "\n"
+    probe = f"PLACES = {[str(p) for p in places]!r}\nFORGED = {forged!r}\n{PROBE}"
+    req = child_request(tmp_path, probe)
+    wrap = tmp_path / "wrap.py"
+    wrap.write_text(
+        "import runpy, sys\n"
+        "from pathlib import Path\n"
+        f"sys.path.insert(0, {str(ROOT / 'src')!r})\n"
+        "from rtp.capture.child_test import standin\n"
+        f"sys.modules['torch'] = standin(Path({req['file']!r}), [])\n"
+        f"runpy.run_path({child.__file__!r}, run_name='__main__')\n",
+        encoding="utf-8",
+    )
+    if refused(wrap):
+        assert not [p for p in places if (p / "rtp-probe").exists()]  # the target never ran
+        return
+    code, out, log = cli.sandbox(wrap, json.dumps(req))
+    assert code == 0
+    assert forged in log  # written to its stdout, and only logged
+    assert "forged by print\n" in log
+    (said,) = [line for line in log.splitlines() if line.startswith("probe ")]
+    seen = json.loads(said.removeprefix("probe "))
+    (home,) = set(seen) - {str(p) for p in places} - {"socket"}  # its own, the one writable
+    assert seen == {**{str(p): "EROFS" for p in places}, home: "wrote", "socket": "PermissionError"}
+    assert not [p for p in places if (p / "rtp-probe").exists()]
+    assert not (tmp_path / "elsewhere").exists()
+    result = json.loads(out)
+    assert out != forged
+    assert [g["shapes"] for g in result["graphs"]] == [{"x": [1], "y": [1]}, {"x": [2], "y": [2]}]
+    names = [n["name"] for n in result["graphs"][0]["nodes"]]
+    assert names == ["args_0", "args_1", "c", "add", "g", "output"]  # the real export's nodes
 
 
 def test_sandbox_runs_nothing_where_it_cannot_contain_the_child(
@@ -549,11 +642,13 @@ def test_sandbox_runs_nothing_where_it_cannot_contain_the_child(
     script.write_text(f"open({str(tmp_path / 'ran')!r}, 'w')\n", encoding="utf-8")
     monkeypatch.setattr(sys, "platform", "win32")
     want = "the sandbox needs Linux namespaces and unshare, which win32 lacks"
-    assert cli.sandbox(script, "") == (None, "", want)
+    with pytest.raises(OSError, match=want):
+        cli.sandbox(script, "")
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(shutil, "which", lambda _: None)
     want = "the sandbox needs Linux namespaces and unshare, which linux lacks"
-    assert cli.sandbox(script, "") == (None, "", want)
+    with pytest.raises(OSError, match=want):
+        cli.sandbox(script, "")
     assert not (tmp_path / "ran").exists()
 
 
@@ -563,10 +658,16 @@ class Jailed:
     def __init__(self, cmd: list[str], late: bool) -> None:
         self.cmd, self.late, self.returncode = cmd, late, 4
 
-    def communicate(self, request: str = "", timeout: float | None = None) -> tuple[str, str]:
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+    def communicate(self, request: str = "", timeout: float | None = None) -> tuple[str, None]:
         if self.late:
             raise subprocess.TimeoutExpired(self.cmd, timeout or 0)
-        return request, "said"
+        return request, None
 
     def kill(self) -> None:
         self.late = False
@@ -575,26 +676,42 @@ class Jailed:
 def test_sandbox_starts_the_child_under_unshare_on_every_platform(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    started: list[tuple[list[str], dict[str, object]]] = []
-    late = [False]
+    started: list[tuple[list[str], dict[str, Any]]] = []
+    late, said = [False], [b"contained\nthe result"]
 
-    def popen(cmd: list[str], **kw: object) -> contextlib.nullcontext[Jailed]:
+    def popen(cmd: list[str], **kw: Any) -> Jailed:
         started.append((cmd, kw))
-        return contextlib.nullcontext(Jailed(cmd, late[0]))
+        os.write(kw["pass_fds"][0], said[0])  # what the jail and the child write on the pipe
+        return Jailed(cmd, late[0])
 
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(shutil, "which", lambda _: "/bin/unshare")
     monkeypatch.setattr(subprocess, "Popen", popen)
     script = tmp_path / "s.py"
-    assert cli.sandbox(script, "the request") == (4, "the request", "said")
-    flags = ["--user", "--map-root-user", "--net", "--pid", "--fork", "--kill-child"]
+    assert cli.sandbox(script, "the request") == (4, "the result", "the request")
+    flags = ["--user", "--map-root-user", "--mount", "--net", "--pid", "--fork", "--kill-child"]
+    flags.append("--mount-proc")
     cmd, kw = started[0]
-    assert cmd == ["/bin/unshare", *flags, sys.executable, "-I", str(script)]
-    assert kw["env"] == {}
+    (w,) = kw["pass_fds"]
+    assert cmd == [
+        "/bin/unshare",
+        *flags,
+        sys.executable,
+        "-I",
+        "-c",
+        cli.JAIL,
+        str(script),
+        str(w),
+    ]
+    assert kw["env"] == {"HOME": kw["cwd"], "TMPDIR": kw["cwd"]}
+    assert kw["stderr"] is subprocess.STDOUT  # one log, never the result
     assert not Path(str(kw["cwd"])).exists()  # the folder goes with the child
     late[0] = True
     assert cli.sandbox(script, "", timeout=0.5) == (None, "", "no result within 0.5 s")
-    assert len(started) == 2
+    late[0], said[0] = False, b""  # the jail did not finish: the child never ran
+    with pytest.raises(OSError, match="the sandbox cannot contain the child: the request"):
+        cli.sandbox(script, "the request")
+    assert len(started) == 3
 
 
 def case(shape: list[int], judged: bool = True, datum: str = "1/2") -> dict[str, object]:
@@ -1112,6 +1229,23 @@ def test_conform_black_fails_on_a_clone_or_a_child_result_that_does_not_read(
     assert cli.conform("rtp:grpo", nowhere, {}, "binary64", [], True) == 1
     assert "rtp conform: cannot check out" in capsys.readouterr().out
     assert not (folder / "captures").exists()
+
+
+def test_capture_and_run_exit_1_where_the_sandbox_cannot_contain_the_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+
+    def refuse(_script: Path, _request: str) -> Answer:
+        raise OSError("the sandbox cannot contain the child: unshare failed")
+
+    monkeypatch.setattr(cli, "sandbox", refuse)
+    assert cli.capture("rtp:grpo", "t.py::f", {}, "binary64", []) == 1
+    want = "the sandbox cannot contain the child: unshare failed\n"
+    assert capsys.readouterr().out == f"rtp capture: {want}"
+    assert cli.conform("rtp:grpo", "t.py::f", {}, "binary64", [], True) == 1
+    assert capsys.readouterr().out == f"rtp conform: {want}"
+    assert not (folder / "captures").exists()  # no rejection, no record: nothing ran
 
 
 def test_conform_passes_the_lowering_and_the_format_to_the_capture(

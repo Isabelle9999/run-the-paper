@@ -40,9 +40,11 @@ is left to conformance, which reads the graph. Cards come next.
 
 Conformance judges an implementation against a spec. A target is a file of
 this repository, `<file.py>::<function>`, or a repository at a full commit,
-`<path-or-url>@<commit>::<module>:<function>`; capturing or running code you
-do not trust belongs inside a container or a virtual machine, since the
-sandbox stops only Python-level network and process use:
+`<path-or-url>@<commit>::<module>:<function>`. The target runs in Linux
+namespaces with every mount read-only but its own temporary folder, no
+network, and its result on a pipe of its own; where the kernel cannot make
+them, nothing runs and the command exits 1. A verdict is about the code as
+it ran; code written to deceive its own capture is outside what it claims:
 
 ```powershell
 uv sync --group capture                         # torch

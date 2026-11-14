@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from fractions import Fraction
 from importlib import metadata
 from pathlib import Path
@@ -240,44 +241,86 @@ def gate(ids: list[str]) -> int:
     return 1 if found else 0
 
 
-def sandbox(script: Path, request: str, timeout: float = TIMEOUT) -> tuple[int | None, str, str]:
-    """Run a child script isolated: its exit code, standard output and standard error.
+UNSHARE = [
+    "--user",
+    "--map-root-user",
+    "--mount",
+    "--net",
+    "--pid",
+    "--fork",
+    "--kill-child",
+    "--mount-proc",  # the new pid namespace's proc alone
+]
+JAIL = """\
+import ctypes, os, runpy, sys
+c = ctypes.CDLL(None, use_errno=True)
+c.syscall.argtypes = [ctypes.c_long] * 2 + [ctypes.c_char_p, ctypes.c_long] * 2
+c.mount.argtypes = [ctypes.c_char_p] * 3 + [ctypes.c_ulong, ctypes.c_char_p]
+here, ro = os.getcwd(), (1).to_bytes(8, sys.byteorder) + bytes(24)  # mount_attr, rdonly set
+if c.syscall(442, -100, b"/", 0x8000, ro, 32) or c.mount(  # mount_setattr, recursive
+    b"tmpfs", here.encode(), b"tmpfs", 6, b"mode=700"  # nosuid, nodev
+):
+    raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()))
+os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNS)  # a new owner, the mounts locked
+os.chdir(here)
+sys.argv = sys.argv[1:]
+os.write(int(sys.argv[1]), b"contained\\n")
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
 
-    `python -I` in a fresh empty folder, with an empty environment and the request on standard
-    input. The kernel contains it: `unshare` starts it in new user, network and process
-    namespaces, so it and every process it starts have no network but a loopback that is down, and
-    all of them die with `unshare`, which is killed at the timeout, the exit code then None. Where
-    no such namespaces can be made, on a platform other than Linux or without `unshare`, nothing
-    runs and the exit code is None.
+
+def sandbox(script: Path, request: str, timeout: float = TIMEOUT) -> tuple[int | None, str, str]:
+    """Run a child script contained: its exit code, its result and its log.
+
+    `python -I` with the request on standard input and the write end of a pipe as its one extra
+    descriptor, whose number is its argument: the result is what it writes there, and standard
+    output and standard error are its log, never read as a result. `unshare` starts it in new
+    user, mount, network and process namespaces with a proc of its own; there, before the script
+    runs, every mount is made read-only, a fresh empty file system is mounted on its folder, the
+    one writable path, its home and its temporary folder, and a user namespace nested in the
+    first locks the mounts read-only. It and every process it starts have no network but a
+    loopback that is down, and all of them die with `unshare`, which is killed at the timeout,
+    the exit code then None. Where the namespaces or the mounts cannot be made, on a platform
+    other than Linux, without `unshare`, or where the kernel refuses them, the script does not
+    run and `OSError` says why.
     """
     jail = shutil.which("unshare") if sys.platform == "linux" else None
     if jail is None:
-        return (
-            None,
-            "",
-            f"the sandbox needs Linux namespaces and unshare, which {sys.platform} lacks",
-        )
-    cmd = [jail, "--user", "--map-root-user", "--net", "--pid", "--fork", "--kill-child"]
-    with (
-        tempfile.TemporaryDirectory() as tmp,
-        subprocess.Popen(
-            [*cmd, sys.executable, "-I", str(script)],
-            cwd=tmp,
-            env={},
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-        ) as p,
-    ):
+        raise OSError(f"the sandbox needs Linux namespaces and unshare, which {sys.platform} lacks")
+    r, w = os.pipe()
+    got: list[bytes] = []
+    with os.fdopen(r, "rb") as res, tempfile.TemporaryDirectory() as tmp:
         try:
-            out, err = p.communicate(request, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            p.kill()  # the namespace goes with it
-            p.communicate()
-            return None, "", f"no result within {timeout} s"
-    return p.returncode, out, err
+            p = subprocess.Popen(
+                [jail, *UNSHARE, sys.executable, "-I", "-c", JAIL, str(script), str(w)],
+                cwd=tmp,
+                env={"HOME": tmp, "TMPDIR": tmp},
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                pass_fds=(w,),
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+        finally:
+            os.close(w)  # the child's alone
+        reader = threading.Thread(target=lambda: got.append(res.read()))
+        reader.start()
+        with p:
+            try:
+                log, _ = p.communicate(request, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                p.kill()  # the namespace goes with it
+                p.communicate()
+                log = None
+        reader.join()
+    if log is None:
+        return None, "", f"no result within {timeout} s"
+    head, _, result = got[0].decode("utf-8", "replace").partition("\n")
+    if head != "contained":
+        raise OSError(f"the sandbox cannot contain the child: {log.strip()[-500:]}")
+    return p.returncode, result, log
 
 
 def named[M: contract.Base](p: Path, model: type[M]) -> M:
@@ -354,7 +397,8 @@ def captured(
     from a temporary clone at its commit for a repository target; a refused operator, a target
     that does not load or export, and a child that does not finish are the capture's rejection.
     An unknown id or port exits 2; torch missing, a spec without a suite, a failed clone or
-    adapter, or a child result that does not read exits 1.
+    adapter, a sandbox that cannot contain the child, or a child result that does not read
+    exits 1.
     """
     b = bound("rtp capture", id, text, ports)
     if isinstance(b, int):
@@ -385,7 +429,11 @@ def captured(
             "lower": lowered,
             "adapter": str(Path(tmp) / "adapter.py"),
         }
-        done, out, err = sandbox(Path(child.__file__), json.dumps(request))
+        try:
+            done, out, err = sandbox(Path(child.__file__), json.dumps(request))
+        except OSError as x:
+            print(f"rtp capture: {x}")
+            return 1
     try:
         if done == 0:
             result = graph.lower(json.loads(out), fmt, lowered)
@@ -429,7 +477,8 @@ def ran(id: str, text: str, ports: dict[str, str], fmt: str) -> tuple[Path, reco
 
     The target is called in the sandbox, from a temporary clone at its commit for a repository
     target; a target that does not load and a child that does not finish are the run's reason.
-    Exits as `bound` does, and 1 on a failed clone or a child result that does not read.
+    Exits as `bound` does, and 1 on a failed clone, a sandbox that cannot contain the child, or a
+    child result that does not read.
     """
     b = bound("rtp conform", id, text, ports)
     if isinstance(b, int):
@@ -449,7 +498,11 @@ def ran(id: str, text: str, ports: dict[str, str], fmt: str) -> tuple[Path, reco
                 {n: x.model_dump(mode="json") for n, x in c.inputs.items()} for c in suite.cases
             ],
         }
-        done, out, err = sandbox(Path(runner.__file__), json.dumps(request))
+        try:
+            done, out, err = sandbox(Path(runner.__file__), json.dumps(request))
+        except OSError as x:
+            print(f"rtp conform: {x}")
+            return 1
     try:
         if done == 0:
             raw = json.loads(out)

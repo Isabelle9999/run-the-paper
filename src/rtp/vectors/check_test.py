@@ -118,14 +118,37 @@ def test_a_case_with_no_expected_output_is_counted_unjudged(
         seen.append(logp)
         return total(logp)
 
-    r = check.run(written(tmp_path, suite([blank, row(["1/3"], "1/3", "1/3")])), fed)
+    one = {"grid": "g", "singular": ["one token"], "seed": 1}
+    r = check.run(written(tmp_path, suite([row(["1/3"], "1/3", "1/3"), blank], generator=one)), fed)
     assert r.code == 0
     assert [(j.status, j.reason, j.width) for j in r.cases] == [
-        ("unjudged", None, Fraction(0)),
         ("inside", None, Fraction(0)),
+        ("unjudged", None, Fraction(0)),
     ]
     assert seen == [[Fraction(1, 3)]]  # the unjudged case feeds nothing
     assert "judged 1 unjudged 1 outside 0" in capsys.readouterr().out
+
+
+def test_a_case_left_without_its_output_is_unjudged_and_fails_the_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    blank: dict[str, object] = {
+        "inputs": {"logp": {"shape": [1], "data": ["1/2"]}},
+        "outputs": {},
+    }
+    one = {"grid": "g", "singular": ["one token"], "seed": 1}
+    p = written(tmp_path, suite([row(["1/3"], "1/3", "1/3"), blank, blank], generator=one))
+    r = check.run(p, total)
+    assert r.code == 1
+    assert [(j.case, j.singular, j.status) for j in r.cases] == [
+        (0, None, "inside"),
+        (1, None, "unjudged"),
+        (2, "one token", "unjudged"),
+    ]
+    assert capsys.readouterr().out == (  # the singular case prints nothing, the summary last
+        "case 1 has no expected output\n"
+        f"{p.name} lengthNorm=token certified judged 1 unjudged 2 outside 0 width 0\n"
+    )
 
 
 def test_the_float_formats_feed_floats_and_compare_them_exactly(tmp_path: Path) -> None:
@@ -245,6 +268,7 @@ def test_the_summary_line_reports_the_level_and_the_maximal_width(
         cases,
         engine="lean_interval",
         assignment={"rtp:grpo:v:lengthNorm": "token", "rtp:grpo:v:clip": "none"},
+        generator={"grid": "g", "singular": ["one token"], "seed": 1},
     )
     p = written(tmp_path, doc)
     assert check.run(p, total).code == 0

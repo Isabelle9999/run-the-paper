@@ -1,5 +1,6 @@
 """Command-line entry: `uv run rtp <command>`."""
 
+import contextlib
 import json
 import os
 import shutil
@@ -163,9 +164,10 @@ def vectors(ids: list[str]) -> int:
     """Write the named specs' vector suites, or every spec's, to `artifacts/<name>/`.
 
     The executable prints one suite per line, the default assignment first; each is written as
-    `vectors.<hash>.json`, the spec's earlier suites are removed, `latest.json` names the spec and
-    the default assignment's suite, and every suite prints its assignment, engine, number of cases
-    and widest enclosure. Unknown ids exit 2, a failed build or run 1.
+    `vectors.<hash>.json`, the spec's earlier suites are removed but those a stored verdict of the
+    spec names as its tolerance, a variant's suite that `rtp conform` wrote, `latest.json` names
+    the spec and the default assignment's suite, and every suite prints its assignment, engine,
+    number of cases and widest enclosure. Unknown ids exit 2, a failed build or run 1.
     """
     entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
     unknown = sorted(set(ids) - {e.id for e in entries})
@@ -193,8 +195,15 @@ def vectors(ids: list[str]) -> int:
             return 1
         folder = ROOT / "artifacts" / e.id.removeprefix("rtp:")
         folder.mkdir(parents=True, exist_ok=True)
+        named = set()  # the suites the spec's stored verdicts are judged by
+        for p in folder.glob(f"{bundle.STORE}/verdict.*.json"):
+            with contextlib.suppress(ValueError, TypeError):
+                w = migrate.load(p, contract.Verdict)
+                if w.specHash == suites[0].specHash and w.tolerance is not None:
+                    named.add(f"vectors.{w.tolerance.id}.json")
         for old in folder.glob("vectors.*.json"):
-            old.unlink()
+            if old.name not in named:
+                old.unlink()
         names = []
         for v in suites:
             names.append(f"vectors.{hash.hash_of(v)}.json")

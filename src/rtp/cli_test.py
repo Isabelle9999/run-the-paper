@@ -214,6 +214,25 @@ def test_vectors_replaces_the_suites_of_an_earlier_run(
     ]
 
 
+def test_vectors_keeps_the_suite_a_stored_verdict_of_the_spec_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """a variant's suite, which rtp conform wrote, stays; one only another spec's verdict names
+    goes"""
+    out = project(tmp_path, monkeypatch, entry())
+    (out / "grpo" / store.STORE).mkdir(parents=True)
+    for name, h in (("kept", H), ("gone", "1" * 64)):
+        (out / "grpo" / f"vectors.{name}.json").write_text("a variant's suite\n", encoding="utf-8")
+        v = verdict(specHash=h, tolerance={"source": "enclosure", "id": name})
+        (out / "grpo" / store.STORE / f"verdict.{name}.json").write_text(json.dumps(v))
+    (out / "grpo" / store.STORE / "verdict.bad.json").write_text("not json\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "lake", lake([], exe=(0, printed(("0", "1/2")), "")))
+    assert cli.vectors([]) == 0
+    assert sorted(p.name for p in (out / "grpo").glob("vectors.*.json")) == sorted(
+        [written(printed(("0", "1/2")))[0][0], "vectors.kept.json"]
+    )
+
+
 def test_exporting_a_spec_removes_the_suites_of_its_earlier_artifact(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

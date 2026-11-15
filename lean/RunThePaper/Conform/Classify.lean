@@ -54,11 +54,14 @@ enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in th
 
 A run record, what a target gave on every case of the suite, is judged in black mode by the same
 rules with each recorded value, a point, in place of the graph's output enclosures: `unsupported`
-when the target did not load, its ports are not the spec's inputs or it gives another number of
-outputs than the suite has cases; `consistent` when every point lies in the suite's enclosure;
-`unsupported` when it lies in the spec evaluated at the IEEE carrier of the record's format; then
-`variant` over the assignments, and `structural` with no localization, there being no graph to
-localize in. A case with no finite value separates when the suite judges it.
+when the target did not load, its ports are not the spec's inputs, it gives another number of
+outputs than the suite has cases or it raised on a case the suite judges; `consistent` when every
+point lies in the suite's enclosure; `unsupported` when it lies in the spec evaluated at the IEEE
+carrier of the record's format; then `variant` over the assignments, and `structural` with no
+localization, there being no graph to localize in. A black `structural` rests on the suite's
+enclosure alone, its tolerance: a point outside it and outside the spec's IEEE evaluation at the
+format, which says the values differ, not that the structure does. A case with no finite value
+separates when the suite judges it.
 -/
 
 open Lean NN.IR RunThePaper.Vectors RunThePaper.Artifact
@@ -436,6 +439,8 @@ structure Run where
   ports : List (String × String)
   /-- one output per case of the suite, none where no finite value came back -/
   outputs : List (Option (Dense ℚ))
+  /-- per case, why the call raised, none where it returned -/
+  raised : List (Option String)
   /-- why the target gave nothing -/
   reason : Option String
 
@@ -449,13 +454,15 @@ def Run.read (j : Json) : Except String Run := do
       let data ← (← v.getObjValAs? (Array String) "data").mapM fun d =>
         (rat? d).elim (throw s!"{d} is not a rational") pure
       return some ⟨← v.getObjValAs? (List Nat) "shape", data⟩
-  let outputs ← match j.getObjValD "outputs" with
-    | .null => pure []
-    | os => do (← os.getArr?).toList.mapM value
-  let reason ← match j.getObjValD "reason" with
+  let raised (o : Json) : Except String (Option String) := match o.getObjValD "reason" with
     | .null => pure none
     | r => some <$> r.getStr?
-  return { format, outputs, reason
+  let os ← match j.getObjValD "outputs" with
+    | .null => pure []
+    | os => do pure (← os.getArr?).toList
+  return { format, reason := ← raised j
+           outputs := ← os.mapM value
+           raised := ← os.mapM raised
            specHash := ← j.getObjValAs? String "specHash"
            vectorsHash := ← j.getObjValAs? String "vectorsHash"
            target := ← j.getObjVal? "target"
@@ -477,9 +484,11 @@ def judgeRun (j : Judge) (r : Run) (h : String) : Except String (List Json) := d
   bind j "run" r.ports
   unless r.outputs.length == j.base.cases.length do
     throw s!"the run records {r.outputs.length} outputs for the suite's {j.base.cases.length} cases"
+  for ((c, why), k) in (j.base.cases.zip r.raised).zipIdx do
+    if let (some _, some w) := (c.out, why) then throw s!"the target raised on case {k + 1}: {w}"
   bounded j
   let found ← compare j r.format (r.outputs.map point) 0
-  if found.isEmpty then return [black j r h "structural" proved]
+  if found.isEmpty then return [black j r h "structural" (tol "enclosure" j.vectorsHash)]
   return found.map fun (o, fs) => black j r h o fs
 
 /-- the black verdicts of a run of digest `h`: one per line, an unsupported one naming its reason -/

@@ -269,7 +269,8 @@ def verdict(
         }
     bound = spec["properties"][0]["lean"] if outcome == "numerical" else conformance.PROVED
     proved = {"source": "proved_bound", "id": bound}  # a numerical one the spec's first, proved
-    tolerance = {"source": "enclosure", "id": of_suite[0]} if outcome == "consistent" else proved
+    enclosed = outcome == "consistent" or (mode, outcome) == ("black", "structural")
+    tolerance = {"source": "enclosure", "id": of_suite[0]} if enclosed else proved
     assigned = None
     if outcome == "variant":  # every variant pinned, one of them off its default
         first = vs[0]

@@ -18,8 +18,8 @@ has no exact suite rather than a widened one that claims to be exact.
 
 The *enclosed* engine carries a pair of rational bounds or nothing. It
 encloses `exp` and `log` by their series at degree 24 and `sqrt` on a dyadic
-grid of step `2^-32`, and it widens each final bound outward onto that same
-grid, at least one full step beyond the bound it computed.
+grid of step `2^-64`, and it widens each final bound outward onto a dyadic
+grid of step `2^-32`, at least one full step beyond the bound it computed.
 
 ## Rules
 
@@ -35,20 +35,24 @@ grid, at least one full step beyond the bound it computed.
   margin on both sides. A point enclosure is
   therefore at least two steps wide, and every number is a multiple of
   `2^-32`, so a suite's numbers are short whatever the series produced. The
-  widest enclosure the GRPO vectors reach at the paper's reading is five
-  steps, about `1.2e-9`.
+  widest enclosure the GRPO vectors reach, at the paper's reading and at
+  every other assignment, is three steps, about `7.0e-10`.
 - The degree never sets the width. After the argument reduction the series
   uses, the exponential's remainder at degree 24 is below `1e-25` even after
   the squarings that restore the scale, so the grid step dominates the
   series.
 - The width is not a property of the grid alone: an enclosure wider than a
   point grows through the operations after it. A square root of a rational
-  that is not a square is enclosed to about one step, and where the objective
+  that is not a square is enclosed to about `2^-64`, and where the objective
   divides by it and multiplies by an exponential its width is multiplied too.
   With `stdSample = true` the extreme-ratio case divides by `sqrt(9/2)` and
-  multiplies by about `e^10`, and its width is 1839 steps, about `4.3e-7`; at
-  the paper's reading the same square root is of `9/4`, which the grid holds
-  exactly.
+  multiplies by about `e^10`; on the finer square-root grid that stays inside
+  the three steps of the final grid, where a square root taken on the final
+  grid itself left 1839 steps, about `4.3e-7`. At the paper's reading the
+  same square root is of `9/4`, which either grid holds exactly. With the
+  square root on the final grid, the reference's capture and the lowered
+  `log_softmax` capture were enclosed wider than the suite at binary64 and
+  judged `unsupported`; on the finer grid both are `consistent`.
 - The values are not of order one to ten. The largest bound the GRPO vectors
   write is about `5947` at the paper's reading and `11894` over the default
   assignment and each single-variant deviation (the one without length
@@ -87,8 +91,10 @@ grid, at least one full step beyond the bound it computed.
   engines; the `engine` field alone separates `lean_exact` from
   `lean_interval`, and the level follows from it.
 - Raising the precision narrows every width and lengthens every number; it is
-  one constant in `lean/RunThePaper/Vectors/Enclosed.lean`, and the pinned
-  check of one GRPO case fails until the new bounds are recorded.
+  two constants in `lean/RunThePaper/Vectors/Enclosed.lean`, `prec` for the
+  final grid and `sqrtPrec` for the square root, and the pinned checks of one
+  GRPO case and of the widest enclosure fail until the new bounds are
+  recorded.
 - An implementation whose rounding error exceeds a width is reported
   `unsupported`, not `consistent`, until a theorem bounds its execution
   against the spec. That is the intended trade: a verdict over a

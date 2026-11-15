@@ -568,22 +568,27 @@ def inputs(data: bytes) -> str | None:
         return None
 
 
-def recaptured(id: str, cap: graph.Capture) -> str:
-    """what a fresh `rtp capture` of a committed capture's target prints, torch synced for it"""
+def recaptured(id: str, cap: graph.Capture | record.Run) -> str:
+    """what a fresh `rtp capture` of a committed capture's target prints, or a fresh black
+    `rtp conform` of a committed run record's, torch synced for it"""
     t = cap.target
     ports = ",".join(f"{p}={a}" for p, a in cap.ports.items())
-    lower = [a for x in cap.lowered for a in ("--lower", x)]
     target = f"{t.repository}::{t.entry}"
-    cmd = ["uv", "run", "--locked", "--group", "capture", "rtp", "capture", id, target]
-    return run([*cmd, "--ports", ports, "--format", cap.format, *lower])[1]
+    if isinstance(cap, record.Run):
+        verb, more = "conform", ["--black"]
+    else:
+        verb, more = "capture", [a for x in cap.lowered for a in ("--lower", x)]
+    cmd = ["uv", "run", "--locked", "--group", "capture", "rtp", verb, id, target]
+    return run([*cmd, "--ports", ports, "--format", cap.format, *more])[1]
 
 
 def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path]]:
     """Every committed capture and run record judged again, after a fresh export and suite run.
 
-    A capture of a file of this repository is first captured again (`recaptured`), which must
-    write that capture byte for byte. Each record is put back in place and `rtp_conform` judges it
-    as `rtp conform` did: the verdicts it prints are exactly the committed verdicts whose inputs
+    A capture or a run record of a file of this repository is first made again (`recaptured`),
+    which must write that record byte for byte. Each record is put back in place and
+    `rtp_conform` judges it as `rtp conform` did: the verdicts it prints are exactly the committed
+    verdicts whose inputs
     hash names the record, byte for byte, and a record no committed verdict names is a finding.
     The suite of each variant it prints is the one `rtp_vectors` writes for its assignment. A file
     of `captures/` that reads as neither a capture nor a run record is no record. Gives what is
@@ -622,10 +627,11 @@ def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path
         if e is None:
             bad.append(f"{rel}: specs.json lists no spec of {folder.name}")
             continue
-        if isinstance(doc, graph.Capture) and doc.target.commit.startswith("sha256:"):
+        if doc.target.commit.startswith("sha256:"):
             again = recaptured(e.id, doc)
+            what = "run" if isinstance(doc, record.Run) else "capture"
             if f"wrote {rel}" not in again.splitlines():
-                bad.append(f"{rel}: a fresh capture of its target does not write it\n{again}")
+                bad.append(f"{rel}: a fresh {what} of its target does not write it\n{again}")
         p.write_bytes(before[p])
         out = cli.judged(e.id, e.module, p)
         if isinstance(out, str):

@@ -23,16 +23,18 @@ showing no separation, and consistent at binary64; the objective plus one plus `
 `e = exp 100`, wide at both carriers, unsupported as too wide; plus one plus `s - s` of a sum of
 `2 ^ 100`, exact over the reals and apart from the suite, structural at the group mean's clause
 and the node that adds the one; the objective as `o + (((0 * o + b) + 1) - b) - 1`, `b = 2 ^ 60`,
-exact over the reals and one off in every execution, and as `o + (o - o)`, never consistent or
-structural, its IEEE enclosure wider than the suite's, unsupported for the same want; and unsupported, naming the reason, for a
+exact over the reals and one off in every execution, and as `o + 2 ^ 32 * (o - o)`, never
+consistent or structural, its enclosure wider than the suite's, unsupported for the same want,
+where `o + (o - o)`, three times as wide, still fits; and unsupported, naming the reason, for a
 rejection, a port the capture lacks and a kind the evaluator does not evaluate. A check graph
 records its wire kind as its operator.
 
 Run records of the same cases are judged in black mode: the suite's own midpoints are consistent; the upper bound of the paper's reading at
 the binary32 carrier, judged at binary32, unsupported for want of a proved bound; the midpoints of Dr. GRPO's suite a variant,
 once per reading of the standard deviation; the midpoints shifted by one, and the midpoints with
-the first case not finite, structural with no localization; and a target that did not load
-unsupported, naming the reason.
+the first case not finite, structural with no localization and the suite's enclosure its
+tolerance; and a target that did not load, or that raised on every case, unsupported, naming the
+reason.
 -/
 
 open Lean RunThePaper RunThePaper.Vectors RunThePaper.Conform
@@ -238,12 +240,21 @@ def floatOffByOne : List Spec :=
 #eval IO.println (lines (capture "binary32" floatOffByOne))
 
 /-- the GRPO objective `o` as `o + (o - o)`: the objective, its enclosure over the reals three
-times as wide -/
+times as wide and still within the suite's -/
 def selfSub : List Spec := grpoNodes [0, 1] "6/5" ++ [op "sub" [42, 42] [], op "add" [42, 43] []]
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"consistent","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"suite","source":"enclosure"},"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary64" selfSub))
+
+/-- the GRPO objective `o` as `o + 2 ^ 32 * (o - o)`: the objective, its enclosure over the reals
+wider than the suite's -/
+def wideSub : List Spec := grpoNodes [0, 1] "6/5" ++
+  [op "sub" [42, 42] [], cst "4294967296", op "mul_elem" [44, 43] [], op "add" [42, 45] []]
 
 /-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary64","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
-#eval IO.println (lines (capture "binary64" selfSub))
+#eval IO.println (lines (capture "binary64" wideSub))
 
 /-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the capture rejects aten.gather.default at grpo.py:3: NotImplementedError: unsupported PyTorch op: aten.gather.default","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
@@ -314,12 +325,12 @@ info: {"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:
 #eval IO.println (blackLines (runOf "binary64"
   (outputsAt [("lengthNorm", "false"), ("stdNorm", "false"), ("kl", "none")] mid)))
 
-/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"suite","source":"enclosure"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (blackLines (runOf "binary64"
   (outputsAt [] fun d => ⟨d.shape, (mid d).data.map (· + 1)⟩)))
 
-/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"suite","source":"enclosure"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (blackLines (runOf "binary64" ((outputsAt [] mid).set 0 none)))
 
@@ -327,3 +338,9 @@ info: {"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:
 #guard_msgs in
 #eval IO.println (blackLines ((runOf "binary64" []).mergeObj (Json.mkObj [("outputs", .null),
   ("reason", toJson "ModuleNotFoundError: No module named 'grpo'")])))
+
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"unsupported","reason":"the target raised on case 1: PermissionError: write refused","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (blackLines ((runOf "binary64" []).mergeObj (Json.mkObj [("outputs",
+  toJson ((outputsAt [] mid).map fun _ =>
+    Json.mkObj [("reason", toJson "PermissionError: write refused")]))])))

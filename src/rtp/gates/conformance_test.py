@@ -120,7 +120,6 @@ def numerical(d: dict[str, Any], f: Path) -> None:
 
 
 RELABEL: dict[tuple[str, str], tuple[str, Change]] = {  # what rtp_conform does not print
-    ("white", "consistent"): ("structural", consistent),
     ("white", "numerical"): ("structural", numerical),
     ("black", "numerical"): ("consistent", numerical),
 }
@@ -159,6 +158,17 @@ def nowhere(d: dict[str, Any], _f: Path) -> None:
 
 def as_run(d: dict[str, Any], f: Path) -> None:
     d.update(inputsHash=record(f, "capture"))
+
+
+def raising(d: dict[str, Any], f: Path) -> None:
+    """the verdict's run, its target raising on the first case its suite judges"""
+    doc = doc_of(f / bundle.CAPTURES / f"run.{d['inputsHash']}.json")
+    cases = doc_of(f / f"vectors.{doc['vectorsHash']}.json")["cases"]
+    k = next(k for k, c in enumerate(cases) if c["outputs"])
+    doc["outputs"][k] = {"reason": "PermissionError: write refused"}
+    h = hash.sha256(hash.canonical(doc))
+    (f / bundle.CAPTURES / f"run.{h}.json").write_text(hash.canonical(doc) + "\n", encoding="utf-8")
+    d.update(inputsHash=h)
 
 
 def one_pinned(d: dict[str, Any], _f: Path) -> None:
@@ -211,6 +221,7 @@ TAMPERS: list[tuple[str, str, str, str, Change]] = [
         lambda d, _f: d.pop("reason"),
     ),
     ("conformance/outcome", "unsupported", "black", "with a tolerance", enclosure),
+    ("conformance/outcome", "structural", "black", "on a run that raised on a case", raising),
     ("conformance/assignment", "variant", "white", "pinning one variant only", one_pinned),
     ("conformance/assignment", "variant", "black", "at the default assignment", at_default),
     (
@@ -287,6 +298,7 @@ TAMPERS: list[tuple[str, str, str, str, Change]] = [
         "with a tolerance naming another suite",
         other_suite,
     ),
+    ("conformance/tolerance", "structural", "black", "naming the graph's bound", graph_bound),
 ]
 
 
@@ -491,6 +503,18 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
             beside(lambda d, _f: d.update(captureHash=HEX)),
             "says variant of the same inputsHash",
         ),
+        (
+            "black",
+            "structural",
+            graph_bound,
+            "a black structural verdict's tolerance is proved_bound, not enclosure",
+        ),
+        (
+            "black",
+            "consistent",
+            raising,
+            "a consistent verdict on a run whose target raised on case 1",
+        ),
     ],
     ids=[
         "a capture hash that is not the inputs hash",
@@ -508,6 +532,8 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
         "a variant enclosure no committed suite has",
         "two outcomes of one run",
         "a variant of one capture at its assignment, under another capture hash",
+        "a black structural bound about a graph no run evaluates",
+        "a judged black verdict on a run that raised",
     ],
 )
 def test_a_rule_the_tamper_table_does_not_reach_raises_its_finding(
@@ -558,26 +584,60 @@ GRPO = ROOT / "artifacts" / "grpo"
 TARGETS = ROOT / "benchmark" / "targets" / "grpo"
 
 
-def runs(file: str, entry: str) -> list[tuple[contract.Verdict, dict[str, Any]]]:
-    """The committed verdicts of a benchmark target by its entry, each with the capture it judged,
-    every one of the target's current text."""
+def runs(
+    file: str, entry: str, mode: str = "white"
+) -> list[tuple[contract.Verdict, dict[str, Any]]]:
+    """The committed verdicts of a benchmark target by its entry in a mode, each with the capture
+    or the run record it judged, every one of the target's current text."""
     text = (TARGETS / file).read_bytes().decode("utf-8")
     out = []
     for p in sorted((GRPO / store.STORE).glob("verdict.*.json")):
         v = contract.Verdict.model_validate(doc_of(p))
-        if v.target.repository == f"benchmark/targets/grpo/{file}" and v.target.entry == entry:
+        at = (v.target.repository, v.target.entry, v.mode)
+        if at == (f"benchmark/targets/grpo/{file}", entry, mode):
             assert v.target.commit == f"sha256:{hash.sha256(text)}"
-            out.append((v, doc_of(GRPO / bundle.CAPTURES / f"capture.{v.inputsHash}.json")))
+            name = f"{conformance.RECORD[v.mode]}.{v.inputsHash}.json"
+            out.append((v, doc_of(GRPO / bundle.CAPTURES / name)))
     return out
 
 
-def test_the_reference_is_unsupported_for_want_of_a_bound_on_its_execution() -> None:
-    """Its binary64 execution is enclosed wider than the suite on some case, so not consistent,
-    and no theorem bounds its distance from the spec at binary64, so not numerical."""
+def test_the_reference_is_consistent_within_the_suite_s_enclosure() -> None:
+    """Its graph fits the suite's enclosures over the reals and in every binary64 execution."""
     ((v, _),) = runs("reference.py", "grpo_loss")
-    assert (v.mode, v.outcome) == ("white", "unsupported")
-    assert v.reason == "no proved bound for the IEEE execution at binary64"
-    assert v.tolerance is None
+    assert (v.mode, v.outcome) == ("white", "consistent")
+    assert v.tolerance == contract.Tolerance(source="enclosure", id=v.vectorsHash or "")
+
+
+def test_the_black_runs_are_committed_and_judged_by_the_suite_s_enclosure() -> None:
+    """The reference consistent in binary64 and unsupported for want of a bound in binary32, the
+    first mutant structural, Dr. GRPO a variant; a black structural verdict names the suite."""
+    found = {r["format"]: v for v, r in runs("reference.py", "grpo_loss", "black")}
+    assert found["binary64"].outcome == "consistent"
+    assert found["binary32"].outcome == "unsupported"
+    assert found["binary32"].reason == "no proved bound for the IEEE execution at binary32"
+    ((v, _),) = runs("mutants.py", "c1", "black")
+    assert v.outcome == "structural"
+    assert v.localization is None
+    assert v.tolerance == contract.Tolerance(source="enclosure", id=v.vectorsHash or "")
+    assert {v.outcome for v, _ in runs("drgrpo.py", "grpo_loss", "black")} == {"variant"}
+
+
+def test_a_raise_on_a_case_the_suite_does_not_judge_is_no_finding(tmp_path: Path) -> None:
+    folder = tree(tmp_path)
+    p = pick(folder, "black", "structural")
+    d = doc_of(p)
+    run = folder / bundle.CAPTURES / f"run.{d['inputsHash']}.json"
+    doc = doc_of(run)
+    cases = doc_of(folder / f"vectors.{doc['vectorsHash']}.json")["cases"]
+    k = next(k for k, c in enumerate(cases) if not c["outputs"])
+    doc["outputs"][k] = {"reason": "PermissionError: write refused"}
+    h = hash.sha256(hash.canonical(doc))
+    (folder / bundle.CAPTURES / f"run.{h}.json").write_text(
+        hash.canonical(doc) + "\n", encoding="utf-8"
+    )
+    p.unlink()
+    write(folder, dict(d, inputsHash=h))
+    assert gated(tmp_path) == []
 
 
 MUTATED = {  # the operator and line of the mutated computation
@@ -617,13 +677,12 @@ def test_the_dr_grpo_target_is_a_variant_without_length_or_std_normalization() -
     assert sorted(a["stdSample"] for a in pinned) == ["false", "true"]  # no std to read
 
 
-def test_log_softmax_is_unsupported_by_name_and_for_want_of_a_bound_once_lowered() -> None:
+def test_log_softmax_is_unsupported_by_name_and_consistent_once_lowered() -> None:
     found = {tuple(c["lowered"]): v for v, c in runs("log_softmax.py", "grpo_loss")}
     assert sorted(found) == [(), ("log_softmax",)]
     assert found[()].outcome == "unsupported"
     assert "aten.log_softmax.int" in (found[()].reason or "")
-    assert found["log_softmax",].outcome == "unsupported"
-    assert found["log_softmax",].reason == "no proved bound for the IEEE execution at binary64"
+    assert found["log_softmax",].outcome == "consistent"
 
 
 def test_every_committed_verdict_names_a_committed_capture() -> None:

@@ -21,6 +21,7 @@ from rtp import check, cli, hash
 from rtp.capture import graph
 from rtp.contract import Vectors, Verdict
 from rtp.gates import provenance, store
+from rtp.run import record
 
 
 def test_run_returns_code_and_output() -> None:
@@ -1154,6 +1155,10 @@ def fixtures(h: str) -> list[Path]:
     ]
 
 
+def kind(doc: graph.Capture | record.Run) -> str:
+    return "run" if isinstance(doc, record.Run) else "capture"
+
+
 def records(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, list[Path]]:
     """A committed export with the fixtures' judged capture and run record under `captures/`, a
     stub of `rtp_conform` that prints the first fixture verdict of each, its path put back, and
@@ -1183,10 +1188,10 @@ def records(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, list
 
     monkeypatch.setattr(cli, "judged", judged)
     monkeypatch.setattr(cli, "assigned", assigned)  # the suite the variant names
-    monkeypatch.setattr(  # a fresh capture of a file target writes the committed one
+    monkeypatch.setattr(  # a fresh capture or run of a file target writes the committed one
         check,
         "recaptured",
-        lambda _i, c: f"wrote artifacts/a/captures/capture.{hash.hash_of(c)}.json\n",
+        lambda _i, c: f"wrote artifacts/a/captures/{kind(c)}.{hash.hash_of(c)}.json\n",
     )
     return art, sorted(held)
 
@@ -1245,9 +1250,32 @@ def test_export_current_captures_a_file_target_again(
     torchless = "rtp capture: torch is not installed; run uv sync --group capture\n"
     monkeypatch.setattr(check, "recaptured", lambda _i, _c: torchless)
     assert check.export_current() is False
-    (cap,) = [p for p in held if p.name.startswith("capture.")]
-    said = f"artifacts/a/captures/{cap.name}: a fresh capture of its target does not write it\n"
-    assert said + torchless in capsys.readouterr().out
+    out = capsys.readouterr().out
+    for p in held:  # a capture and a run record
+        what = p.name.split(".")[0]
+        said = f"artifacts/a/captures/{p.name}: a fresh {what} of its target does not write it\n"
+        assert said + torchless in out
+
+
+def test_export_current_makes_no_record_of_a_repository_target_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    art, held = records(monkeypatch, tmp_path)
+    cap = graph.Capture.model_validate_json(held[0].read_text(encoding="utf-8"))
+    cap = cap.model_copy(update={"target": cap.target.model_copy(update={"commit": "0" * 40})})
+    p = art / "captures" / f"capture.{hash.hash_of(cap)}.json"
+    p.write_text(hash.canonical(cap.model_dump(mode="json")) + "\n", encoding="utf-8")
+    made: list[object] = []
+
+    def again(_i: str, c: object) -> str:
+        made.append(c)
+        return ""
+
+    monkeypatch.setattr(check, "recaptured", again)
+    monkeypatch.setattr(cli, "judged", lambda _i, _m, _p: [])
+    bad, _ = check.conformed(tmp_path / "artifacts", {p: p.read_bytes()})
+    assert made == []  # not made again
+    assert bad == [f"artifacts/a/captures/{p.name}: no committed verdict names it"]
 
 
 def test_recaptured_runs_rtp_capture_with_torch(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1268,6 +1296,25 @@ def test_recaptured_runs_rtp_capture_with_torch(monkeypatch: pytest.MonkeyPatch)
     target = f"{cap.target.repository}::{cap.target.entry}"
     uv = ["uv", "run", "--locked", "--group", "capture", "rtp", "capture", "rtp:a", target]
     assert seen == [[*uv, "--ports", ports, "--format", cap.format, "--lower", "log_softmax"]]
+
+
+def test_recaptured_runs_a_black_rtp_conform_of_a_run_with_torch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (p,) = sorted(FIXTURES.glob("run.*.json"))[:1]
+    r = record.Run.model_validate_json(p.read_text(encoding="utf-8"))
+    seen: list[list[str]] = []
+
+    def run(cmd: list[str]) -> tuple[int, str]:
+        seen.append(cmd)
+        return 0, "wrote it\n"
+
+    monkeypatch.setattr(check, "run", run)
+    assert check.recaptured("rtp:a", r) == "wrote it\n"
+    ports = ",".join(f"{k}={a}" for k, a in r.ports.items())
+    target = f"{r.target.repository}::{r.target.entry}"
+    uv = ["uv", "run", "--locked", "--group", "capture", "rtp", "conform", "rtp:a", target]
+    assert seen == [[*uv, "--ports", ports, "--format", r.format, "--black"]]
 
 
 def test_export_current_judges_the_suite_of_each_variant_again(

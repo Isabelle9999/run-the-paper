@@ -5,12 +5,13 @@ here to read again: a white verdict names a capture of `captures/` and a black o
 each by the digest of its text, and the record is of the spec, the suite and the target the
 verdict names. The rest re-expresses over the raw documents what the conformance checker decides
 about an outcome's fields: a judged outcome names its suite and was not judged on a record that
-holds no graph or no output, an unsupported one names its reason and no tolerance, a variant
-verdict pins every declared variant at an assignment other than the default, a localization is a
-node of every graph of the capture with that node's code, `consistent` is the suite's enclosure,
-`structural` the one bound the checker proves for its graph evaluation, `numerical` a property the
-spec proves, a variant's enclosure is a committed suite of its own assignment, and no two verdicts
-of one record contradict each other. Whether the
+holds no graph or no output, nor on a run whose target raised on a case its suite judges, an
+unsupported one names its reason and no tolerance, a variant verdict pins every declared variant at
+an assignment other than the default, a localization is a node of every graph of the capture with
+that node's code, `consistent` is the suite's enclosure, a white `structural` the one bound the
+checker proves for its graph evaluation and a black one, with no graph evaluated, the suite's
+enclosure, `numerical` a property the spec proves, a variant's enclosure is a committed suite of
+its own assignment, and no two verdicts of one record contradict each other. Whether the
 code computes what the verdict says is the checker's answer, which this gate never recomputes: it
 runs no Lean.
 """
@@ -26,7 +27,7 @@ from rtp.gates.bundle import Finding
 
 HINTS = {
     "conformance/evidence": "run rtp conform again: a verdict sits beside the record it judged",
-    "conformance/outcome": "a judged outcome names its suite; an unsupported one only its reason",
+    "conformance/outcome": "a judged outcome names its suite and every judged case returned",
     "conformance/assignment": "a variant verdict pins every variant, and not at the default",
     "conformance/localization": "localize at a node of the capture's graphs, with its code",
     "conformance/tolerance": "consistent is the suite's enclosure, numerical a proved property",
@@ -35,8 +36,15 @@ HINTS = {
 
 JUDGED = ("consistent", "numerical", "structural", "variant")
 RECORD = {"white": "capture", "black": "run"}  # the record each mode judges
-BOUND = {"consistent": "enclosure", "numerical": "proved_bound", "structural": "proved_bound"}
-PROVED = "RunThePaper.Conform.Ieee.eval_contains"  # the bound of a structural verdict
+BOUND = {  # the tolerance source of an outcome in a mode
+    ("white", "consistent"): "enclosure",
+    ("black", "consistent"): "enclosure",
+    ("white", "numerical"): "proved_bound",
+    ("black", "numerical"): "proved_bound",
+    ("white", "structural"): "proved_bound",
+    ("black", "structural"): "enclosure",  # no graph evaluated
+}
+PROVED = "RunThePaper.Conform.Ieee.eval_contains"  # the bound of a white structural verdict
 
 
 def records(folder: Path) -> dict[str, tuple[str, object]]:
@@ -83,7 +91,17 @@ def evidence(
     return out, rec
 
 
-def outcome(doc: object, rec: object, path: str) -> list[Finding]:
+def raised(rec: object, suites: dict[str | None, object]) -> int | None:
+    """the first case a run's target raised on that its suite judges, every case judged when the
+    suite is not held; none when there is no such case"""
+    cases = bundle.lst(suites.get(bundle.txt(rec, "vectorsHash")), "cases")
+    for k, o in enumerate(bundle.lst(rec, "outputs")):
+        if get(o, "reason") is not None and (k >= len(cases) or bundle.obj(cases[k], "outputs")):
+            return k
+    return None
+
+
+def outcome(doc: object, rec: object, suites: dict[str | None, object], path: str) -> list[Finding]:
     """A judged outcome names its suite and had something to judge, an unsupported one a reason."""
     o = bundle.txt(doc, "outcome")
     out = []
@@ -95,6 +113,10 @@ def outcome(doc: object, rec: object, path: str) -> list[Finding]:
         out.append(Finding("conformance/outcome", path, "an unsupported verdict has a tolerance"))
     if o in JUDGED and (get(rec, "rejection") is not None or get(rec, "reason") is not None):
         says = f"a {o} verdict on a record that holds no graph or no output"
+        out.append(Finding("conformance/outcome", path, says))
+    k = raised(rec, suites) if bundle.txt(doc, "mode") == "black" else None
+    if o in JUDGED and k is not None:
+        says = f"a {o} verdict on a run whose target raised on case {k + 1}"
         out.append(Finding("conformance/outcome", path, says))
     return out
 
@@ -160,10 +182,10 @@ def tolerance(
     if not tol:
         return []
     o, src, i = bundle.txt(doc, "outcome"), bundle.txt(tol, "source"), bundle.txt(tol, "id")
-    vh = bundle.txt(doc, "vectorsHash")
+    vh, mo = bundle.txt(doc, "vectorsHash"), (bundle.txt(doc, "mode"), o)
     out = []
-    if o in BOUND and src != BOUND[o]:
-        says = f"a {o} verdict's tolerance is {src}, not {BOUND[o]}"
+    if mo in BOUND and src != BOUND[mo]:
+        says = f"a {mo[0]} {o} verdict's tolerance is {src}, not {BOUND[mo]}"
         out.append(Finding("conformance/tolerance", path, says))
     if src == "enclosure" and o != "variant" and i != vh:
         out.append(
@@ -214,7 +236,7 @@ def gate(b: bundle.Bundle) -> list[Finding]:
             continue
         doc, path = b.docs[name], bundle.at(b, name)
         found, rec = evidence(doc, held, path)
-        out += found + outcome(doc, rec, path) + assignment(doc, spec, path)
+        out += found + outcome(doc, rec, suites, path) + assignment(doc, spec, path)
         out += localization(doc, rec, path) + tolerance(doc, spec, suites, path)
         out += contradiction(doc, seen, name, path)
     return out

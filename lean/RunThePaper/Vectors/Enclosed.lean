@@ -40,9 +40,12 @@ def R := Internal.rationalOutwardRounding
 /-- the number of terms the engine evaluates the exponential and the logarithm series to -/
 def degree : Nat := 24
 
-/-- the exponent of the dyadic grid the engine takes a square root on and widens a suite's bounds
-onto: a step of `2 ^ -32` -/
+/-- the exponent of the dyadic grid the engine widens a suite's bounds onto: a step of `2 ^ -32` -/
 def prec : Nat := 32
+
+/-- the exponent of the dyadic grid the engine takes a square root on: a step of `2 ^ -64`, finer
+than a binary64 step near one, so the IEEE carrier's square root fits a suite's bound -/
+def sqrtPrec : Nat := 64
 
 /-- an operation of two enclosures, undetermined as soon as an operand is or the operation has no
 bounds to give -/
@@ -94,7 +97,7 @@ instance : MathFunctions Encl where
   exp a := a.map (fun I => expBounds I degree)
   tanh _ := none
   cosh _ := none
-  sqrt a := a.bind (fun I => sqrtBounds? I prec)
+  sqrt a := a.bind (fun I => sqrtBounds? I sqrtPrec)
   abs a := a.bind (abs? R)
   log a := a.bind (fun I => logBounds? I degree)
   pi := none

@@ -92,7 +92,7 @@ def grpoEnclosed : Except String Suite := enclosedSuite GRPO.vectors paperReadin
   | .ok j => (j.getObjValD "outputs").compress
   | .error e => e)
 
-/-- info: 5/4294967296 -/
+/-- info: 3/4294967296 -/
 #guard_msgs in
 #eval IO.println (match grpoEnclosed.map maxWidth with
   | .ok w => toString w

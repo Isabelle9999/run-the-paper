@@ -9,7 +9,8 @@ holds no graph or no output, an unsupported one names its reason and no toleranc
 verdict pins every declared variant at an assignment other than the default, a localization is a
 node of every graph of the capture with that node's code, `consistent` is the suite's enclosure,
 `structural` the one bound the checker proves for its graph evaluation, `numerical` a property the
-spec proves, and a variant's enclosure is a committed suite of its own assignment. Whether the
+spec proves, a variant's enclosure is a committed suite of its own assignment, and no two verdicts
+of one record contradict each other. Whether the
 code computes what the verdict says is the checker's answer, which this gate never recomputes: it
 runs no Lean.
 """
@@ -29,6 +30,7 @@ HINTS = {
     "conformance/assignment": "a variant verdict pins every variant, and not at the default",
     "conformance/localization": "localize at a node of the capture's graphs, with its code",
     "conformance/tolerance": "consistent is the suite's enclosure, numerical a proved property",
+    "conformance/contradiction": "a record has one verdict, or one variant verdict per assignment",
 }
 
 JUDGED = ("consistent", "numerical", "structural", "variant")
@@ -115,8 +117,13 @@ def assignment(doc: object, spec: object, path: str) -> list[Finding]:
 
 
 def localization(doc: object, rec: object, path: str) -> list[Finding]:
-    """A localized node is a node of every graph of the capture, and the code is that node's."""
+    """A white structural verdict localizes at a node, a node of every graph of the capture, and
+    the code is that node's."""
     loc = bundle.obj(doc, "localization")
+    white = (bundle.txt(doc, "mode"), bundle.txt(doc, "outcome")) == ("white", "structural")
+    if white and type(loc.get("node")) is not int:
+        says = "a white structural verdict localizes at no node"
+        return [Finding("conformance/localization", path, says)]
     if not loc or rec is None:  # nothing localized, or no record to read: evidence reports it
         return []
     node, code = loc.get("node"), loc.get("code")
@@ -175,11 +182,32 @@ def tolerance(
     return out
 
 
+def contradiction(
+    doc: object, seen: dict[tuple[str, str], list[tuple[str, object, str]]], name: str, path: str
+) -> list[Finding]:
+    """Of one record `rtp_conform` prints one verdict, or one variant per assignment: a verdict
+    on the capture or the inputs of a verdict read before it is any other pair."""
+    o = bundle.txt(doc, "outcome") or ""
+    a = get(doc, "assignment")
+    out: list[Finding] = []
+    for key in ("captureHash", "inputsHash"):
+        h = bundle.txt(doc, key)
+        if h is None:
+            continue
+        for was, at, other in seen.setdefault((key, h), []):
+            if not out and (o != "variant" or was != "variant" or at == a):
+                says = f"{other} says {was} of the same {key} {h}"
+                out.append(Finding("conformance/contradiction", path, says))
+        seen[key, h].append((o, a, name))
+    return out
+
+
 def gate(b: bundle.Bundle) -> list[Finding]:
     specs = [name for name in sorted(b.docs) if bundle.kind(name) == "spec"]
     spec = b.docs[specs[0]] if len(specs) == 1 else None  # the schema gate reports the count
     suites = {binding.content(d): d for n, d in b.docs.items() if bundle.kind(n) == "vectors"}
     held = records(b.folder)
+    seen: dict[tuple[str, str], list[tuple[str, object, str]]] = {}
     out: list[Finding] = []
     for name in sorted(b.docs):
         if bundle.kind(name) != "verdict":
@@ -188,4 +216,5 @@ def gate(b: bundle.Bundle) -> list[Finding]:
         found, rec = evidence(doc, held, path)
         out += found + outcome(doc, rec, path) + assignment(doc, spec, path)
         out += localization(doc, rec, path) + tolerance(doc, spec, suites, path)
+        out += contradiction(doc, seen, name, path)
     return out

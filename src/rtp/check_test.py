@@ -1283,17 +1283,17 @@ def test_export_current_judges_the_suite_of_each_variant_again(
     first = fixtures(rec.name.split(".")[1])[0]
     for v in (variant, first):
         shutil.copy(v, art / store.STORE / v.name)
+        w = Verdict.model_validate_json(v.read_text(encoding="utf-8"))
+        if cli.variant(w) and w.tolerance:  # the suite it was judged by
+            shutil.copy(FIXTURES / f"vectors.{w.tolerance.id}.json", art)
     tol = json.loads(variant.read_text(encoding="utf-8"))["tolerance"]["id"]
     suite = FIXTURES / f"vectors.{tol}.json"
-    shutil.copy(suite, art / suite.name)
 
     def judged(_i: str, _m: str, path: Path) -> list[Verdict]:
         pick = variant if path.name.startswith("capture.") else first
         return [Verdict.model_validate_json(pick.read_text(encoding="utf-8"))]
 
-    monkeypatch.setattr(cli, "judged", judged)
-    own = Vectors.model_validate_json(suite.read_text(encoding="utf-8"))
-    monkeypatch.setattr(cli, "assigned", lambda _i, _v: own)
+    monkeypatch.setattr(cli, "judged", judged)  # records' assigned: the suite each names
     assert check.export_current() is True  # the variant's suite is no export's, and judged
     (art / suite.name).write_text("tampered\n", encoding="utf-8")
     assert check.export_current() is False

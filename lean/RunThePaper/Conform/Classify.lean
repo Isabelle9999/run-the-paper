@@ -59,11 +59,11 @@ rules with each recorded value, a point, in place of the graph's output enclosur
 when the target did not load, its ports are not the spec's inputs, it gives another number of
 outputs than the suite has cases or it raised on a case the suite judges; `consistent` when every
 point lies in the suite's enclosure; `unsupported` when it lies in the spec evaluated at the IEEE
-carrier of the record's format; then `variant` over the assignments, and `structural` with no
-localization, there being no graph to localize in. A black `structural` rests on the suite's
-enclosure alone, its tolerance: a point outside it and outside the spec's IEEE evaluation at the
-format, which says the values differ, not that the structure does. A case with no finite value
-separates when the suite judges it.
+carrier of the record's format; then `variant` over the assignments, and otherwise `unsupported`,
+never `structural`: a point outside the suite's enclosure and outside the spec's IEEE evaluation
+at the format says the values differ, and without a graph a structural difference and a numerical
+one, the reference computed at a lower precision, look alike. A case with no finite value lies
+outside when the suite judges it.
 -/
 
 open Lean NN.IR RunThePaper.Vectors RunThePaper.Artifact
@@ -490,7 +490,10 @@ def judgeRun (j : Judge) (r : Run) (h : String) : Except String (List Json) := d
     if let (some _, some w) := (c.out, why) then throw s!"the target raised on case {k + 1}: {w}"
   bounded j
   let found ← compare j r.format (r.outputs.map point) 0
-  if found.isEmpty then return [black j r h "structural" (tol "enclosure" j.vectorsHash)]
+  if found.isEmpty then
+    throw s!"the run's value lies outside the suite and the spec's IEEE enclosure at \
+      {(toJson r.format).getStr?.toOption.getD ""}; without a graph a numerical and a structural \
+      difference look alike"
   return found.map fun (o, fs) => black j r h o fs
 
 /-- the black verdicts of a run of digest `h`: one per line, an unsupported one naming its reason -/

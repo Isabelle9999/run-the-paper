@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -654,6 +655,56 @@ def test_the_sandbox_keeps_the_target_out_of_the_repository_and_off_stdout(
     assert names == ["args_0", "args_1", "c", "add", "g", "output"]  # the real export's nodes
 
 
+MASKS = """
+import ctypes, errno, json, os, sys
+c = ctypes.CDLL(None, use_errno=True)
+c.connect.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+fd, at = c.socket(1, 1, 0), SOCK.encode()  # unix, stream: libc, no audit event
+addr = (1).to_bytes(2, sys.byteorder) + at + bytes(108 - len(at))
+seen = {"connect": [c.connect(fd, addr, len(addr)), errno.errorcode[ctypes.get_errno()]]}
+for p in (SECRET, PRIVATE, HOME):
+    try:
+        seen[p] = sorted(os.listdir(p)) if os.path.isdir(p) else open(p).read()
+    except OSError as e:
+        seen[p] = errno.errorcode[e.errno]
+os.write(int(sys.argv[1]), json.dumps(seen).encode())
+"""
+
+
+def test_the_sandbox_masks_host_sockets_the_home_and_private(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """a socket the user listens on, a file of the user outside the repository, the home and
+    `private/` are out of the target's reach, whatever it calls through libc"""
+    host = tmp_path_factory.mktemp("host")
+    (host / "secret").write_text("a token", encoding="utf-8")
+    places = {"SOCK": host / "s", "SECRET": host / "secret", "PRIVATE": ROOT / "private"}
+    places["HOME"] = Path.home()
+    script = tmp_path / "s.py"
+    head = "".join(f"{k} = {str(p)!r}\n" for k, p in places.items())
+    script.write_text(head + MASKS, encoding="utf-8")
+    if refused(script):
+        return
+    if sys.platform != "win32":  # no unix socket there, and refused above
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.bind(str(host / "s"))
+        sock.listen()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as reach:
+            reach.connect(str(host / "s"))  # reachable outside
+        with sock:
+            code, out, log = cli.sandbox(script, "", timeout=20)
+        assert code == 0, log
+        seen = json.loads(out)
+        assert seen["connect"] == [-1, "ENOENT"]
+        assert seen[str(host / "secret")] == "ENOENT"
+        assert seen[str(ROOT / "private")] in ([], "ENOENT")  # masked, or none
+        bound = [Path(os.path.realpath(p)) for p in (ROOT, sys.prefix, sys.base_prefix)]
+        home = Path(os.path.realpath(Path.home()))
+        ways = {p.relative_to(home).parts[0] for p in bound if p.is_relative_to(home)}
+        listed = seen[str(Path.home())]  # the way to what is bound back, nothing else
+        assert listed == "ENOENT" or set(listed) <= ways
+
+
 def test_sandbox_runs_nothing_where_it_cannot_contain_the_child(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -719,9 +770,16 @@ def test_sandbox_starts_the_child_under_unshare_on_every_platform(
         "-I",
         "-c",
         cli.JAIL,
+        cmd[13],
         str(script),
         str(w),
     ]
+    masked, kept, links, hidden = json.loads(cmd[13])
+    assert masked == [*cli.MASKED, str(Path.home())]
+    assert {f"/{p}" for p in ("run", "tmp", "dev/shm", "mnt", "home")} <= set(masked)  # sockets
+    assert {os.path.realpath(p) for p in (cli.ROOT, sys.base_prefix, tmp_path)} <= set(kept)
+    assert links == cli.chain(Path(sys.executable).absolute())
+    assert hidden == [str(cli.ROOT / "private")]
     assert kw["env"] == {"HOME": kw["cwd"], "TMPDIR": kw["cwd"]}
     assert kw["stderr"] is subprocess.STDOUT  # one log, never the result
     assert not Path(str(kw["cwd"])).exists()  # the folder goes with the child
@@ -784,8 +842,9 @@ Answer = tuple[int | None, str, str]
 def sandbox(seen: list[dict[str, Any]], answer: Answer | None = None) -> Callable[..., Answer]:
     """the sandbox of a capture: what the child was given, and the child's answer"""
 
-    def run(script: Path, request: str) -> Answer:
+    def run(script: Path, request: str, keep: list[Path]) -> Answer:
         req = json.loads(request)
+        assert keep == [Path(req["adapter"]).parent]  # the adapter and a clone bound in the jail
         req["script"], req["adapter text"] = script, Path(req["adapter"]).read_text()
         req["target text"] = Path(req["file"]).read_text(encoding="utf-8")
         seen.append(req)
@@ -1180,9 +1239,9 @@ def runner_sandbox(
 ) -> Callable[..., Answer]:
     """the sandbox of a run: what the child was given, and one value per case"""
 
-    def run(script: Path, request: str) -> Answer:
+    def run(script: Path, request: str, keep: list[Path]) -> Answer:
         req = json.loads(request)
-        seen.append({**req, "script": script})
+        seen.append({**req, "script": script, "keep": keep})
         outs = [{"shape": [], "data": ["1/2"]} for _ in req["cases"]]
         return answer or (0, json.dumps({"outputs": outs}), "")
 
@@ -1258,7 +1317,7 @@ def test_capture_and_run_exit_1_where_the_sandbox_cannot_contain_the_child(
 ) -> None:
     folder = stored(tmp_path, monkeypatch)
 
-    def refuse(_script: Path, _request: str) -> Answer:
+    def refuse(_script: Path, _request: str, **_: object) -> Answer:
         raise OSError("the sandbox cannot contain the child: unshare failed")
 
     monkeypatch.setattr(cli, "sandbox", refuse)

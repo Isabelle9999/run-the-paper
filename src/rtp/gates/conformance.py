@@ -6,15 +6,14 @@ each by the digest of its text, and the record is of the spec, the suite and the
 verdict names; every file of `captures/` is such a record, and one a verdict names. The rest
 re-expresses over the raw documents what the conformance checker decides about an outcome's
 fields: a judged outcome names its suite and was not judged on a record that holds no graph or no
-output, nor on a run whose target raised on a case its suite judges, an
-unsupported one names its reason and no tolerance, a variant verdict pins every declared variant at
-an assignment other than the default, a localization is a node of every graph of the capture with
-that node's code, `consistent` is the suite's enclosure, a white `structural` the one bound the
-checker proves for its graph evaluation and a black one, with no graph evaluated, the suite's
-enclosure, `numerical` a property the spec proves, a variant's enclosure is a committed suite of
-its own assignment, and no two verdicts of one record contradict each other. Whether the
-code computes what the verdict says is the checker's answer, which this gate never recomputes: it
-runs no Lean.
+output, nor on a run whose target raised on a case its suite judges, a black one is never
+`structural`, an unsupported one names its reason and no tolerance, a variant verdict pins every
+declared variant at an assignment other than the default, a localization is a node of every graph
+of the capture with that node's code, `consistent` is the suite's enclosure, a `structural` the
+one bound the checker proves for its graph evaluation, `numerical` a property the spec proves, a
+variant's enclosure is a committed suite of its own assignment, and no two verdicts of one record
+contradict each other. Whether the code computes what the verdict says is the checker's answer,
+which this gate never recomputes: it runs no Lean.
 """
 
 import contextlib
@@ -29,7 +28,8 @@ from rtp.gates.bundle import Finding
 
 HINTS = {
     "conformance/evidence": "run rtp conform again: a verdict sits beside the record it judged",
-    "conformance/outcome": "a judged outcome names its suite and every judged case returned",
+    "conformance/outcome": "a judged outcome names its suite and every judged case returned, a"
+    " black one is never structural",
     "conformance/assignment": "a variant verdict pins every variant, and not at the default",
     "conformance/localization": "localize at a node of the capture's graphs, with its code",
     "conformance/tolerance": "consistent is the suite's enclosure, numerical a proved property",
@@ -44,7 +44,6 @@ BOUND = {  # the tolerance source of an outcome in a mode
     ("white", "numerical"): "proved_bound",
     ("black", "numerical"): "proved_bound",
     ("white", "structural"): "proved_bound",
-    ("black", "structural"): "enclosure",  # no graph evaluated
 }
 PROVED = "RunThePaper.Conform.Ieee.eval_contains"  # the bound of a white structural verdict
 HELD = re.compile(r"(capture|run)\.[0-9a-f]{64}\.json")  # what rtp conform writes to captures/
@@ -116,6 +115,9 @@ def outcome(doc: object, rec: object, suites: dict[str | None, object], path: st
         out.append(Finding("conformance/outcome", path, "an unsupported verdict names no reason"))
     if o == "unsupported" and get(doc, "tolerance") is not None:
         out.append(Finding("conformance/outcome", path, "an unsupported verdict has a tolerance"))
+    if (bundle.txt(doc, "mode"), o) == ("black", "structural"):
+        says = "a black verdict is structural: with no graph a numerical difference looks alike"
+        out.append(Finding("conformance/outcome", path, says))
     if o in JUDGED and (get(rec, "rejection") is not None or get(rec, "reason") is not None):
         says = f"a {o} verdict on a record that holds no graph or no output"
         out.append(Finding("conformance/outcome", path, says))

@@ -52,12 +52,13 @@ sum divided by its count.
   second claim assumes `exp` and `log` correctly rounded, which a math
   library need not give.
 - A black verdict evaluates no graph, so no black verdict names
-  `eval_contains`. A black `structural` verdict names the suite's enclosure:
-  a recorded value lies outside the suite's enclosure, which the vectors
-  engine proves holds the spec's real value, and outside the spec evaluated
-  at the IEEE carrier of the run's format. It says the values differ, not
-  that the structure does: the reference computed at a lower precision than
-  its format is `structural` too. A run whose target raised on a case its
+  `eval_contains`, and none is `structural`. A recorded value outside the
+  suite's enclosure, which the vectors engine proves holds the spec's real
+  value, and outside the spec evaluated at the IEEE carrier of the run's
+  format says the values differ, not that the structure does: the reference
+  computed at a lower precision than its format lands there too. Such a run
+  is `unsupported`, naming why, and the gate refuses a black `structural`
+  verdict. A run whose target raised on a case its
   suite judges, the sandbox refusing what it tried among the causes, is
   `unsupported`, naming the case and the reason.
 - A kind without such a theorem is not approximated. `eval` refuses it,

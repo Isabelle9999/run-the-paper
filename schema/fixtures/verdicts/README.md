@@ -17,11 +17,14 @@ is a committed one of `artifacts/grpo/`.
 - `uv run rtp conform rtp:grpo benchmark/targets/grpo/reference.py::grpo_loss --black`:
   `run.7374ae45`, `verdict.1391a8b0` (black consistent).
 - `uv run rtp conform rtp:grpo benchmark/targets/grpo/mutants.py::c1 --black`: `run.6ff44403`,
-  `verdict.05370c4d` (black structural, the suite's enclosure its tolerance).
+  `verdict.27e76622` (black unsupported, its values outside the suite and the spec's IEEE
+  enclosure).
 - `uv run rtp conform rtp:grpo benchmark/targets/grpo/drgrpo.py::grpo_loss --black`:
   `run.54ce1000`, `verdict.e8b8606f` and `verdict.d9e9426a` (black variant).
 - `uv run rtp conform rtp:grpo benchmark/targets/grpo/reference.py::grpo_loss --black --format
   binary32`: `run.aeb94b99`, `verdict.a11730c3` (black unsupported, no proved bound at binary32).
 
 `rtp_conform` prints no `numerical` verdict in either mode: no theorem bounds the distance of an
-execution from the spec at a format. Its tests relabel one of these verdicts first.
+execution from the spec at a format. Its tests relabel one of these verdicts first. Nor does it
+print a black `structural` one, which the gate refuses: without a graph a numerical and a
+structural difference look alike.

@@ -119,16 +119,23 @@ def numerical(d: dict[str, Any], f: Path) -> None:
     d.update(tolerance={"source": "proved_bound", "id": bound(f)})
 
 
+def structural(d: dict[str, Any], _f: Path) -> None:
+    d.update(outcome="structural", localization=None)
+
+
 RELABEL: dict[tuple[str, str], tuple[str, Change]] = {  # what rtp_conform does not print
     ("white", "numerical"): ("structural", numerical),
     ("black", "numerical"): ("consistent", numerical),
+}
+REFUSED: dict[tuple[str, str], tuple[str, Change]] = {  # what the gate refuses outright
+    ("black", "structural"): ("consistent", structural),
 }
 
 
 def verdict(mode: str, outcome: str, change: Change) -> Edit:
     """The first stored verdict of a mode and an outcome, changed and written again under its new
     hash; of an outcome no fixture has, a fixture's verdict relabelled first."""
-    was, relabel = RELABEL.get((mode, outcome), (outcome, lambda _d, _f: None))
+    was, relabel = (RELABEL | REFUSED).get((mode, outcome), (outcome, lambda _d, _f: None))
 
     def apply(folder: Path) -> None:
         p = pick(folder, mode, was)
@@ -223,7 +230,7 @@ TAMPERS: list[tuple[str, str, str, str, Change]] = [
     ("conformance/evidence", "consistent", "white", "naming no capture here", nowhere),
     ("conformance/evidence", "numerical", "black", "naming a capture as its run", as_run),
     ("conformance/evidence", "variant", "white", "beside a file under captures/", junk),
-    ("conformance/evidence", "structural", "black", "beside a run no verdict names", orphan),
+    ("conformance/evidence", "consistent", "black", "beside a run no verdict names", orphan),
     (
         "conformance/outcome",
         "consistent",
@@ -239,7 +246,8 @@ TAMPERS: list[tuple[str, str, str, str, Change]] = [
         lambda d, _f: d.pop("reason"),
     ),
     ("conformance/outcome", "unsupported", "black", "with a tolerance", enclosure),
-    ("conformance/outcome", "structural", "black", "on a run that raised on a case", raising),
+    ("conformance/outcome", "variant", "black", "on a run that raised on a case", raising),
+    ("conformance/outcome", "structural", "black", "as no producer writes", lambda _d, _f: None),
     ("conformance/assignment", "variant", "white", "pinning one variant only", one_pinned),
     ("conformance/assignment", "variant", "black", "at the default assignment", at_default),
     (
@@ -311,12 +319,12 @@ TAMPERS: list[tuple[str, str, str, str, Change]] = [
     ("conformance/tolerance", "numerical", "black", "naming a stated property", stated),
     (
         "conformance/tolerance",
-        "structural",
+        "consistent",
         "black",
         "with a tolerance naming another suite",
         other_suite,
     ),
-    ("conformance/tolerance", "structural", "black", "naming the graph's bound", graph_bound),
+    ("conformance/tolerance", "consistent", "black", "naming the graph's bound", graph_bound),
 ]
 
 
@@ -347,8 +355,8 @@ def test_the_fixtures_pass_every_gate_and_cover_every_outcome_rtp_conform_prints
             assert f"`verdict.{hash.hash_of(v)[:8]}`" in note
             seen.add((v.mode, v.outcome))
     assert all(f"`{n.split('.')[0]}.{n.split('.')[1][:8]}`" in note for n in held)
-    assert seen | RELABEL.keys() == set(product(MODES, get_args(contract.Outcome)))
-    assert not seen & RELABEL.keys()
+    assert seen | RELABEL.keys() | REFUSED.keys() == set(product(MODES, get_args(contract.Outcome)))
+    assert not seen & (RELABEL.keys() | REFUSED.keys())
     for p in FIXTURES.glob("*.json"):
         if p.name.split(".")[0] in ("spec", "vectors", "latest"):
             assert p.read_bytes() == (ROOT / "artifacts" / "grpo" / p.name).read_bytes()
@@ -543,8 +551,8 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
         ),
         (
             "black",
-            "structural",
-            beside(lambda d, _f: d.update(outcome="consistent")),
+            "unsupported",
+            beside(lambda d, _f: d.update(reason="another reason")),
             "of the same inputsHash",
         ),
         (
@@ -555,9 +563,15 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
         ),
         (
             "black",
-            "structural",
+            "consistent",
             graph_bound,
-            "a black structural verdict's tolerance is proved_bound, not enclosure",
+            "a black consistent verdict's tolerance is proved_bound, not enclosure",
+        ),
+        (
+            "black",
+            "structural",
+            lambda _d, _f: None,
+            "a black verdict is structural: with no graph a numerical difference looks alike",
         ),
         (
             "black",
@@ -582,7 +596,8 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
         "a variant enclosure no committed suite has",
         "two outcomes of one run",
         "a variant of one capture at its assignment, under another capture hash",
-        "a black structural bound about a graph no run evaluates",
+        "a black bound about a graph no run evaluates",
+        "a black structural verdict",
         "a judged black verdict on a run that raised",
     ],
 )
@@ -660,21 +675,23 @@ def test_the_reference_is_consistent_within_the_suite_s_enclosure() -> None:
 
 def test_the_black_runs_are_committed_and_judged_by_the_suite_s_enclosure() -> None:
     """The reference consistent in binary64 and unsupported for want of a bound in binary32, the
-    first mutant structural, Dr. GRPO a variant; a black structural verdict names the suite."""
+    first mutant unsupported, never structural, Dr. GRPO a variant."""
     found = {r["format"]: v for v, r in runs("reference.py", "grpo_loss", "black")}
     assert found["binary64"].outcome == "consistent"
     assert found["binary32"].outcome == "unsupported"
     assert found["binary32"].reason == "no proved bound for the IEEE execution at binary32"
     ((v, _),) = runs("mutants.py", "c1", "black")
-    assert v.outcome == "structural"
-    assert v.localization is None
-    assert v.tolerance == contract.Tolerance(source="enclosure", id=v.vectorsHash or "")
+    assert (v.outcome, v.tolerance) == ("unsupported", None)
+    assert v.reason == (
+        "the run's value lies outside the suite and the spec's IEEE enclosure at binary64;"
+        " without a graph a numerical and a structural difference look alike"
+    )
     assert {v.outcome for v, _ in runs("drgrpo.py", "grpo_loss", "black")} == {"variant"}
 
 
 def test_a_raise_on_a_case_the_suite_does_not_judge_is_no_finding(tmp_path: Path) -> None:
     folder = tree(tmp_path)
-    p = pick(folder, "black", "structural")
+    p = pick(folder, "black", "consistent")
     d = doc_of(p)
     run = folder / bundle.CAPTURES / f"run.{d['inputsHash']}.json"
     doc = doc_of(run)

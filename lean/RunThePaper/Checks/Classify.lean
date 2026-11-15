@@ -25,16 +25,19 @@ showing no separation, and consistent at binary64; the objective plus one plus `
 and the node that adds the one; the objective as `o + (((0 * o + b) + 1) - b) - 1`, `b = 2 ^ 60`,
 exact over the reals and one off in every execution, and as `o + 2 ^ 32 * (o - o)`, never
 consistent or structural, its enclosure wider than the suite's, unsupported for the same want,
-where `o + (o - o)`, three times as wide, still fits; and unsupported, naming the reason, for a
-rejection, a port the capture lacks and a kind the evaluator does not evaluate. A check graph
+where `o + (o - o)`, three times as wide, still fits; the Dr. GRPO objective one off in every
+execution, as above, no variant, its IEEE enclosure outside Dr. GRPO's suite; an output reshaped
+to `[1]` structural, its shape not the suite's; and unsupported, naming the reason, for a
+rejection, a port the capture lacks, a kind the evaluator does not evaluate, graphs that differ
+in a constant across the shapes and a variant of 1025 options beside the spec's. A check graph
 records its wire kind as its operator.
 
 Run records of the same cases are judged in black mode: the suite's own midpoints are consistent; the upper bound of the paper's reading at
 the binary32 carrier, judged at binary32, unsupported for want of a proved bound; the midpoints of Dr. GRPO's suite a variant,
 once per reading of the standard deviation; the midpoints shifted by one, and the midpoints with
-the first case not finite, structural with no localization and the suite's enclosure its
-tolerance; and a target that did not load, or that raised on every case, unsupported, naming the
-reason.
+the first case not finite, unsupported, never structural, a value outside both enclosures saying
+nothing of the structure; and a target that did not load, or that raised on every case,
+unsupported, naming the reason.
 -/
 
 open Lean RunThePaper RunThePaper.Vectors RunThePaper.Conform
@@ -125,10 +128,10 @@ def checkJudge (s : Suite) : Judge :=
     map := GRPO.clauses, vars := grpoVars, ports := ["logp", "logpOld", "logpRef", "reward", "mask"],
     base := s }
 
-/-- the verdict lines of a capture -/
-def lines (cap : Json) : String :=
+/-- the verdict lines of a capture, judged by `k` of the check judge -/
+def lines (cap : Json) (k : Judge → Judge := id) : String :=
   match defaults grpoVars >>= suite few, Capture.read cap with
-  | .ok s, .ok c => "\n".intercalate ((classify (checkJudge s) c "capture").map (·.compress))
+  | .ok s, .ok c => "\n".intercalate ((classify (k (checkJudge s)) c "capture").map (·.compress))
   | .error e, _ | _, .error e => e
 
 /-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"consistent","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"suite","source":"enclosure"},"vectorsHash":"suite"} -/
@@ -272,6 +275,37 @@ def wideSub : List Spec := grpoNodes [0, 1] "6/5" ++
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" (drNodes.set 6 (op "relu" [5] gt))))
 
+/-- the Dr. GRPO objective `o` as `o + (((0 * o + b) + 1) - b) - 1`, `b = 2 ^ 60`: Dr. GRPO's
+value over the reals, one off in every execution -/
+def drOffByOne : List Spec :=
+  drNodes ++ [cst "0", op "mul_elem" [24, 23] [], cst "1152921504606846976",
+    op "add" [25, 26] [], cst "1", op "add" [27, 28] [], op "sub" [29, 26] [],
+    op "sub" [30, 28] [], op "add" [23, 31] []]
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c2","code":"reduce_mean at grpo.py:23","node":23},"mode":"white","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary64" drOffByOne))
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the capture's graphs differ across the suite's shapes","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines ((capture "binary64" (grpoNodes [0, 1] "6/5")).mergeObj (Json.mkObj
+  [("graphs", Json.arr #[graph (grpoNodes [0, 1] "6/5") 2 1,
+    graph (grpoNodes [0, 1] "13/10") 2 2])])))
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"code":"reshape at grpo.py:43","node":43},"mode":"white","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary64" (grpoNodes [0, 1] "6/5" ++ [op "reshape" [42] ["1"]])))
+
+/-- a variant of 1025 options beside the GRPO variants -/
+def pad (j : Judge) : Judge :=
+  let v : Var := { id := "rtp:grpo:v:pad", name := "pad", options := (List.range 1025).map toString
+                   dflt := some "0" }
+  { j with vars := j.vars ++ [v] }
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the spec's variants give 32800 assignments, more than 1024","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary64" (grpoNodes [0, 1] "6/5")) pad)
+
 /-- the midpoint of every enclosure -/
 def mid (d : Dense (ℚ × ℚ)) : Dense ℚ := ⟨d.shape, d.data.map fun (lo, hi) => (lo + hi) / 2⟩
 
@@ -325,12 +359,12 @@ info: {"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:
 #eval IO.println (blackLines (runOf "binary64"
   (outputsAt [("lengthNorm", "false"), ("stdNorm", "false"), ("kl", "none")] mid)))
 
-/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"suite","source":"enclosure"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"unsupported","reason":"the run's value lies outside the suite and the spec's IEEE enclosure at binary64; without a graph a numerical and a structural difference look alike","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (blackLines (runOf "binary64"
   (outputsAt [] fun d => ⟨d.shape, (mid d).data.map (· + 1)⟩)))
 
-/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"suite","source":"enclosure"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"unsupported","reason":"the run's value lies outside the suite and the spec's IEEE enclosure at binary64; without a graph a numerical and a structural difference look alike","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (blackLines (runOf "binary64" ((outputsAt [] mid).set 0 none)))
 

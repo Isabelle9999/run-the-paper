@@ -142,7 +142,8 @@ fed in.
   variants whose suite encloses it as `consistent` requires, with that
   assignment and that suite; `structural` when on some judged case an enclosure
   of the output at either carrier is disjoint from the suite's, the tolerance
-  `Ieee.eval_contains` for a graph and the suite's enclosure for a run; and
+  `Ieee.eval_contains`, for a graph only: a run, with no graph to tell a
+  numerical difference from a structural one, is `unsupported` there; and
   otherwise `unsupported`, the graph's enclosure too wide to judge at its
   output. An enclosure with no bounds, an overflow, is never disjoint.
 - Localization. A white `structural` verdict names the first entry of the
@@ -197,7 +198,8 @@ dimension, and an exact suite at format exact with points only.
 record is under `captures/` for the verdict's mode, hashes to that name, and
 is of the verdict's spec, suite and target, and every file of `captures/` is
 such a record that a verdict names; a judged outcome names its suite
-and was not judged on a record that rejects, an unsupported one names its
+and was not judged on a record that rejects, a black one is never
+`structural`, an unsupported one names its
 reason and no tolerance; a variant pins every variant at an assignment other
 than the default; a localization is a node of every graph of the capture,
 with that node's code; `consistent` is the suite's enclosure, `structural`

@@ -260,16 +260,44 @@ UNSHARE = [
     "--kill-child",
     "--mount-proc",  # the new pid namespace's proc alone
 ]
+MASKED = tuple(  # empty in the jail
+    f"/{p}" for p in ("run", "var/run", "tmp", "var/tmp", "dev/shm", "mnt", "media", "home", "root")
+)
 JAIL = """\
-import ctypes, os, runpy, sys
+import ctypes, json, os, runpy, sys
 c = ctypes.CDLL(None, use_errno=True)
 c.syscall.argtypes = [ctypes.c_long] * 2 + [ctypes.c_char_p, ctypes.c_long] * 2
 c.mount.argtypes = [ctypes.c_char_p] * 3 + [ctypes.c_ulong, ctypes.c_char_p]
 here, ro = os.getcwd(), (1).to_bytes(8, sys.byteorder) + bytes(24)  # mount_attr, rdonly set
-if c.syscall(442, -100, b"/", 0x8000, ro, 32) or c.mount(  # mount_setattr, recursive
-    b"tmpfs", here.encode(), b"tmpfs", 6, b"mode=700"  # nosuid, nodev
-):
+masked, kept, links, hidden = json.loads(sys.argv.pop(1))
+
+
+def mount(src, at, kind, flags, data):
+    if c.mount(src, at.encode(), kind, flags, data):
+        raise OSError(ctypes.get_errno(), f"{os.strerror(ctypes.get_errno())}: {at}")
+
+
+def mask(ps):
+    for p in ps:
+        if os.path.isdir(p):
+            mount(b"tmpfs", p, b"tmpfs", 6, b"mode=755")  # nosuid, nodev
+
+
+fds = [os.open(p, os.O_PATH) for p in kept]  # held before the masks hide them
+mask(masked)
+for fd, p in zip(fds, kept):
+    os.makedirs(p, exist_ok=True)
+    mount(f"/proc/self/fd/{fd}".encode(), p, None, 4096 | 16384, None)  # bind, recursive
+    os.close(fd)
+for at, to in links:  # the interpreter's links the masks hid
+    if not os.path.lexists(at):
+        os.makedirs(os.path.dirname(at), exist_ok=True)
+        os.symlink(to, at)
+mask(hidden)
+os.makedirs(here, exist_ok=True)
+if c.syscall(442, -100, b"/", 0x8000, ro, 32):  # mount_setattr, recursive
     raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()))
+mount(b"tmpfs", here, b"tmpfs", 6, b"mode=700")
 os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNS)  # a new owner, the mounts locked
 os.chdir(here)
 sys.argv = sys.argv[1:]
@@ -278,30 +306,57 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 """
 
 
-def sandbox(script: Path, request: str, timeout: float = TIMEOUT) -> tuple[int | None, str, str]:
+def chain(p: Path) -> list[list[str]]:
+    """every link met resolving a path, with what it reads"""
+    out: list[list[str]] = []
+    while q := next((a for a in [p, *p.parents][::-1] if a.is_symlink()), None):
+        to = q.readlink()
+        out.append([str(q), str(to)])
+        p = Path(os.path.normpath(q.parent / to / p.relative_to(q)))
+    return out
+
+
+def view(script: Path, keep: list[Path]) -> str:
+    """What the jail mounts: the folders it masks with an empty file system; the ones it binds
+    back, the repository, the interpreter, the script's folder and `keep`; the links to the
+    interpreter it makes again; and the folders it masks in those."""
+    ps = {Path(os.path.realpath(p)) for p in (ROOT, sys.prefix, sys.base_prefix, script.parent)}
+    ps |= {Path(os.path.realpath(p)) for p in keep}
+    kept = sorted(str(p) for p in ps if not any(q != p and p.is_relative_to(q) for q in ps))
+    links = chain(Path(sys.executable).absolute())
+    return json.dumps([[*MASKED, str(Path.home())], kept, links, [str(ROOT / "private")]])
+
+
+def sandbox(
+    script: Path, request: str, timeout: float = TIMEOUT, keep: list[Path] | None = None
+) -> tuple[int | None, str, str]:
     """Run a child script contained: its exit code, its result and its log.
 
     `python -I` with the request on standard input and the write end of a pipe as its one extra
     descriptor, whose number is its argument: the result is what it writes there, and standard
     output and standard error are its log, never read as a result. `unshare` starts it in new
     user, mount, network and process namespaces with a proc of its own; there, before the script
-    runs, every mount is made read-only, a fresh empty file system is mounted on its folder, the
-    one writable path, its home and its temporary folder, and a user namespace nested in the
-    first locks the mounts read-only. It and every process it starts have no network but a
-    loopback that is down, and all of them die with `unshare`, which is killed at the timeout,
-    the exit code then None. Where the namespaces or the mounts cannot be made, on a platform
-    other than Linux, without `unshare`, or where the kernel refuses them, the script does not
-    run and `OSError` says why.
+    runs, an empty file system is mounted on every folder of `MASKED` and on the user's home, so
+    no socket of the host, such as a session bus, and no file of the user is reached; the
+    repository, the interpreter, the script's folder and the folders of `keep` are bound back,
+    the repository's `private/` masked in turn; every mount is made read-only, a fresh empty file
+    system is mounted on its folder, the one writable path, its home and its temporary folder,
+    and a user namespace nested in the first locks the mounts read-only. It and every process it
+    starts have no network but a loopback that is down, and all of them die with `unshare`, which
+    is killed at the timeout, the exit code then None. Where the namespaces or the mounts cannot
+    be made, on a platform other than Linux, without `unshare`, or where the kernel refuses them,
+    the script does not run and `OSError` says why.
     """
     jail = shutil.which("unshare") if sys.platform == "linux" else None
     if jail is None:
         raise OSError(f"the sandbox needs Linux namespaces and unshare, which {sys.platform} lacks")
+    cmd = [jail, *UNSHARE, sys.executable, "-I", "-c", JAIL, view(script, keep or [])]
     r, w = os.pipe()
     got: list[bytes] = []
     with os.fdopen(r, "rb") as res, tempfile.TemporaryDirectory() as tmp:
         try:
             p = subprocess.Popen(
-                [jail, *UNSHARE, sys.executable, "-I", "-c", JAIL, str(script), str(w)],
+                [*cmd, str(script), str(w)],
                 cwd=tmp,
                 env={"HOME": tmp, "TMPDIR": tmp},
                 stdin=subprocess.PIPE,
@@ -439,7 +494,7 @@ def captured(
             "adapter": str(Path(tmp) / "adapter.py"),
         }
         try:
-            done, out, err = sandbox(Path(child.__file__), json.dumps(request))
+            done, out, err = sandbox(Path(child.__file__), json.dumps(request), keep=[Path(tmp)])
         except OSError as x:
             print(f"rtp capture: {x}")
             return 1
@@ -508,7 +563,7 @@ def ran(id: str, text: str, ports: dict[str, str], fmt: str) -> tuple[Path, reco
             ],
         }
         try:
-            done, out, err = sandbox(Path(runner.__file__), json.dumps(request))
+            done, out, err = sandbox(Path(runner.__file__), json.dumps(request), keep=[Path(tmp)])
         except OSError as x:
             print(f"rtp conform: {x}")
             return 1

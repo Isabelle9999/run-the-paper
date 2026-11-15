@@ -250,7 +250,7 @@ def verdict(
     """A verdict of the drawn spec, its record, and its fields the ones its outcome allows."""
     vs, cs = spec["variants"], spec["clauses"]
     mode = draw(st.sampled_from(("white", "black")))
-    outcome = draw(st.sampled_from(OUTCOMES))
+    outcome = draw(st.sampled_from([o for o in OUTCOMES if (mode, o) != ("black", "structural")]))
     target = {k: draw(WORDS) for k in ("repository", "commit", "entry", "framework", "version")}
     base: dict[str, Any] = {"schemaVersion": contract.SCHEMA_VERSION, "specHash": of_spec}
     base |= {"vectorsHash": of_suite[0], "target": target}
@@ -269,7 +269,7 @@ def verdict(
         }
     bound = spec["properties"][0]["lean"] if outcome == "numerical" else conformance.PROVED
     proved = {"source": "proved_bound", "id": bound}  # a numerical one the spec's first, proved
-    enclosed = outcome == "consistent" or (mode, outcome) == ("black", "structural")
+    enclosed = outcome == "consistent"
     tolerance = {"source": "enclosure", "id": of_suite[0]} if enclosed else proved
     assigned = None
     if outcome == "variant":  # every variant pinned, one of them off its default

@@ -130,12 +130,16 @@ fed in.
   with every node rounded outward. A run's values are points at both. The
   outcome is decided in order: `unsupported` with its reason (a rejection, a
   port the spec does not have, a kind the evaluator does not evaluate, a run
-  with no outputs), and no tolerance; `consistent` when every judged case
-  meets the suite's enclosure, the tolerance that suite; `numerical` when it
-  meets the spec evaluated at the same IEEE carrier, the tolerance the bound
-  `Ieee.eval_contains` proves; `variant`, once per other assignment of the
-  variants whose suite it meets, with that assignment; and `structural`
-  otherwise.
+  with no outputs), and no tolerance; `consistent` when on every judged case
+  the output's enclosure at both carriers, over the reals and in every
+  execution of the format, meets the suite's enclosure and is no wider, the
+  tolerance that suite; `numerical` when it meets the spec evaluated at the
+  same IEEE carrier, the tolerance the bound `Ieee.eval_contains` proves;
+  `variant`, once per other assignment of the variants whose suite it meets,
+  with that assignment; `structural` when on some judged case an enclosure
+  of the output at either carrier is disjoint from the suite's; and
+  otherwise `unsupported`, the graph's enclosure too wide to judge at its
+  output. An enclosure with no bounds, an overflow, is never disjoint.
 - Localization. A white `structural` verdict names the first entry of the
   clause map declared next to the definition (`rtp_clause_map`) that no node
   of the graph realizes, and the first node of that entry's shape that

@@ -404,11 +404,12 @@ def runs(file: str, entry: str) -> list[tuple[contract.Verdict, dict[str, Any]]]
     return out
 
 
-def test_the_reference_is_consistent_in_white_mode() -> None:
+def test_the_reference_is_numerical_in_white_mode() -> None:
+    """Its binary64 execution is enclosed wider than the suite on some case, so not consistent."""
     ((v, _),) = runs("reference.py", "grpo_loss")
-    assert (v.mode, v.outcome) == ("white", "consistent")
+    assert (v.mode, v.outcome) == ("white", "numerical")
     assert v.tolerance is not None
-    assert (v.tolerance.source, v.tolerance.id) == ("enclosure", v.vectorsHash)
+    assert v.tolerance.source == "proved_bound"
 
 
 MUTATED = {  # the operator and line of the mutated computation
@@ -448,12 +449,12 @@ def test_the_dr_grpo_target_is_a_variant_without_length_or_std_normalization() -
     assert sorted(a["stdSample"] for a in pinned) == ["false", "true"]  # no std to read
 
 
-def test_log_softmax_is_unsupported_by_name_and_consistent_once_lowered() -> None:
+def test_log_softmax_is_unsupported_by_name_and_numerical_once_lowered() -> None:
     found = {tuple(c["lowered"]): v for v, c in runs("log_softmax.py", "grpo_loss")}
     assert sorted(found) == [(), ("log_softmax",)]
     assert found[()].outcome == "unsupported"
     assert "aten.log_softmax.int" in (found[()].reason or "")
-    assert found["log_softmax",].outcome == "consistent"
+    assert found["log_softmax",].outcome == "numerical"
 
 
 def test_every_committed_verdict_names_a_committed_capture() -> None:

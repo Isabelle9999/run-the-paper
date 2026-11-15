@@ -7,23 +7,26 @@ import RunThePaper.Vectors.Bind
 
 A capture judged against a spec: its graphs evaluated on every case of the default assignment's
 suite at the enclosed engine and at the IEEE carrier of the capture's format, then the outcome.
-A judged case is one whose suite case has an output. On a judged case a node accords with a
-reference enclosure when its enclosure at the enclosed engine meets the reference and is no wider,
-and its enclosure at the IEEE carrier meets the reference; anything else separates, a value with
-no bounds among it. The width bound is what makes agreement a tolerance: the node's value over the
-reals then lies within twice the reference's width of the reference, where meeting alone would
-let a wide enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in this
-order:
+A judged case is one whose suite case has an output. An enclosure fits a reference when it meets
+it and is no wider, and is apart from it when both have bounds and they do not meet; one with no
+bounds, an overflow, is neither. On a judged case a node accords with a reference when its
+enclosure at the enclosed engine fits the reference and its enclosure at the IEEE carrier meets
+it. The width bound is what makes agreement a tolerance: the node's value over the reals then lies
+within twice the reference's width of the reference, where meeting alone would let a wide
+enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in this order:
 
 - `unsupported`, naming the reason: the capture's rejection, a port the spec's signature does not
   have or lacks, a kind the evaluator does not evaluate, graphs that differ across shapes, more
   than 1024 assignments, a case with no graph or a graph that does not evaluate;
-- `consistent`: the graph's output accords with the suite's enclosures, the tolerance the suite's
-  enclosures;
+- `consistent`: the graph's output fits the suite's enclosures at both carriers, over the reals
+  and in every execution of the format, the tolerance the suite's enclosures;
 - `numerical`: it accords with the spec at the IEEE carrier of the format, the tolerance the bound
   `Ieee.eval_contains` proves;
 - `variant`: every other assignment of the document's variants, in its order, compared the same
   way against its own suite, one verdict per assignment that accords;
+- `unsupported`, `the graph's enclosure is too wide to judge at node <n>`, the output: on no
+  judged case is an enclosure of the output, at either carrier, apart from the suite's, so nothing
+  shows a separation;
 - `structural`: localized at the default assignment, over the nodes that are the output or one of
   its ancestors. An entry of the clause map is realized by such a node when its shape, unit axes
   dropped, is the entry's and it accords with the entry at the IEEE carrier on every judged case;
@@ -98,6 +101,12 @@ def meets : Dense Encl → Dense Encl → Bool := pairs touch
 /-- a tensor of enclosures fits another: one shape, and every entry lies within reach of its own -/
 def snug : Dense Encl → Dense Encl → Bool := pairs within
 
+/-- two tensors of enclosures are apart: other shapes, or an entry whose enclosures are both
+bounded and do not meet; an entry with no bounds is never apart -/
+def apart (a b : Dense Encl) : Bool :=
+  !(a.shape == b.shape && a.data.size == b.data.size) ||
+    (a.data.zip b.data).any fun (x, y) => Encl.lt? x y || Encl.lt? y x
+
 /-- an output of a suite as enclosures -/
 def bounds (d : Dense (ℚ × ℚ)) : Dense Encl := ⟨d.shape, d.data.map fun (lo, hi) => some ⟨lo, hi⟩⟩
 
@@ -149,9 +158,11 @@ reference and an execution lies in what meets -/
 def accords (v : Values) (n : Nat) (ref : Dense Encl) : Bool :=
   snug (v.encl.getD n none') ref && meets (v.ieee.getD n none') ref
 
-/-- the graph's output accords with the suite's enclosure on every judged case -/
+/-- the graph's output fits the suite's enclosure at both carriers on every judged case: over the
+reals and in every execution of the format -/
 def enclosed (s : Suite) (vals : List Values) (out : Nat) : Bool :=
-  (s.cases.zip vals).all fun (r, v) => r.out.all fun d => accords v out (bounds d)
+  (s.cases.zip vals).all fun (r, v) => r.out.all fun d =>
+    snug (v.encl.getD out none') (bounds d) && snug (v.ieee.getD out none') (bounds d)
 
 /-- the graph's output accords with the spec at the IEEE carrier, at an assignment, on every case
 its suite judges -/
@@ -161,6 +172,11 @@ def rounded (i : Inputs) (f : FloatFormat) (a : List (String × String)) (s : Su
     match i.eval (List.lookup · a) (ieeeCase f r.inputs) with
     | .ok d => accords v out (ieeeEncl d)
     | .error _ => false
+
+/-- the graph's output is apart from the suite's enclosure, at either carrier, on a judged case -/
+def separates (s : Suite) (vals : List Values) (out : Nat) : Bool :=
+  (s.cases.zip vals).any fun (r, v) => r.out.any fun d =>
+    apart (v.encl.getD out none') (bounds d) || apart (v.ieee.getD out none') (bounds d)
 
 /-- the ancestors of every node -/
 def ancestors (g : Graph) : Array (List Nat) :=
@@ -341,6 +357,8 @@ def judge (j : Judge) (c : Capture) (h : String) : Except String (List Json) := 
     values f g r.inputs
   let found ← compare j f vals g.output
   unless found.isEmpty do return found.map fun (o, fs) => verdict j c h o fs
+  unless separates j.base vals g.output do
+    throw s!"the graph's enclosure is too wide to judge at node {g.output}"
   let (k, n) ← localize j f g vals (names (← defaults j.vars))
   let some node := g.nodes[n]? | throw s!"node {n} is no node of the graph"
   return [verdict j c h "structural" (proved ++ [("localization", Json.mkObj [

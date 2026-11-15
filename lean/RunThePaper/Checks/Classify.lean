@@ -10,14 +10,16 @@ pinned: the GRPO objective written as a graph is consistent; with its clipping b
 rounding of the paper's, judged at binary32, numerical; the Dr. GRPO objective a variant, once
 per reading of the standard deviation, which it does not compute; with the importance ratio
 inverted structural, at the ratio's clause and the node that inverts it; with
-`c * c - c * c`, `c = 2 ^ 100`, added inside the ratio, which is zero over the reals and overflows
-binary32, structural at binary32 at the ratio's clause; with it added to the output, after the
-last clause, structural at binary32 at the group mean's clause and the node that adds it; the
-objective plus one plus `e - e`, `e = exp 100`, or plus one plus `s - s` of a sum of `2 ^ 100`
-that the IEEE carrier widens by its reordering bound, structural at the group mean's clause,
-never consistent or numerical, since a wide enclosure does not accord; and unsupported, naming
-the reason, for a rejection, a port the capture lacks and a kind the evaluator does not evaluate.
-A check graph records its wire kind as its operator.
+`c * c - c * c`, `c = 2 ^ 100`, added inside the ratio or to the output, which is zero over the
+reals and overflows binary32, unsupported at binary32 as too wide, an enclosure with no bounds
+showing no separation, and consistent at binary64; the objective plus one plus `e - e`,
+`e = exp 100`, wide at both carriers, unsupported as too wide; plus one plus `s - s` of a sum of
+`2 ^ 100`, exact over the reals and apart from the suite, structural at the group mean's clause
+and the node that adds the one; the objective as `o + (((0 * o + b) + 1) - b) - 1`, `b = 2 ^ 60`,
+exact over the reals and one off in every execution, and as `o + (o - o)`, never consistent or
+structural, its IEEE enclosure wider than the suite's; and unsupported, naming the reason, for a
+rejection, a port the capture lacks and a kind the evaluator does not evaluate. A check graph
+records its wire kind as its operator.
 
 Run records of the same cases are judged in black mode: the suite's own midpoints are consistent; the upper bound of the paper's reading at
 the binary32 carrier, judged at binary32, numerical; the midpoints of Dr. GRPO's suite a variant,
@@ -154,11 +156,11 @@ def ratioOverflow : List Spec :=
 def outputOverflow : List Spec :=
   grpoNodes [0, 1] "6/5" ++ (overflow 43 []).take 3 ++ [op "add" [42, 45] []]
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c4","code":"sub at grpo.py:9","node":9},"mode":"white","outcome":"structural","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the graph's enclosure is too wide to judge at node 47","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary32" ratioOverflow))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c11","code":"add at grpo.py:46","node":46},"mode":"white","outcome":"structural","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the graph's enclosure is too wide to judge at node 46","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary32" outputOverflow))
 
@@ -175,7 +177,7 @@ def sumOffByOne : List Spec :=
     red "reduce_sum" 48 0 [], op "sub" [49, 49] [], cst "1", op "add" [51, 50] [],
     op "add" [42, 52] []]
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c11","code":"add at grpo.py:48","node":48},"mode":"white","outcome":"structural","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the graph's enclosure is too wide to judge at node 48","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" expOffByOne))
 
@@ -190,6 +192,29 @@ def sumOffByOne : List Spec :=
 /-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"consistent","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"suite","source":"enclosure"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" outputOverflow))
+
+/-- the GRPO objective `o` as `o + (((0 * o + b) + 1) - b) - 1`, `b = 2 ^ 60`: exact over the
+reals, one off in every execution of either format -/
+def floatOffByOne : List Spec :=
+  grpoNodes [0, 1] "6/5" ++ [cst "0", op "mul_elem" [43, 42] [], cst "1152921504606846976",
+    op "add" [44, 45] [], cst "1", op "add" [46, 47] [], op "sub" [48, 45] [],
+    op "sub" [49, 47] [], op "add" [42, 50] []]
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"numerical","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary64" floatOffByOne))
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"numerical","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary32" floatOffByOne))
+
+/-- the GRPO objective `o` as `o + (o - o)`: the objective, its enclosure over the reals three
+times as wide -/
+def selfSub : List Spec := grpoNodes [0, 1] "6/5" ++ [op "sub" [42, 42] [], op "add" [42, 43] []]
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"numerical","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary64" selfSub))
 
 /-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the capture rejects aten.gather.default at grpo.py:3: NotImplementedError: unsupported PyTorch op: aten.gather.default","schemaVersion":"1.1.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in

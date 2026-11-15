@@ -791,6 +791,20 @@ def test_sandbox_starts_the_child_under_unshare_on_every_platform(
     assert len(started) == 3
 
 
+def test_chain_follows_each_link_on_the_path_on_every_platform(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    usr = tmp_path / "usr" / "python3"
+    links = {str(tmp_path / "bin"): "venv/bin", str(tmp_path / "venv" / "bin" / "python"): str(usr)}
+    monkeypatch.setattr(Path, "is_symlink", lambda p: str(p) in links)
+    monkeypatch.setattr(Path, "readlink", lambda p: Path(links[str(p)]))
+    assert cli.chain(tmp_path / "bin" / "python") == [
+        [str(tmp_path / "bin"), "venv/bin".replace("/", os.sep)],  # a folder, relative
+        [str(tmp_path / "venv" / "bin" / "python"), str(usr)],  # the file, absolute
+    ]
+    assert cli.chain(usr) == []
+
+
 def case(shape: list[int], judged: bool = True, datum: str = "1/2") -> dict[str, object]:
     out = {"loss": {"shape": [], "lo": ["0"], "hi": ["1"]}} if judged else {}
     return {"inputs": {"logp": {"shape": shape, "data": [datum] * shape[0]}}, "outputs": out}

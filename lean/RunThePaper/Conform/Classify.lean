@@ -34,16 +34,22 @@ enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in th
   entry's shape, realize no entry, are no input, descend from exactly the ports the entry's
   sub-computation reads (`reads`, the probe evaluated over the ports), and descend from a realizer
   of each entry the clause's entry consumes; a node that only moves values, `broadcast_to` or
-  `reshape`, is none. The node is the first candidate that is the output, or that is read, looking
-  through the moves, by a node that is no candidate or by one that combines it with no other value
-  computed from the ports: where the sub-computation is consumed, or carried on by a step of one
-  operand that may as well be a later clause's, never a part that a candidate combines with
-  another. When every
-  entry is realized, the clause is the first entry no other entry consumes whose shape is the
-  output's, and the node the first that descends from one of its realizers, has its shape and does
-  not realize it. An entry the default assignment does not compute is left out. When no node is
-  the clause's, the verdict is `unsupported`, naming why: a structural verdict of a graph always
-  names its node.
+  `reshape`, is none. The node is the latest candidate whose value, replaced by the entry's probe
+  at the node's shape on every judged case at both carriers, brings the output into accord with
+  the spec at the IEEE carrier: the node that changed. From it the node moves up to its operand,
+  looking through the moves, while it takes one operand computed from the ports and no constant,
+  an `exp`, a `sqrt`, an `inv` or a reduction, and that operand is a candidate. When no
+  candidate's replacement brings the output into accord, the node is the first candidate that is
+  the output, or that is read, looking through the moves, by a node that is no candidate or by one
+  that combines it with no other value computed from the ports. When every entry is realized, the
+  clause is the first entry no other entry consumes whose shape is the output's, and the node the
+  first that descends from one of its realizers, has its shape and does not realize it. An entry
+  the default assignment does not compute is left out. When no node is the clause's, or no entry
+  is left to place, the verdict names no clause and the first separated node: the first node of
+  the entry's shape that realizes no entry, is no input and no move, descends from a realizer of
+  each entry the entry consumes, is no ancestor of a realizer of an entry it does not consume and
+  is apart, at either carrier, from the entry's probe on a judged case; the output when no node
+  is, and always when no entry is left.
 
 A run record, what a target gave on every case of the suite, is judged in black mode by the same
 rules with each recorded value, a point, in place of the graph's output enclosures: `unsupported`
@@ -234,9 +240,27 @@ def reads (j : Judge) (e : MapEntry) (a : List (String × String)) (c : Case) : 
   | .ok d => d.data.foldl Deps.join []
   | .error _ => j.ports
 
-/-- the clause and the node where a graph separates from the spec at an assignment -/
-def localize (j : Judge) (f : FloatFormat) (g : Graph) (vals : List Values)
-    (a : List (String × String)) : Except String (Nat × Nat) := do
+/-- every node's value on one case, node `n` taking the value `x` in place of its own -/
+def evalAt {α : Type} [Context α] (sum : Array α → α) (g : Graph) (ins : List (String × Dense α))
+    (n : Nat) (x : Dense α) : Except String (Array (Dense α)) :=
+  g.nodes.foldlM (init := #[]) fun vals m =>
+    return vals.push (← if m.id == n then pure x else step sum ins vals m)
+
+/-- a graph's values on one case at both carriers, node `n` taking a map entry's probe at an
+assignment, at the node's shape -/
+def swapped (f : FloatFormat) (g : Graph) (c : Case) (n : Nat) (e : MapEntry)
+    (a : List (String × String)) : Except String Values := do
+  let some x := g.nodes[n]? | throw s!"node {n} is no node of the graph"
+  let pe ← e.probe (List.lookup · a) (enclCase c)
+  let pi ← e.probe (List.lookup · a) (ieeeCase f c)
+  return { encl := ← evalAt (fun xs : Array Encl => xs.foldl (· + ·) 0) g (enclCase c) n
+             ⟨x.shape, pe.data⟩
+           ieee := (← evalAt (Ieee.sum f) g (ieeeCase f c) n ⟨x.shape, pi.data⟩).map ieeeEncl }
+
+/-- the clause, when one is placed, and the node where a graph separates from the spec at an
+assignment; `gs` the graph of each case of the suite, `g` the first -/
+def localize (j : Judge) (f : FloatFormat) (gs : List Graph) (g : Graph) (vals : List Values)
+    (a : List (String × String)) : Option Nat × Nat := Id.run do
   let rows : List (Case × Values) :=
     ((j.base.cases.zip vals).filter (·.1.out.isSome)).map fun (r, v) => (r.inputs, v)
   let ps : List (MapEntry × List (Dense Encl)) := j.map.entries.filterMap fun e =>
@@ -253,16 +277,25 @@ def localize (j : Judge) (f : FloatFormat) (g : Graph) (vals : List Values)
   let idx := (List.range g.nodes.size).filter fun n =>
     n == g.output || (up.getD g.output []).contains n
   let rz := ps.map fun (e, ds) => (e, ds, idx.filter (realizes · ds))
+  let port (m : Nat) : Option String :=
+    g.nodes[m]?.bind fun x => if x.kind == .input then some x.port else none
+  let moves (m : Nat) : Bool :=
+    (g.nodes[m]?.map fun x => x.kind == .broadcastTo || x.kind == .reshape).getD false
+  -- the first separated node
+  let first (e : MapEntry) (ds : List (Dense Encl)) : Nat := (idx.find? fun n =>
+      shaped n ds && (port n).isNone && !moves n && !rz.any (·.2.2.contains n) &&
+      rz.all (fun (u, _, rs) => if e.uses.contains u.clause then rs.any (up.getD n []).contains
+        else !rs.any fun r => (up.getD r []).contains n) &&
+      (rows.zip ds).any fun ((_, v), p) =>
+        apart ((flat v).encl.getD n none') ⟨[], p.data⟩ ||
+          apart ((flat v).ieee.getD n none') ⟨[], p.data⟩).getD g.output
   let some (e, ds, _) := rz.find? (·.2.2.isEmpty) | do
     let top := rz.find? fun (e, ds, _) =>
       shaped g.output ds && !ps.any (·.1.uses.contains e.clause)
-    let some (e, ds, rs) := top
-      | throw "the output separates, yet every clause is realized and none computes the output"
+    let some (e, ds, rs) := top | return (none, g.output)
     let some n := idx.find? fun n => rs.any (up.getD n []).contains && shaped n ds && !realizes n ds
-      | throw s!"the output separates, yet no node after clause {e.clause} separates from it"
-    return (e.clause, n)
-  let port (m : Nat) : Option String :=
-    g.nodes[m]?.bind fun x => if x.kind == .input then some x.port else none
+      | return (none, first e ds)
+    return (some e.clause, n)
   let needs := (rows.map fun (c, _) => reads j e a c).foldl Deps.join []
   let ok (n : Nat) : Bool :=
     let from_ := (up.getD n []).filterMap port
@@ -270,8 +303,6 @@ def localize (j : Judge) (f : FloatFormat) (g : Graph) (vals : List Values)
       !rz.any (·.2.2.contains n) &&
       e.uses.all fun u => (rz.find? (·.1.clause == u)).all fun (_, _, rs) =>
         rs.any (up.getD n []).contains
-  let moves (m : Nat) : Bool :=
-    (g.nodes[m]?.map fun x => x.kind == .broadcastTo || x.kind == .reshape).getD false
   let cands := idx.filter fun n => ok n && !moves n
   let parents (m : Nat) : List Nat := (g.nodes[m]?.map (·.parents)).getD []
   let computed (p : Nat) : Bool := (p :: up.getD p []).any fun q => (port q).isSome
@@ -280,10 +311,27 @@ def localize (j : Judge) (f : FloatFormat) (g : Graph) (vals : List Values)
   let ahead := (List.range g.nodes.size).reverse.foldl (init := Array.replicate g.nodes.size [])
     fun (o : Array (List Nat)) n => o.set! n ((idx.filter (parents · |>.contains n)).flatMap
       fun m => if moves m && m != g.output then o.getD m [] else [m])
-  let some n := cands.find? fun n => n == g.output ||
-      (ahead.getD n []).any fun m => !cands.contains m || !combines m
-    | throw s!"no node that reaches the output realizes clause {e.clause}, and none computes it"
-  return (e.clause, n)
+  -- the output accords once the node is the probe
+  let swaps (n : Nat) : Bool :=
+    match (j.base.cases.zip (gs.zip vals)).mapM fun (r, h, v) =>
+        if r.out.isNone then pure v else swapped f h r.inputs n e a with
+    | .ok vs => rounded j.inputs f a j.base vs g.output
+    | .error _ => false
+  -- each node with moves looked through
+  let root := g.nodes.foldl (init := #[]) fun (o : Array Nat) x =>
+    o.push (if moves x.id then (x.parents.head?.bind (o[·]?)).getD x.id else x.id)
+  -- up through steps of one computed operand and no constant
+  let lift (n : Nat) : Nat := (List.range g.nodes.size).foldl (init := n) fun m _ =>
+    match ((parents m).map fun p => root.getD p p).eraseDups with
+    | [p] => if computed p && cands.contains p then p else m
+    | _ => m
+  let found := match cands.reverse.find? swaps with
+    | some n => some (lift n)
+    | none => cands.find? fun n => n == g.output ||
+        (ahead.getD n []).any fun m => !cands.contains m || !combines m
+  match found with
+  | some n => return (some e.clause, n)
+  | none => return (none, first e ds)
 
 /-- a verdict over inputs of digest `h`: the target, the mode, the capture, an outcome with its
 fields -/
@@ -351,19 +399,20 @@ def judge (j : Judge) (c : Capture) (h : String) : Except String (List Json) := 
   unless g.output < g.nodes.size do throw s!"the output {g.output} is no node of the graph"
   bounded j
   let f := floatFormat c.format
-  let vals ← j.base.cases.mapM fun r => do
+  let gvs ← j.base.cases.mapM fun r => do
     let some g := graphOf c r.inputs
       | throw s!"the capture has no graph of the shapes {r.inputs.map fun (n, d) => (n, d.shape)}"
-    values f g r.inputs
+    return (g, ← values f g r.inputs)
+  let vals := gvs.map (·.2)
   let found ← compare j f vals g.output
   unless found.isEmpty do return found.map fun (o, fs) => verdict j c h o fs
   unless separates j.base vals g.output do
     throw s!"the graph's enclosure is too wide to judge at node {g.output}"
-  let (k, n) ← localize j f g vals (names (← defaults j.vars))
+  let (k, n) := localize j f (gvs.map (·.1)) g vals (names (← defaults j.vars))
   let some node := g.nodes[n]? | throw s!"node {n} is no node of the graph"
-  return [verdict j c h "structural" (proved ++ [("localization", Json.mkObj [
-    ("node", toJson n), ("clause", toJson s!"{j.id}:c{k}"),
-    ("code", toJson s!"{node.aten} at {node.source}")])])]
+  let clause := k.toList.map fun k => ("clause", toJson s!"{j.id}:c{k}")
+  return [verdict j c h "structural" (proved ++ [("localization", Json.mkObj
+    ([("node", toJson n)] ++ clause ++ [("code", toJson s!"{node.aten} at {node.source}")]))])]
 
 /-- the verdicts of a capture of digest `h`: one per line, an unsupported one naming its reason -/
 def classify (j : Judge) (c : Capture) (h : String) : List Json :=

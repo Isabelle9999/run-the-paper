@@ -1068,8 +1068,10 @@ def test_conform_writes_every_verdict_rtp_conform_prints_by_its_hash(
 ) -> None:
     folder = stored(tmp_path, monkeypatch)
     where = {"node": 1, "clause": "rtp:grpo:c1", "code": "aten.exp.default at t.py:2"}
+    unplaced = {"node": 2, "code": "aten.sub.Tensor at t.py:3"}
     printed = verdicts(
         {"outcome": "structural", "tolerance": PROVED, "localization": where},
+        {"outcome": "structural", "tolerance": PROVED, "localization": unplaced},
         {
             "outcome": "variant",
             "assignment": {"rtp:grpo:v:lengthNorm": "sequence"},
@@ -1107,6 +1109,7 @@ def test_conform_writes_every_verdict_rtp_conform_prints_by_its_hash(
     said = {line.split(" ", 2)[2] for line in out[2:]}
     assert said == {
         "white structural at rtp:grpo:c1 node 1: aten.exp.default at t.py:2",
+        "white structural at node 2: aten.sub.Tensor at t.py:3",
         "white variant lengthNorm=sequence",
         "white unsupported: a kind is not evaluated",
         "white consistent",

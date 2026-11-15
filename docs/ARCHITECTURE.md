@@ -142,10 +142,14 @@ fed in.
   output. An enclosure with no bounds, an overflow, is never disjoint.
 - Localization. A white `structural` verdict names the first entry of the
   clause map declared next to the definition (`rtp_clause_map`) that no node
-  of the graph realizes, and the first node of that entry's shape that
-  realizes nothing and descends from the realizers of the entries it uses;
-  the verdict carries the node, the clause and the code the node came from. A
-  black verdict has no graph, so it is not localized.
+  of the graph realizes, and among the nodes of that entry's shape that
+  realize nothing and descend from the realizers of the entries it uses, the
+  one whose value, replaced by the clause's probe, brings the output into
+  accord with the spec: the node that changed. The verdict carries the node,
+  the clause and the code the node came from. When no node is the clause's,
+  the verdict names the first separated node, the first such node apart from
+  the clause's probe, and no clause. A black verdict has no graph, so it is
+  not localized.
 
 Every line `rtp_conform` prints is loaded as a `Verdict` and written to
 `verdicts/verdict.<hash>.json` beside the gate's reports; nothing is written

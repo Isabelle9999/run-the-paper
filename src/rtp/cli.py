@@ -520,7 +520,8 @@ def said(v: contract.Verdict) -> str:
     """what a verdict says beyond its outcome: where it separates, or the assignment it matches"""
     if v.localization is not None:
         loc = v.localization
-        return f" at {loc.clause} node {loc.node}: {loc.code}"
+        at = "" if loc.clause is None else f" {loc.clause}"
+        return f" at{at} node {loc.node}: {loc.code}"
     if v.assignment is not None:
         return " " + ",".join(f"{i.rpartition(':')[2]}={o}" for i, o in v.assignment.items())
     return f": {v.reason}" if v.reason is not None else ""

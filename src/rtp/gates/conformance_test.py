@@ -413,7 +413,7 @@ def test_the_reference_is_numerical_in_white_mode() -> None:
 
 
 MUTATED = {  # the operator and line of the mutated computation
-    "c1": ("aten.sum.default", 17),
+    "c1": ("aten.div.Tensor", 17),
     "c2": ("aten.mean.default", 18),
     "c3": ("aten.div.Tensor", 20),
     "c4": ("aten.sub.Tensor", 21),

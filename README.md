@@ -62,8 +62,10 @@ or the one operator that stopped it; `rtp conform --black` calls the function
 on every case instead and records what it gave. `rtp conform` then runs
 `lake exe rtp_conform` on the capture or the run record and writes every
 verdict it prints, by its hash, beside the gate's reports: `consistent`,
-`numerical`, `structural` with the node and the clause where the graph
-separates from the spec, `variant` with the assignment the code matches, or
+`numerical`, `structural` with the node whose replacement by the clause's
+value brings the output into accord and that clause, or, when no clause is
+placed, the first node that separates and no clause, `variant` with the
+assignment the code matches, or
 `unsupported` with its reason. A verdict says the code agrees with the spec
 on the judged inputs within the tolerance it names, not that the method
 works.

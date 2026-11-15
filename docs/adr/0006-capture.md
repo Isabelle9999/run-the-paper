@@ -20,25 +20,54 @@ instead of graphs, the one rejection that stopped it.
 
 ## Rules
 
-- The child runs as `python -I` in a fresh empty folder, with an empty
-  environment, its request on standard input, and a timeout of 300 s. The
-  kernel contains it: `unshare` starts it in new user, network and process
-  namespaces, so the child and every process it starts see only a loopback
-  that is down, and all of them die with `unshare`, which is killed at the
-  timeout, a process that started a session of its own among them. Where
-  those namespaces cannot be made, on a platform other than Linux or without
-  `unshare`, nothing runs and the capture is a rejection naming why.
+- The child runs as `python -I` with `HOME` and `TMPDIR` its own folder as
+  its whole environment, its request on standard input, and a timeout of
+  300 s. The kernel contains it: `unshare` starts it in new user, mount,
+  network and process namespaces with a proc of the new process namespace.
+  There, before the script runs, an empty `tmpfs` is mounted on `/run`,
+  `/var/run`, `/tmp`, `/var/tmp`, `/dev/shm`, `/mnt`, `/media`, `/home`,
+  `/root` and the user's home, where each exists; the repository, the
+  interpreter's prefixes, the script's folder and the temporary folder that
+  holds the adapter and a clone are bound back at their own paths, the
+  links on the interpreter's path made again, and the repository's
+  `private/` masked in turn. Every mount is then made read-only with one
+  recursive `mount_setattr`, a fresh empty `tmpfs` is mounted on the child's
+  folder, the one writable path, and a user namespace nested in the first
+  locks the mounts: the child keeps no right to make them writable again or
+  to unmount them. The child and every process it starts see only a
+  loopback that is down and only their own processes, and all of them die
+  with `unshare`, which is killed at the timeout, a process that started a
+  session of its own among them.
+- Where those namespaces or mounts cannot be made, on a platform other than
+  Linux, without `unshare`, on a kernel before 5.12, or where the kernel
+  refuses unprivileged user namespaces, nothing of the target runs: the
+  command prints why and exits 1, and no capture is written.
+- The result comes back on its own channel: a pipe whose write end is the
+  child's one extra descriptor. The jail writes a first line on it once the
+  mounts are locked, so a pipe without it means the sandbox was not made;
+  the child writes its result after it. Standard output and standard error
+  are one log, shown in a rejection's reason and never read as a result, so
+  what the target prints or writes to descriptor 1 changes nothing judged.
 - Before the target is loaded the child installs an audit hook that refuses
   every socket event, `subprocess.Popen`, `os.system`, `os.exec*`,
   `os.spawn*`, `os.posix_spawn`, `os.fork*` and `ctypes.dlopen`. It is a
   first refusal, not the containment: `_posixsubprocess.fork_exec` raises no
-  audit event and passes it, which is why the namespaces are what holds. The
-  target's printing goes to standard error, so the result alone is on
-  standard output.
-- What is contained is the network and the processes' lifetime. What is not:
-  files the user can read stay readable and writable, as the namespace maps
-  the user to its root, and native code runs with those rights. Capture code
-  you do not trust only inside a container or a virtual machine.
+  audit event and passes it, which is why the namespaces are what holds.
+- The threat model: the sandbox protects the repository, the checker, the
+  artifacts, the user's files and the network from the target, which writes
+  only its own folder, gone when it ends, and reads only what is bound back:
+  the repository but `private/`, the interpreter with its packages, the
+  system folders outside the masks, and its own request. A read-only mount
+  does not refuse a connection to a Unix socket, and libc reached through
+  `ctypes` raises no audit event, so the masks are what hide the host's
+  sockets, a session bus among them, which could start a process outside the
+  namespaces; a socket of the host's network namespace that is not on the
+  file system is out of reach of the new one. What the target prints, and
+  the text of its exception, is a rejection's reason and is committed with
+  the capture and the verdict: it can carry only what the target can read.
+  A verdict is about the code as it ran. The target runs in the process
+  that records its capture and can reach the result pipe, so code written
+  to deceive its own capture is outside what any verdict claims.
 - The adapter is the script `lake exe rtp_conform adapter` prints, the one the
   tensor library generates. Its entry point takes one user input, and a spec
   has several, so the child offers every exported node to the adapter on its

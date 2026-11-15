@@ -16,6 +16,9 @@ definition alone would say. The enclosed engine writes every suite, and a linked
 proof that its enclosed evaluation encloses its evaluation over the reals, so
 `enclosedSuite_encloses` covers every bound it writes; the exact engine has no suite-level theorem
 and writes none. A drawn case the engine does not determine refuses the suite.
+
+The linked specs and the binding are in `RunThePaper.Vectors.Bind`, a module of the library, so
+the checks build them with the library.
 -/
 
 open Lean RunThePaper.Artifact

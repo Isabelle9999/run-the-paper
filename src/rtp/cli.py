@@ -1,11 +1,13 @@
 """Command-line entry: `uv run rtp <command>`."""
 
+import contextlib
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from fractions import Fraction
 from importlib import metadata
 from pathlib import Path
@@ -164,9 +166,10 @@ def vectors(ids: list[str]) -> int:
     """Write the named specs' vector suites, or every spec's, to `artifacts/<name>/`.
 
     The executable prints one suite per line, the default assignment first; each is written as
-    `vectors.<hash>.json`, the spec's earlier suites are removed, `latest.json` names the spec and
-    the default assignment's suite, and every suite prints its assignment, engine, number of cases
-    and widest enclosure. Unknown ids exit 2, a failed build or run 1.
+    `vectors.<hash>.json`, the spec's earlier suites are removed but those a stored verdict of the
+    spec names as its tolerance, a variant's suite that `rtp conform` wrote, `latest.json` names
+    the spec and the default assignment's suite, and every suite prints its assignment, engine,
+    number of cases and widest enclosure. Unknown ids exit 2, a failed build or run 1.
     """
     entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
     unknown = sorted(set(ids) - {e.id for e in entries})
@@ -194,8 +197,15 @@ def vectors(ids: list[str]) -> int:
             return 1
         folder = ROOT / "artifacts" / e.id.removeprefix("rtp:")
         folder.mkdir(parents=True, exist_ok=True)
+        named = set()  # the suites the spec's stored verdicts are judged by
+        for p in folder.glob(f"{bundle.STORE}/verdict.*.json"):
+            with contextlib.suppress(ValueError, TypeError):
+                w = migrate.load(p, contract.Verdict)
+                if w.specHash == suites[0].specHash and w.tolerance is not None:
+                    named.add(f"vectors.{w.tolerance.id}.json")
         for old in folder.glob("vectors.*.json"):
-            old.unlink()
+            if old.name not in named:
+                old.unlink()
         names = []
         for v in suites:
             names.append(f"vectors.{hash.hash_of(v)}.json")
@@ -242,44 +252,141 @@ def gate(ids: list[str]) -> int:
     return 1 if found else 0
 
 
-def sandbox(script: Path, request: str, timeout: float = TIMEOUT) -> tuple[int | None, str, str]:
-    """Run a child script isolated: its exit code, standard output and standard error.
+UNSHARE = [
+    "--user",
+    "--map-root-user",
+    "--mount",
+    "--net",
+    "--pid",
+    "--fork",
+    "--kill-child",
+    "--mount-proc",  # the new pid namespace's proc alone
+]
+MASKED = tuple(  # empty in the jail
+    f"/{p}" for p in ("run", "var/run", "tmp", "var/tmp", "dev/shm", "mnt", "media", "home", "root")
+)
+JAIL = """\
+import ctypes, json, os, runpy, sys
+c = ctypes.CDLL(None, use_errno=True)
+c.syscall.argtypes = [ctypes.c_long] * 2 + [ctypes.c_char_p, ctypes.c_long] * 2
+c.mount.argtypes = [ctypes.c_char_p] * 3 + [ctypes.c_ulong, ctypes.c_char_p]
+here, ro = os.getcwd(), (1).to_bytes(8, sys.byteorder) + bytes(24)  # mount_attr, rdonly set
+masked, kept, links, hidden = json.loads(sys.argv.pop(1))
 
-    `python -I` in a fresh empty folder, with an empty environment and the request on standard
-    input. The kernel contains it: `unshare` starts it in new user, network and process
-    namespaces, so it and every process it starts have no network but a loopback that is down, and
-    all of them die with `unshare`, which is killed at the timeout, the exit code then None. Where
-    no such namespaces can be made, on a platform other than Linux or without `unshare`, nothing
-    runs and the exit code is None.
+
+def mount(src, at, kind, flags, data):
+    if c.mount(src, at.encode(), kind, flags, data):
+        raise OSError(ctypes.get_errno(), f"{os.strerror(ctypes.get_errno())}: {at}")
+
+
+def mask(ps):
+    for p in ps:
+        if os.path.isdir(p):
+            mount(b"tmpfs", p, b"tmpfs", 6, b"mode=755")  # nosuid, nodev
+
+
+fds = [os.open(p, os.O_PATH) for p in kept]  # held before the masks hide them
+mask(masked)
+for fd, p in zip(fds, kept):
+    os.makedirs(p, exist_ok=True)
+    mount(f"/proc/self/fd/{fd}".encode(), p, None, 4096 | 16384, None)  # bind, recursive
+    os.close(fd)
+for at, to in links:  # the interpreter's links the masks hid
+    if not os.path.lexists(at):
+        os.makedirs(os.path.dirname(at), exist_ok=True)
+        os.symlink(to, at)
+mask(hidden)
+os.makedirs(here, exist_ok=True)
+if c.syscall(442, -100, b"/", 0x8000, ro, 32):  # mount_setattr, recursive
+    raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()))
+mount(b"tmpfs", here, b"tmpfs", 6, b"mode=700")
+os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNS)  # a new owner, the mounts locked
+os.chdir(here)
+sys.argv = sys.argv[1:]
+os.write(int(sys.argv[1]), b"contained\\n")
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+def chain(p: Path) -> list[list[str]]:
+    """every link met resolving a path, with what it reads"""
+    out: list[list[str]] = []
+    while q := next((a for a in [p, *p.parents][::-1] if a.is_symlink()), None):
+        to = q.readlink()
+        out.append([str(q), str(to)])
+        p = Path(os.path.normpath(q.parent / to / p.relative_to(q)))
+    return out
+
+
+def view(script: Path, keep: list[Path]) -> str:
+    """What the jail mounts: the folders it masks with an empty file system; the ones it binds
+    back, the repository, the interpreter, the script's folder and `keep`; the links to the
+    interpreter it makes again; and the folders it masks in those."""
+    ps = {Path(os.path.realpath(p)) for p in (ROOT, sys.prefix, sys.base_prefix, script.parent)}
+    ps |= {Path(os.path.realpath(p)) for p in keep}
+    kept = sorted(str(p) for p in ps if not any(q != p and p.is_relative_to(q) for q in ps))
+    links = chain(Path(sys.executable).absolute())
+    return json.dumps([[*MASKED, str(Path.home())], kept, links, [str(ROOT / "private")]])
+
+
+def sandbox(
+    script: Path, request: str, timeout: float = TIMEOUT, keep: list[Path] | None = None
+) -> tuple[int | None, str, str]:
+    """Run a child script contained: its exit code, its result and its log.
+
+    `python -I` with the request on standard input and the write end of a pipe as its one extra
+    descriptor, whose number is its argument: the result is what it writes there, and standard
+    output and standard error are its log, never read as a result. `unshare` starts it in new
+    user, mount, network and process namespaces with a proc of its own; there, before the script
+    runs, an empty file system is mounted on every folder of `MASKED` and on the user's home, so
+    no socket of the host, such as a session bus, and no file of the user is reached; the
+    repository, the interpreter, the script's folder and the folders of `keep` are bound back,
+    the repository's `private/` masked in turn; every mount is made read-only, a fresh empty file
+    system is mounted on its folder, the one writable path, its home and its temporary folder,
+    and a user namespace nested in the first locks the mounts read-only. It and every process it
+    starts have no network but a loopback that is down, and all of them die with `unshare`, which
+    is killed at the timeout, the exit code then None. Where the namespaces or the mounts cannot
+    be made, on a platform other than Linux, without `unshare`, or where the kernel refuses them,
+    the script does not run and `OSError` says why.
     """
     jail = shutil.which("unshare") if sys.platform == "linux" else None
     if jail is None:
-        return (
-            None,
-            "",
-            f"the sandbox needs Linux namespaces and unshare, which {sys.platform} lacks",
-        )
-    cmd = [jail, "--user", "--map-root-user", "--net", "--pid", "--fork", "--kill-child"]
-    with (
-        tempfile.TemporaryDirectory() as tmp,
-        subprocess.Popen(
-            [*cmd, sys.executable, "-I", str(script)],
-            cwd=tmp,
-            env={},
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-        ) as p,
-    ):
+        raise OSError(f"the sandbox needs Linux namespaces and unshare, which {sys.platform} lacks")
+    cmd = [jail, *UNSHARE, sys.executable, "-I", "-c", JAIL, view(script, keep or [])]
+    r, w = os.pipe()
+    got: list[bytes] = []
+    with os.fdopen(r, "rb") as res, tempfile.TemporaryDirectory() as tmp:
         try:
-            out, err = p.communicate(request, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            p.kill()  # the namespace goes with it
-            p.communicate()
-            return None, "", f"no result within {timeout} s"
-    return p.returncode, out, err
+            p = subprocess.Popen(
+                [*cmd, str(script), str(w)],
+                cwd=tmp,
+                env={"HOME": tmp, "TMPDIR": tmp},
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                pass_fds=(w,),
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+        finally:
+            os.close(w)  # the child's alone
+        reader = threading.Thread(target=lambda: got.append(res.read()))
+        reader.start()
+        with p:
+            try:
+                log, _ = p.communicate(request, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                p.kill()  # the namespace goes with it
+                p.communicate()
+                log = None
+        reader.join()
+    if log is None:
+        return None, "", f"no result within {timeout} s"
+    head, _, result = got[0].decode("utf-8", "replace").partition("\n")
+    if head != "contained":
+        raise OSError(f"the sandbox cannot contain the child: {log.strip()[-500:]}")
+    return p.returncode, result, log
 
 
 def named[M: contract.Base](p: Path, model: type[M]) -> M:
@@ -356,7 +463,8 @@ def captured(
     from a temporary clone at its commit for a repository target; a refused operator, a target
     that does not load or export, and a child that does not finish are the capture's rejection.
     An unknown id or port exits 2; torch missing, a spec without a suite, a failed clone or
-    adapter, or a child result that does not read exits 1.
+    adapter, a sandbox that cannot contain the child, or a child result that does not read
+    exits 1.
     """
     b = bound("rtp capture", id, text, ports)
     if isinstance(b, int):
@@ -387,7 +495,11 @@ def captured(
             "lower": lowered,
             "adapter": str(Path(tmp) / "adapter.py"),
         }
-        done, out, err = sandbox(Path(child.__file__), json.dumps(request))
+        try:
+            done, out, err = sandbox(Path(child.__file__), json.dumps(request), keep=[Path(tmp)])
+        except OSError as x:
+            print(f"rtp capture: {x}")
+            return 1
     try:
         if done == 0:
             result = graph.lower(json.loads(out), fmt, lowered)
@@ -431,7 +543,8 @@ def ran(id: str, text: str, ports: dict[str, str], fmt: str) -> tuple[Path, reco
 
     The target is called in the sandbox, from a temporary clone at its commit for a repository
     target; a target that does not load and a child that does not finish are the run's reason.
-    Exits as `bound` does, and 1 on a failed clone or a child result that does not read.
+    Exits as `bound` does, and 1 on a failed clone, a sandbox that cannot contain the child, or a
+    child result that does not read.
     """
     b = bound("rtp conform", id, text, ports)
     if isinstance(b, int):
@@ -451,7 +564,11 @@ def ran(id: str, text: str, ports: dict[str, str], fmt: str) -> tuple[Path, reco
                 {n: x.model_dump(mode="json") for n, x in c.inputs.items()} for c in suite.cases
             ],
         }
-        done, out, err = sandbox(Path(runner.__file__), json.dumps(request))
+        try:
+            done, out, err = sandbox(Path(runner.__file__), json.dumps(request), keep=[Path(tmp)])
+        except OSError as x:
+            print(f"rtp conform: {x}")
+            return 1
     try:
         if done == 0:
             raw = json.loads(out)
@@ -469,7 +586,8 @@ def said(v: contract.Verdict) -> str:
     """what a verdict says beyond its outcome: where it separates, or the assignment it matches"""
     if v.localization is not None:
         loc = v.localization
-        return f" at {loc.clause} node {loc.node}: {loc.code}"
+        at = "" if loc.clause is None else f" {loc.clause}"
+        return f" at{at} node {loc.node}: {loc.code}"
     if v.assignment is not None:
         return " " + ",".join(f"{i.rpartition(':')[2]}={o}" for i, o in v.assignment.items())
     return f": {v.reason}" if v.reason is not None else ""

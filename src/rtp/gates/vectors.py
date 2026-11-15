@@ -4,8 +4,10 @@ A client feeds a case's inputs to a function, one keyword argument per port, and
 back against the case's bounds, so a suite is only as good as these: every input port the
 signature declares (its inputs and its parameters) and no other, each tensor filling its shape at
 the rank and the fixed sizes its port declares, every symbolic dimension one size across the ports
-of a case, an output for every declared output or for none (a case with none is unjudged), and
-every enclosure ordered and filling its shape. The engine is part of what a suite claims:
+of a case, an output for every declared output or for none (only a singular case may have none),
+and every enclosure ordered and filling its shape. The drawn cases come first and one case per
+singular input the generator names last, so a suite has at least as many cases as singular names.
+The engine is part of what a suite claims:
 `lean_exact` is the certified level, so it writes points, at format `exact`; only the interval
 engine widens. A field of the wrong type and a string that is no rational the contract takes are
 skipped here: the schema gate reports them. Which variants a suite assigns is the structure gate's.
@@ -24,6 +26,7 @@ HINTS = {
     "vectors/enclosure": "write the suite again: every bound pair ordered, one per entry",
     "vectors/shape": "feed every port the signature declares and no other, at its shape",
     "vectors/engine": "the exact engine writes points at format exact; widen with lean_interval",
+    "vectors/unjudged": "write the suite again: each drawn case with its output, the singular last",
 }
 
 RAT = TypeAdapter(contract.Rat)
@@ -141,6 +144,19 @@ def ported(path: str, at: str, c: object, sig: object) -> list[Finding]:
     return out + shapes(path, at, given, ins, sizes) + shapes(path, at, got, outs, sizes)
 
 
+def unjudged(path: str, cases: list[object], singular: list[object]) -> list[Finding]:
+    """Every drawn case with an output; only the singular cases, the last ones, may have none."""
+    k = len(cases) - len(singular)
+    if k < 0:
+        says = f"{len(cases)} cases for the generator's {len(singular)} singular inputs"
+        return [Finding("vectors/unjudged", path, says)]
+    return [
+        Finding("vectors/unjudged", path, f"case {i}: a drawn case with no expected output")
+        for i, c in enumerate(cases[:k])
+        if isinstance(c, dict) and c.get("outputs") == {}  # else the schema gate's
+    ]
+
+
 def suite(doc: object, spec: object, path: str) -> list[Finding]:
     """One suite: its engine and format agree, and every case encloses at the signature's ports."""
     exact = bundle.txt(doc, "engine") == "lean_exact"
@@ -148,8 +164,10 @@ def suite(doc: object, spec: object, path: str) -> list[Finding]:
     out = []
     if exact and fmt is not None and fmt != "exact":
         out.append(Finding("vectors/engine", path, f"the exact engine judged at format {fmt}"))
+    cases = bundle.lst(doc, "cases")
+    out += unjudged(path, cases, bundle.lst(bundle.obj(doc, "generator"), "singular"))
     sig = bundle.obj(spec, "signature")
-    for k, c in enumerate(bundle.lst(doc, "cases")):
+    for k, c in enumerate(cases):
         out += bounds(path, f"case {k}", bundle.obj(c, "outputs"), exact)
         fed = isinstance(c, dict) and isinstance(c.get("inputs"), dict)  # else the schema gate's
         if sig and fed:  # with no one spec, or a spec with no signature, no ports to read

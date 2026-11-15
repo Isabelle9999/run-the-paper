@@ -42,12 +42,25 @@ sum divided by its count.
   underflow term, since a sum below the normal range is exact. So the bound
   holds for every order and every grouping of the same leaves.
 - `eval_contains` carries these theorems through `eval` node by node
-  (`eval_sim`). It is the bound a `numerical` or `structural` verdict names:
-  where the graph evaluates at the IEEE carrier, every node's enclosure holds
-  the node's real value and its value in every execution in the format with
-  every operation rounded to nearest-even and every sum in any order. The
+  (`eval_sim`). It is the bound a white `structural` verdict names, and no
+  `numerical` one: it bounds the graph's evaluation, not its distance from
+  the spec evaluated at the same carrier, which is what `numerical` compares,
+  so an output that meets only that spec is `unsupported`. Where the graph
+  evaluates at the IEEE carrier, every node's enclosure holds the node's
+  real value and its value in every execution in the format with every
+  operation rounded to nearest-even and every sum in any order. The
   second claim assumes `exp` and `log` correctly rounded, which a math
   library need not give.
+- A black verdict evaluates no graph, so no black verdict names
+  `eval_contains`, and none is `structural`. A recorded value outside the
+  suite's enclosure, which the vectors engine proves holds the spec's real
+  value, and outside the spec evaluated at the IEEE carrier of the run's
+  format says the values differ, not that the structure does: the reference
+  computed at a lower precision than its format lands there too. Such a run
+  is `unsupported`, naming why, and the gate refuses a black `structural`
+  verdict. A run whose target raised on a case its
+  suite judges, the sandbox refusing what it tried among the causes, is
+  `unsupported`, naming the case and the reason.
 - A kind without such a theorem is not approximated. `eval` refuses it,
   naming the node. Powers, the trigonometric and hyperbolic functions and
   every activation other than those listed in `supported` are refused, and

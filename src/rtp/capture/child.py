@@ -1,4 +1,5 @@
-"""The capture child, run as `python -I child.py` in the sandbox with its request on stdin.
+"""The capture child, run in the sandbox with its request on stdin and its result written to the
+descriptor its argument names, so that what the target writes to stdout is no result.
 
 It imports nothing of `rtp`, so it runs with the standard library and torch alone. Before the
 target is loaded it installs an audit hook that refuses sockets, new processes, forks and native
@@ -178,14 +179,15 @@ def run(torch: Any, req: dict[str, Any]) -> dict[str, Any]:
     return {"graphs": graphs}
 
 
-def main(torch: Any, stdin: IO[str], stdout: IO[str]) -> int:
+def main(torch: Any, stdin: IO[str], out: IO[str]) -> int:
     """read the request, capture with the target's printing sent to stderr, write the result"""
     req = json.load(stdin)
     with contextlib.redirect_stdout(sys.stderr):
         result = run(torch, req)
-    stdout.write(json.dumps(result) + "\n")
+    out.write(json.dumps(result) + "\n")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(importlib.import_module("torch"), sys.stdin, sys.stdout))
+    with os.fdopen(int(sys.argv[1]), "w", encoding="utf-8") as result:
+        raise SystemExit(main(importlib.import_module("torch"), sys.stdin, result))

@@ -331,6 +331,18 @@ def test_verdict_outcome_rules() -> None:
             contract.Verdict.model_validate(verdict(outcome=outcome, localization=where, **over))
 
 
+def test_a_structural_verdict_may_place_no_clause() -> None:
+    bare = {"node": 3, "code": "f.py:10"}
+    v = contract.Verdict.model_validate(verdict(outcome="structural", localization=bare))
+    dumped = v.model_dump(mode="json")
+    assert dumped["localization"] == bare  # no clause key, so it hashes as written
+    exported("verdict").validate(dumped)
+    placed = {**bare, "clause": "rtp:grpo:c1"}
+    w = contract.Verdict.model_validate(verdict(outcome="structural", localization=placed))
+    assert w.model_dump(mode="json")["localization"] == placed
+    assert contract.Verdict.model_validate(w.model_dump(mode="json")) == w
+
+
 def test_an_unsupported_verdict_names_its_reason_and_no_tolerance() -> None:
     v = contract.Verdict.model_validate(
         verdict(outcome="unsupported", tolerance=None, reason="node 4 (relu): not evaluated")

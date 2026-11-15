@@ -130,17 +130,32 @@ fed in.
   with every node rounded outward. A run's values are points at both. The
   outcome is decided in order: `unsupported` with its reason (a rejection, a
   port the spec does not have, a kind the evaluator does not evaluate, a run
-  with no outputs), and no tolerance; `consistent` when every judged case
-  meets the suite's enclosure, the tolerance that suite; `numerical` when it
-  meets the spec evaluated at the same IEEE carrier, the tolerance the bound
-  `Ieee.eval_contains` proves; `variant`, once per other assignment of the
-  variants whose suite it meets, with that assignment; and `structural`
-  otherwise.
+  with no outputs or one whose target raised on a judged case), and no
+  tolerance; `consistent` when on every judged case
+  the output's enclosure at both carriers, over the reals and in every
+  execution of the format, meets the suite's enclosure and is no wider, the
+  tolerance that suite; `unsupported`, no proved bound for the IEEE execution
+  at the format, when it meets only the spec evaluated at the same IEEE
+  carrier, since no theorem bounds that comparison (`Ieee.eval_contains`
+  bounds the graph's evaluation, not its distance from the spec), so
+  `numerical` is not emitted; `variant`, once per other assignment of the
+  variants whose suite encloses it as `consistent` requires, with that
+  assignment and that suite; `structural` when on some judged case an enclosure
+  of the output at either carrier is disjoint from the suite's, the tolerance
+  `Ieee.eval_contains`, for a graph only: a run, with no graph to tell a
+  numerical difference from a structural one, is `unsupported` there; and
+  otherwise `unsupported`, the graph's enclosure too wide to judge at its
+  output. An enclosure with no bounds, an overflow, is never disjoint.
 - Localization. A white `structural` verdict names the first entry of the
   clause map declared next to the definition (`rtp_clause_map`) that no node
-  of the graph realizes, and the first node of that entry's shape that
-  realizes nothing and descends from the realizers of the entries it uses;
-  the verdict carries the node, the clause and the code the node came from. A
+  of the graph realizes, and among the nodes of that entry's shape that
+  realize nothing and descend from the realizers of the entries it uses, the
+  one whose value, replaced by the clause's probe, brings the output into
+  accord with the spec: the node that changed. The verdict carries the node,
+  the clause and the code the node came from. When no replacement does, a
+  node that reads another port than the clause does among them, the verdict
+  names the clause and its first separated node, the first such node apart
+  from the clause's probe; when there is none, no clause and the output. A
   black verdict has no graph, so it is not localized.
 
 Every line `rtp_conform` prints is loaded as a `Verdict` and written to
@@ -208,12 +223,15 @@ parameters (and all of its outputs or none) at one size per symbolic
 dimension, and an exact suite at format exact with points only.
 `conformance` reads every verdict with the capture or run record it names: the
 record is under `captures/` for the verdict's mode, hashes to that name, and
-is of the verdict's spec, suite and target; a judged outcome names its suite
-and was not judged on a record that rejects, an unsupported one names its
+is of the verdict's spec, suite and target, and every file of `captures/` is
+such a record that a verdict names; a judged outcome names its suite
+and was not judged on a record that rejects, a black one is never
+`structural`, an unsupported one names its
 reason and no tolerance; a variant pins every variant at an assignment other
 than the default; a localization is a node of every graph of the capture,
-with that node's code; `consistent` is the suite's enclosure, `numerical`
-and `structural` a bound proved in `RunThePaper.Conform`. `corpus` is the
+with that node's code; `consistent` is the suite's enclosure, `structural`
+the bound proved in `RunThePaper.Conform`, and `numerical` the theorem of a
+property the spec lists as proved. `corpus` is the
 seventh and reads the whole corpus at once: one report per coverage value no
 spec carries yet.
 

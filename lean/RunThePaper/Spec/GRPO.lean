@@ -73,14 +73,19 @@ def tokenTerm (v : Variants) (logp logpOld logpRef a : α) : α :=
   | some β => surrogate v.clip (ratio logp logpOld) a - (β : α) * klEstimate logp logpRef
   | none => surrogate v.clip (ratio logp logpOld) a
 
-/-- the GRPO objective of one group: each output's masked token terms, summed and divided by the
-output's length when `lengthNorm`, averaged over the group -/
+/-- output `i`'s term: its masked token terms, summed and divided by its length when
+`lengthNorm` -/
+def outputTerm (v : Variants) {g t : Nat} (logp logpOld logpRef : Tensor α [g, t])
+    (reward : Tensor α [g]) (mask : Tensor α [g, t]) (i : Fin g) : α :=
+  let s := Tensor.sumSpec (Tensor.ofFn fun j : Fin t =>
+    mask[(i, j)] * tokenTerm v logp[(i, j)] logpOld[(i, j)] logpRef[(i, j)] (advantage v reward i))
+  if v.lengthNorm then s / Tensor.sumSpec (Tensor.ofFn fun j : Fin t => mask[(i, j)]) else s
+
+/-- the GRPO objective of one group: each output's term averaged over the group -/
 def grpoObjective (v : Variants) {g t : Nat} (logp logpOld logpRef : Tensor α [g, t])
     (reward : Tensor α [g]) (mask : Tensor α [g, t]) : Tensor α [] :=
-  Tensor.scalar <| Tensor.sumSpec (Tensor.ofFn fun i : Fin g =>
-    let s := Tensor.sumSpec (Tensor.ofFn fun j : Fin t =>
-      mask[(i, j)] * tokenTerm v logp[(i, j)] logpOld[(i, j)] logpRef[(i, j)] (advantage v reward i))
-    if v.lengthNorm then s / Tensor.sumSpec (Tensor.ofFn fun j : Fin t => mask[(i, j)]) else s) / (g : α)
+  Tensor.scalar <| Tensor.sumSpec (Tensor.ofFn (outputTerm v logp logpOld logpRef reward mask)) /
+    (g : α)
 
 /-- equation 3 as the paper writes it, with the clipping `ε` it leaves open, at the reading of the
 other variants `paper` takes: population standard deviation and `β = 1/25` -/
@@ -352,12 +357,8 @@ def clauses : Conform.ClauseMap where
       if v.lengthNorm then .ok (perOutput fun i : Fin g =>
         Tensor.sumSpec (Tensor.ofFn fun j : Fin t => mask[(i, j)]))
       else .error "the assignment divides by no length"⟩,
-    ⟨10, [8, 12], fun {_} [_] opt ins => onCase opt ins fun v g t logp logpOld logpRef reward mask =>
-      .ok (perOutput fun i : Fin g =>
-        let s := Tensor.sumSpec (Tensor.ofFn fun j : Fin t => mask[(i, j)] *
-          tokenTerm v logp[(i, j)] logpOld[(i, j)] logpRef[(i, j)] (advantage v reward i))
-        if v.lengthNorm then s / Tensor.sumSpec (Tensor.ofFn fun j : Fin t => mask[(i, j)])
-        else s)⟩,
+    ⟨10, [8, 12], fun {_} [_] opt ins => onCase opt ins fun v _ _ logp logpOld logpRef reward mask =>
+      .ok (perOutput (outputTerm v logp logpOld logpRef reward mask))⟩,
     ⟨11, [10], fun {_} [_] opt ins => onCase opt ins fun v _ _ logp logpOld logpRef reward mask =>
       .ok ⟨[], #[Tensor.item (grpoObjective v logp logpOld logpRef reward mask)]⟩⟩]
 

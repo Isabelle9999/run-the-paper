@@ -3,9 +3,10 @@
 `rtp conform` writes a verdict beside the capture or the run record it judged, so the evidence is
 here to read again: a white verdict names a capture of `captures/` and a black one a run record,
 each by the digest of its text, and the record is of the spec, the suite and the target the
-verdict names. The rest re-expresses over the raw documents what the conformance checker decides
-about an outcome's fields: a judged outcome names its suite and was not judged on a record that
-holds no graph or no output, nor on a run whose target raised on a case its suite judges, an
+verdict names; every file of `captures/` is such a record, and one a verdict names. The rest
+re-expresses over the raw documents what the conformance checker decides about an outcome's
+fields: a judged outcome names its suite and was not judged on a record that holds no graph or no
+output, nor on a run whose target raised on a case its suite judges, an
 unsupported one names its reason and no tolerance, a variant verdict pins every declared variant at
 an assignment other than the default, a localization is a node of every graph of the capture with
 that node's code, `consistent` is the suite's enclosure, a white `structural` the one bound the
@@ -19,6 +20,7 @@ runs no Lean.
 import contextlib
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from rtp import migrate
@@ -45,6 +47,7 @@ BOUND = {  # the tolerance source of an outcome in a mode
     ("black", "structural"): "enclosure",  # no graph evaluated
 }
 PROVED = "RunThePaper.Conform.Ieee.eval_contains"  # the bound of a white structural verdict
+HELD = re.compile(r"(capture|run)\.[0-9a-f]{64}\.json")  # what rtp conform writes to captures/
 
 
 def records(folder: Path) -> dict[str, tuple[str, object]]:
@@ -226,6 +229,28 @@ def contradiction(
     return out
 
 
+def unjudged(b: bundle.Bundle, held: dict[str, tuple[str, object]]) -> list[Finding]:
+    """Every file of `captures/` is a capture or a run record by its name, an object, and named
+    by a verdict of its mode: nothing else sits there ungated."""
+    named = {
+        f"{RECORD[m]}.{h}.json"
+        for n, d in b.docs.items()
+        if bundle.kind(n) == "verdict"
+        and (m := bundle.txt(d, "mode")) in RECORD
+        and (h := bundle.txt(d, "inputsHash"))
+    }
+    out = []
+    for name, (_, doc) in held.items():
+        path, at = bundle.at(b, f"{bundle.CAPTURES}/{name}"), f"captures/{name}"
+        says = [
+            f"{at} is named as no capture or run record" if not HELD.fullmatch(name) else "",
+            f"{at} holds no record" if not isinstance(doc, dict) else "",
+            f"no verdict names {at}" if name not in named else "",
+        ]
+        out += [Finding("conformance/evidence", path, s) for s in says if s]
+    return out
+
+
 def gate(b: bundle.Bundle) -> list[Finding]:
     specs = [name for name in sorted(b.docs) if bundle.kind(name) == "spec"]
     spec = b.docs[specs[0]] if len(specs) == 1 else None  # the schema gate reports the count
@@ -241,4 +266,4 @@ def gate(b: bundle.Bundle) -> list[Finding]:
         out += found + outcome(doc, rec, suites, path) + assignment(doc, spec, path)
         out += localization(doc, rec, path) + tolerance(doc, spec, suites, path)
         out += contradiction(doc, seen, name, path)
-    return out
+    return out + unjudged(b, held)

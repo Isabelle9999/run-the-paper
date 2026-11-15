@@ -151,10 +151,11 @@ fed in.
   realize nothing and descend from the realizers of the entries it uses, the
   one whose value, replaced by the clause's probe, brings the output into
   accord with the spec: the node that changed. The verdict carries the node,
-  the clause and the code the node came from. When no node is the clause's,
-  the verdict names the first separated node, the first such node apart from
-  the clause's probe, and no clause. A black verdict has no graph, so it is
-  not localized.
+  the clause and the code the node came from. When no replacement does, a
+  node that reads another port than the clause does among them, the verdict
+  names the clause and its first separated node, the first such node apart
+  from the clause's probe; when there is none, no clause and the output. A
+  black verdict has no graph, so it is not localized.
 
 Every line `rtp_conform` prints is loaded as a `Verdict` and written to
 `verdicts/verdict.<hash>.json` beside the gate's reports; nothing is written
@@ -194,7 +195,8 @@ parameters (and all of its outputs or none) at one size per symbolic
 dimension, and an exact suite at format exact with points only.
 `conformance` reads every verdict with the capture or run record it names: the
 record is under `captures/` for the verdict's mode, hashes to that name, and
-is of the verdict's spec, suite and target; a judged outcome names its suite
+is of the verdict's spec, suite and target, and every file of `captures/` is
+such a record that a verdict names; a judged outcome names its suite
 and was not judged on a record that rejects, an unsupported one names its
 reason and no tolerance; a variant pins every variant at an assignment other
 than the default; a localization is a node of every graph of the capture,

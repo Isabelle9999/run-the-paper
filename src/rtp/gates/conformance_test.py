@@ -195,6 +195,22 @@ def graph_bound(d: dict[str, Any], _f: Path) -> None:
     d.update(tolerance={"source": "proved_bound", "id": conformance.PROVED})
 
 
+def junk(_d: dict[str, Any], f: Path) -> None:
+    """a file under captures/ that names no record"""
+    (f / bundle.CAPTURES / "notes.txt").write_text("a note\n", encoding="utf-8")
+
+
+def orphan(d: dict[str, Any], f: Path) -> None:
+    """the verdict's record, written again with another target under its own hash"""
+    of = conformance.RECORD[d["mode"]]
+    doc = doc_of(f / bundle.CAPTURES / f"{of}.{d['inputsHash']}.json")
+    doc["target"]["entry"] = "another"
+    h = hash.sha256(hash.canonical(doc))
+    (f / bundle.CAPTURES / f"{of}.{h}.json").write_text(
+        hash.canonical(doc) + "\n", encoding="utf-8"
+    )
+
+
 def stated(_d: dict[str, Any], f: Path) -> None:
     """the property the verdict names, stated and not proved"""
     (p,) = f.glob("spec.*.json")
@@ -206,6 +222,8 @@ def stated(_d: dict[str, Any], f: Path) -> None:
 TAMPERS: list[tuple[str, str, str, str, Change]] = [
     ("conformance/evidence", "consistent", "white", "naming no capture here", nowhere),
     ("conformance/evidence", "numerical", "black", "naming a capture as its run", as_run),
+    ("conformance/evidence", "variant", "white", "beside a file under captures/", junk),
+    ("conformance/evidence", "structural", "black", "beside a run no verdict names", orphan),
     (
         "conformance/outcome",
         "consistent",
@@ -360,7 +378,8 @@ def test_conformance_tamper_raises_its_code(tmp_path: Path, code: str, edit: Edi
     found = gated(tmp_path)
     assert before == []
     assert code in {f.code for f in found}
-    assert all(f.path.startswith(f"artifacts/{folder.name}/{store.STORE}/verdict.") for f in found)
+    at = (f"{store.STORE}/verdict.", f"{bundle.CAPTURES}/")  # a record a tamper left unnamed
+    assert all(f.path.startswith(tuple(f"artifacts/{folder.name}/{a}" for a in at)) for f in found)
     assert all(f.code in conformance.HINTS and f.message for f in found)
 
 
@@ -394,9 +413,40 @@ def test_a_document_of_any_shape_raises_no_conformance_exception(tmp_path: Path)
     assert all(f.code in conformance.HINTS and f.message for f in found)
     assert {f.path.rpartition("/")[2] for f in found} <= {
         f"verdict.{str(k) * 64}.json" for k in range(5)
-    }
+    } | {f"capture.{HEX}.json"}
     assert conformance.records(folder)[f"capture.{HEX}.json"][1] is None  # no document
     assert "a folder" not in conformance.records(folder)
+
+
+def test_a_file_under_captures_that_is_no_record_a_verdict_names_is_evidence(
+    tmp_path: Path,
+) -> None:
+    folder = tree(tmp_path)
+    (folder / bundle.CAPTURES / "notes.txt").write_text("a note\n", encoding="utf-8")
+    (folder / bundle.CAPTURES / f"capture.{HEX}.json").write_text("[]\n", encoding="utf-8")
+    (folder / bundle.CAPTURES / f"run.{HEX}.json").write_text('{"a": 1}\n', encoding="utf-8")
+    b = bundle.load(tmp_path, entry())
+    found = conformance.gate(b)
+    assert {f.code for f in found} == {"conformance/evidence"}
+    cap, run = f"captures/capture.{HEX}.json", f"captures/run.{HEX}.json"
+    notes = "captures/notes.txt"
+    assert {(f.path, f.message) for f in found} == {
+        (bundle.at(b, notes), f"{notes} is named as no capture or run record"),
+        (bundle.at(b, notes), f"{notes} holds no record"),
+        (bundle.at(b, notes), f"no verdict names {notes}"),
+        (bundle.at(b, cap), f"{cap} holds no record"),
+        (bundle.at(b, cap), f"no verdict names {cap}"),
+        (bundle.at(b, run), f"no verdict names {run}"),
+    }
+
+
+def test_a_record_named_only_by_a_verdict_of_the_other_mode_is_evidence(tmp_path: Path) -> None:
+    """a white verdict names a capture, not a run of the same digest"""
+    folder = tree(tmp_path)
+    h = record(folder, "capture")
+    name = f"run.{h}.json"
+    (folder / bundle.CAPTURES / name).write_text('{"a": 1}\n', encoding="utf-8")
+    assert {f.message for f in gated(tmp_path)} == {f"no verdict names captures/{name}"}
 
 
 def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
@@ -636,6 +686,7 @@ def test_a_raise_on_a_case_the_suite_does_not_judge_is_no_finding(tmp_path: Path
         hash.canonical(doc) + "\n", encoding="utf-8"
     )
     p.unlink()
+    run.unlink()  # no verdict names it now
     write(folder, dict(d, inputsHash=h))
     assert gated(tmp_path) == []
 

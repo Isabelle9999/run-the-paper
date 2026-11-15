@@ -12,8 +12,8 @@ execution; the Dr. GRPO objective a variant, once
 per reading of the standard deviation, which it does not compute; with the importance ratio
 inverted structural, at the ratio's clause and the node that inverts it; with the ratio reading
 `logpRef` for `logpOld`, or the KL estimate reading `logpOld` for `logpRef`, structural at the
-first node that separates from the clause's sub-computation and with no clause, no node
-computing that sub-computation from its own ports; with the upper clipping bound `13/10`
+ratio's or the estimator's clause and the first node that separates from that clause's
+sub-computation, no node computing it from its own ports; with the upper clipping bound `13/10`
 structural at the epsilon's clause and the `min_elem` that applies the bound, and with the KL
 estimate's constant zero at the estimator's clause and the subtraction of that constant, the nodes
 whose replacement by the clause's value brings the output into accord; with
@@ -156,11 +156,11 @@ def klOld : List Spec := (grpoNodes [0, 1] "6/5").set 27 (op "sub" [1, 0] gt)
 /-- the GRPO objective with the KL estimate's constant zero, not one -/
 def klZero : List Spec := (grpoNodes [0, 1] "6/5").set 30 (cst "0")
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"code":"sub at grpo.py:5","node":5},"mode":"white","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c4","code":"sub at grpo.py:5","node":5},"mode":"white","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" (grpoNodes [0, 2] "6/5")))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"code":"sub at grpo.py:27","node":27},"mode":"white","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c7","code":"sub at grpo.py:27","node":27},"mode":"white","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" klOld))
 

@@ -42,15 +42,17 @@ enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in th
   an `exp`, a `sqrt`, an `inv` or a reduction, and that operand is a candidate. When no
   candidate's replacement brings the output into accord, the node is the first candidate that is
   the output, or that is read, looking through the moves, by a node that is no candidate or by one
-  that combines it with no other value computed from the ports. When every entry is realized, the
-  clause is the first entry no other entry consumes whose shape is the output's, and the node the
-  first that descends from one of its realizers, has its shape and does not realize it. An entry
-  the default assignment does not compute is left out. When no node is the clause's, or no entry
-  is left to place, the verdict names no clause and the first separated node: the first node of
-  the entry's shape that realizes no entry, is no input and no move, descends from a realizer of
-  each entry the entry consumes, is no ancestor of a realizer of an entry it does not consume and
-  is apart, at either carrier, from the entry's probe on a judged case; the output when no node
-  is, and always when no entry is left.
+  that combines it with no other value computed from the ports. When no candidate is the node, it
+  is the first separated node of the clause's entry, a node that reads another port than the
+  entry's sub-computation does among them: the first node of the entry's shape that realizes no
+  entry, is no input and no move, descends from a realizer of each entry the entry consumes, is no
+  ancestor of a realizer of an entry it does not consume and is apart, at either carrier, from the
+  entry's probe on a judged case. When no node is, the verdict names no clause and the output.
+  When every entry is realized, the clause is the first entry no other entry consumes whose shape
+  is the output's, and the node the first that descends from one of its realizers, has its shape
+  and does not realize it; when no node does, the verdict names no clause and that entry's first
+  separated node, or the output. An entry the default assignment does not compute is left out;
+  when no entry is left, the verdict names no clause and the output.
 
 A run record, what a target gave on every case of the suite, is judged in black mode by the same
 rules with each recorded value, a point, in place of the graph's output enclosures: `unsupported`
@@ -286,19 +288,19 @@ def localize (j : Judge) (f : FloatFormat) (gs : List Graph) (g : Graph) (vals :
   let moves (m : Nat) : Bool :=
     (g.nodes[m]?.map fun x => x.kind == .broadcastTo || x.kind == .reshape).getD false
   -- the first separated node
-  let first (e : MapEntry) (ds : List (Dense Encl)) : Nat := (idx.find? fun n =>
+  let first (e : MapEntry) (ds : List (Dense Encl)) : Option Nat := idx.find? fun n =>
       shaped n ds && (port n).isNone && !moves n && !rz.any (·.2.2.contains n) &&
       rz.all (fun (u, _, rs) => if e.uses.contains u.clause then rs.any (up.getD n []).contains
         else !rs.any fun r => (up.getD r []).contains n) &&
       (rows.zip ds).any fun ((_, v), p) =>
         apart ((flat v).encl.getD n none') ⟨[], p.data⟩ ||
-          apart ((flat v).ieee.getD n none') ⟨[], p.data⟩).getD g.output
+          apart ((flat v).ieee.getD n none') ⟨[], p.data⟩
   let some (e, ds, _) := rz.find? (·.2.2.isEmpty) | do
     let top := rz.find? fun (e, ds, _) =>
       shaped g.output ds && !ps.any (·.1.uses.contains e.clause)
     let some (e, ds, rs) := top | return (none, g.output)
     let some n := idx.find? fun n => rs.any (up.getD n []).contains && shaped n ds && !realizes n ds
-      | return (none, first e ds)
+      | return (none, (first e ds).getD g.output)
     return (some e.clause, n)
   let needs := (rows.map fun (c, _) => reads j e a c).foldl Deps.join []
   let ok (n : Nat) : Bool :=
@@ -333,9 +335,9 @@ def localize (j : Judge) (f : FloatFormat) (gs : List Graph) (g : Graph) (vals :
     | some n => some (lift n)
     | none => cands.find? fun n => n == g.output ||
         (ahead.getD n []).any fun m => !cands.contains m || !combines m
-  match found with
+  match found <|> first e ds with
   | some n => return (some e.clause, n)
-  | none => return (none, first e ds)
+  | none => return (none, g.output)
 
 /-- a verdict over inputs of digest `h`: the target, the mode, the capture, an outcome with its
 fields -/

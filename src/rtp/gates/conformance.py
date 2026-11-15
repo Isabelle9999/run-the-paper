@@ -8,9 +8,10 @@ about an outcome's fields: a judged outcome names its suite and was not judged o
 holds no graph or no output, an unsupported one names its reason and no tolerance, a variant
 verdict pins every declared variant at an assignment other than the default, a localization is a
 node of every graph of the capture with that node's code, `consistent` is the suite's enclosure,
-`numerical` and `structural` the one bound the checker proves for its graph evaluation, and a
-variant's enclosure is a committed suite of its own assignment. Whether the code computes what
-the verdict says is the checker's answer, which this gate never recomputes: it runs no Lean.
+`structural` the one bound the checker proves for its graph evaluation, `numerical` a property the
+spec proves, and a variant's enclosure is a committed suite of its own assignment. Whether the
+code computes what the verdict says is the checker's answer, which this gate never recomputes: it
+runs no Lean.
 """
 
 import contextlib
@@ -27,13 +28,13 @@ HINTS = {
     "conformance/outcome": "a judged outcome names its suite; an unsupported one only its reason",
     "conformance/assignment": "a variant verdict pins every variant, and not at the default",
     "conformance/localization": "localize at a node of the capture's graphs, with its code",
-    "conformance/tolerance": "consistent is the suite's enclosure, a variant's its own suite",
+    "conformance/tolerance": "consistent is the suite's enclosure, numerical a proved property",
 }
 
 JUDGED = ("consistent", "numerical", "structural", "variant")
 RECORD = {"white": "capture", "black": "run"}  # the record each mode judges
 BOUND = {"consistent": "enclosure", "numerical": "proved_bound", "structural": "proved_bound"}
-PROVED = "RunThePaper.Conform.Ieee.eval_contains"  # the bound every proved tolerance names
+PROVED = "RunThePaper.Conform.Ieee.eval_contains"  # the bound of a structural verdict
 
 
 def records(folder: Path) -> dict[str, tuple[str, object]]:
@@ -132,11 +133,21 @@ def localization(doc: object, rec: object, path: str) -> list[Finding]:
     return []
 
 
-def tolerance(doc: object, suites: dict[str | None, object], path: str) -> list[Finding]:
+def proved(spec: object) -> set[str]:
+    """the lean theorem of every property the spec document lists as proved"""
+    ps = bundle.lst(spec, "properties")
+    return {t for p in ps if bundle.txt(p, "status") == "proved" and (t := bundle.txt(p, "lean"))}
+
+
+def tolerance(
+    doc: object, spec: object, suites: dict[str | None, object], path: str
+) -> list[Finding]:
     """The tolerance an outcome is judged with: its source, and the suite or the bound it names.
 
     A variant's enclosure is a suite committed beside the verdict, of the verdict's assignment and
-    not the default suite: `rtp conform` writes the suite of every assignment it reports.
+    not the default suite: `rtp conform` writes the suite of every assignment it reports. A
+    numerical verdict's bound is a theorem the spec proves about the comparison, and with no one
+    spec to read there is none.
     """
     tol = bundle.obj(doc, "tolerance")
     if not tol:
@@ -155,7 +166,10 @@ def tolerance(doc: object, suites: dict[str | None, object], path: str) -> list[
     if src == "enclosure" and o == "variant" and (i == vh or not own):
         says = f"the enclosure {i} is no suite of the verdict's assignment"
         out.append(Finding("conformance/tolerance", path, says))
-    if src == "proved_bound" and i != PROVED:
+    if src == "proved_bound" and o == "numerical" and i not in proved(spec):
+        says = f"the bound {i} is no property the spec proves"
+        out.append(Finding("conformance/tolerance", path, says))
+    if src == "proved_bound" and o != "numerical" and i != PROVED:
         says = f"the bound {i} is not {PROVED}"
         out.append(Finding("conformance/tolerance", path, says))
     return out
@@ -173,5 +187,5 @@ def gate(b: bundle.Bundle) -> list[Finding]:
         doc, path = b.docs[name], bundle.at(b, name)
         found, rec = evidence(doc, held, path)
         out += found + outcome(doc, rec, path) + assignment(doc, spec, path)
-        out += localization(doc, rec, path) + tolerance(doc, suites, path)
+        out += localization(doc, rec, path) + tolerance(doc, spec, suites, path)
     return out

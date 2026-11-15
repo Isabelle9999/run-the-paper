@@ -133,10 +133,13 @@ fed in.
   with no outputs), and no tolerance; `consistent` when on every judged case
   the output's enclosure at both carriers, over the reals and in every
   execution of the format, meets the suite's enclosure and is no wider, the
-  tolerance that suite; `numerical` when it meets the spec evaluated at the
-  same IEEE carrier, the tolerance the bound `Ieee.eval_contains` proves;
-  `variant`, once per other assignment of the variants whose suite it meets,
-  with that assignment; `structural` when on some judged case an enclosure
+  tolerance that suite; `unsupported`, no proved bound for the IEEE execution
+  at the format, when it meets only the spec evaluated at the same IEEE
+  carrier, since no theorem bounds that comparison (`Ieee.eval_contains`
+  bounds the graph's evaluation, not its distance from the spec), so
+  `numerical` is not emitted; `variant`, once per other assignment of the
+  variants whose suite encloses it as `consistent` requires, with that
+  assignment and that suite; `structural` when on some judged case an enclosure
   of the output at either carrier is disjoint from the suite's; and
   otherwise `unsupported`, the graph's enclosure too wide to judge at its
   output. An enclosure with no bounds, an overflow, is never disjoint.
@@ -193,8 +196,9 @@ is of the verdict's spec, suite and target; a judged outcome names its suite
 and was not judged on a record that rejects, an unsupported one names its
 reason and no tolerance; a variant pins every variant at an assignment other
 than the default; a localization is a node of every graph of the capture,
-with that node's code; `consistent` is the suite's enclosure, `numerical`
-and `structural` a bound proved in `RunThePaper.Conform`. `corpus` is the
+with that node's code; `consistent` is the suite's enclosure, `structural`
+the bound proved in `RunThePaper.Conform`, and `numerical` the theorem of a
+property the spec lists as proved. `corpus` is the
 seventh and reads the whole corpus at once: one report per coverage value no
 spec carries yet.
 

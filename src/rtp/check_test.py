@@ -1155,8 +1155,9 @@ def fixtures(h: str) -> list[Path]:
 
 
 def records(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, list[Path]]:
-    """A committed export with the fixtures' judged capture and run record under `captures/`, and
-    a stub of `rtp_conform` that prints the first fixture verdict of each, its path put back."""
+    """A committed export with the fixtures' judged capture and run record under `captures/`, a
+    stub of `rtp_conform` that prints the first fixture verdict of each, its path put back, and
+    one of `rtp_vectors` that writes the fixture suite a variant names."""
     monkeypatch.setattr(check, "ROOT", tmp_path)
     (tmp_path / "specs.json").write_text(json.dumps([SPEC_ENTRY]), encoding="utf-8")
     art = tmp_path / "artifacts" / "a"
@@ -1176,7 +1177,12 @@ def records(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, list
         first = fixtures(path.name.split(".")[1])[0]
         return [Verdict.model_validate_json(first.read_text(encoding="utf-8"))]
 
+    def assigned(_i: str, v: Verdict) -> Vectors:
+        named = FIXTURES / f"vectors.{v.tolerance.id if v.tolerance else ''}.json"
+        return Vectors.model_validate_json(named.read_text(encoding="utf-8"))
+
     monkeypatch.setattr(cli, "judged", judged)
+    monkeypatch.setattr(cli, "assigned", assigned)  # the suite the variant names
     monkeypatch.setattr(  # a fresh capture of a file target writes the committed one
         check,
         "recaptured",
@@ -1192,6 +1198,9 @@ def test_export_current_refuses_a_verdict_a_fresh_conform_does_not_print(
     for p in held:
         first = fixtures(p.name.split(".")[1])[0]
         shutil.copy(first, art / store.STORE / first.name)
+        v = Verdict.model_validate_json(first.read_text(encoding="utf-8"))
+        if cli.variant(v) and v.tolerance:  # the suite it was judged by
+            shutil.copy(FIXTURES / f"vectors.{v.tolerance.id}.json", art)
     assert check.export_current() is True
     assert all(p.read_bytes() == (FIXTURES / p.name).read_bytes() for p in held)
     cap = held[0]
@@ -1229,6 +1238,9 @@ def test_export_current_captures_a_file_target_again(
     for p in held:
         first = fixtures(p.name.split(".")[1])[0]
         shutil.copy(first, art / store.STORE / first.name)
+        v = Verdict.model_validate_json(first.read_text(encoding="utf-8"))
+        if cli.variant(v) and v.tolerance:  # the suite it was judged by
+            shutil.copy(FIXTURES / f"vectors.{v.tolerance.id}.json", art)
     assert check.export_current() is True
     torchless = "rtp capture: torch is not installed; run uv sync --group capture\n"
     monkeypatch.setattr(check, "recaptured", lambda _i, _c: torchless)

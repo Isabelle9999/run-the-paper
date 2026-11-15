@@ -134,6 +134,18 @@ def other_suite(d: dict[str, Any], f: Path) -> None:
     d.update(tolerance={"source": "enclosure", "id": suite(f, False)})
 
 
+def graph_bound(d: dict[str, Any], _f: Path) -> None:
+    d.update(tolerance={"source": "proved_bound", "id": conformance.PROVED})
+
+
+def stated(_d: dict[str, Any], f: Path) -> None:
+    """the property the verdict names, stated and not proved"""
+    (p,) = f.glob("spec.*.json")
+    s = doc_of(p)
+    s["properties"][0]["status"] = "stated"
+    p.write_text(hash.canonical(s) + "\n", encoding="utf-8")
+
+
 TAMPERS: list[tuple[str, str, str, str, Change]] = [
     ("conformance/evidence", "consistent", "white", "naming no capture here", nowhere),
     ("conformance/evidence", "numerical", "black", "naming a capture as its run", as_run),
@@ -170,6 +182,8 @@ TAMPERS: list[tuple[str, str, str, str, Change]] = [
     ),
     ("conformance/tolerance", "consistent", "white", "with a proved bound", proved_bound),
     ("conformance/tolerance", "numerical", "white", "with an enclosure", enclosure),
+    ("conformance/tolerance", "numerical", "white", "naming the graph's bound", graph_bound),
+    ("conformance/tolerance", "numerical", "black", "naming a stated property", stated),
     (
         "conformance/tolerance",
         "structural",
@@ -305,7 +319,9 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
         (
             "black",
             "variant",
-            lambda d, f: d.update(tolerance={"source": "enclosure", "id": suite(f, False)}),
+            lambda d, _f: d.update(
+                assignment={"rtp:toy:v:scale": "one", "rtp:toy:v:shift": "half"}
+            ),
             "is no suite of the verdict's assignment",
         ),
         (
@@ -328,7 +344,19 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
             lambda d, _f: d.update(
                 tolerance={"source": "proved_bound", "id": "RunThePaper.Conform.anything"}
             ),
-            "the bound RunThePaper.Conform.anything is not RunThePaper.Conform.Ieee.eval_contains",
+            "the bound RunThePaper.Conform.anything is no property the spec proves",
+        ),
+        (
+            "black",
+            "numerical",
+            graph_bound,
+            "the bound RunThePaper.Conform.Ieee.eval_contains is no property the spec proves",
+        ),
+        (
+            "white",
+            "structural",
+            lambda d, _f: d.update(tolerance={"source": "proved_bound", "id": "rtp:toy:p1"}),
+            "the bound rtp:toy:p1 is not RunThePaper.Conform.Ieee.eval_contains",
         ),
         (
             "white",
@@ -347,7 +375,9 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
         "a variant enclosure that is another assignment's suite",
         "a variant enclosure that is no digest",
         "a bound proved elsewhere",
-        "a bound of the checker that is not its graph's",
+        "a numerical bound the spec does not prove",
+        "a numerical bound about the graph's evaluation, not the comparison",
+        "a structural bound that is not the graph's",
         "a variant enclosure no committed suite has",
     ],
 )
@@ -387,6 +417,13 @@ def test_a_variant_verdict_is_judged_only_against_one_spec_and_its_defaults(
     assert not [f for f in gated(tmp_path) if f.code == "conformance/assignment"]
 
 
+def test_a_numerical_bound_is_refused_with_no_one_spec_to_read(tmp_path: Path) -> None:
+    folder = tree(tmp_path)
+    (folder / f"spec.{HEX}.json").write_text("{}\n", encoding="utf-8")
+    messages = {f.message for f in gated(tmp_path)}
+    assert any("is no property the spec proves" in m for m in messages)
+
+
 GRPO = ROOT / "artifacts" / "grpo"
 TARGETS = ROOT / "benchmark" / "targets" / "grpo"
 
@@ -404,12 +441,13 @@ def runs(file: str, entry: str) -> list[tuple[contract.Verdict, dict[str, Any]]]
     return out
 
 
-def test_the_reference_is_numerical_in_white_mode() -> None:
-    """Its binary64 execution is enclosed wider than the suite on some case, so not consistent."""
+def test_the_reference_is_unsupported_for_want_of_a_bound_on_its_execution() -> None:
+    """Its binary64 execution is enclosed wider than the suite on some case, so not consistent,
+    and no theorem bounds its distance from the spec at binary64, so not numerical."""
     ((v, _),) = runs("reference.py", "grpo_loss")
-    assert (v.mode, v.outcome) == ("white", "numerical")
-    assert v.tolerance is not None
-    assert v.tolerance.source == "proved_bound"
+    assert (v.mode, v.outcome) == ("white", "unsupported")
+    assert v.reason == "no proved bound for the IEEE execution at binary64"
+    assert v.tolerance is None
 
 
 MUTATED = {  # the operator and line of the mutated computation
@@ -449,12 +487,13 @@ def test_the_dr_grpo_target_is_a_variant_without_length_or_std_normalization() -
     assert sorted(a["stdSample"] for a in pinned) == ["false", "true"]  # no std to read
 
 
-def test_log_softmax_is_unsupported_by_name_and_numerical_once_lowered() -> None:
+def test_log_softmax_is_unsupported_by_name_and_for_want_of_a_bound_once_lowered() -> None:
     found = {tuple(c["lowered"]): v for v, c in runs("log_softmax.py", "grpo_loss")}
     assert sorted(found) == [(), ("log_softmax",)]
     assert found[()].outcome == "unsupported"
     assert "aten.log_softmax.int" in (found[()].reason or "")
-    assert found["log_softmax",].outcome == "numerical"
+    assert found["log_softmax",].outcome == "unsupported"
+    assert found["log_softmax",].reason == "no proved bound for the IEEE execution at binary64"
 
 
 def test_every_committed_verdict_names_a_committed_capture() -> None:

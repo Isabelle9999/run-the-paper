@@ -90,6 +90,7 @@ grid, at least one full step beyond the bound it computed.
   one constant in `lean/RunThePaper/Vectors/Enclosed.lean`, and the pinned
   check of one GRPO case fails until the new bounds are recorded.
 - An implementation whose rounding error exceeds a width is reported
-  `numerical`, not `consistent`. That is the intended trade: a verdict over a
+  `unsupported`, not `consistent`, until a theorem bounds its execution
+  against the spec. That is the intended trade: a verdict over a
   width this repository can prove, rather than a looser one it would have to
   choose.

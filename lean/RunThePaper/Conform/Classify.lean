@@ -20,10 +20,11 @@ enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in th
   than 1024 assignments, a case with no graph or a graph that does not evaluate;
 - `consistent`: the graph's output fits the suite's enclosures at both carriers, over the reals
   and in every execution of the format, the tolerance the suite's enclosures;
-- `numerical`: it accords with the spec at the IEEE carrier of the format, the tolerance the bound
-  `Ieee.eval_contains` proves;
-- `variant`: every other assignment of the document's variants, in its order, compared the same
-  way against its own suite, one verdict per assignment that accords;
+- `unsupported`, `no proved bound for the IEEE execution at <format>`: it accords with the spec at
+  the IEEE carrier of the format, a comparison no theorem bounds, so `numerical` is not emitted;
+- `variant`: every other assignment of the document's variants, in its order, whose suite's
+  enclosures the output fits at both carriers, one verdict per such assignment, the tolerance
+  that suite's enclosures;
 - `unsupported`, `the graph's enclosure is too wide to judge at node <n>`, the output: on no
   judged case is an enclosure of the output, at either carrier, apart from the suite's, so nothing
   shows a separation;
@@ -55,7 +56,7 @@ A run record, what a target gave on every case of the suite, is judged in black 
 rules with each recorded value, a point, in place of the graph's output enclosures: `unsupported`
 when the target did not load, its ports are not the spec's inputs or it gives another number of
 outputs than the suite has cases; `consistent` when every point lies in the suite's enclosure;
-`numerical` when it lies in the spec evaluated at the IEEE carrier of the record's format; then
+`unsupported` when it lies in the spec evaluated at the IEEE carrier of the record's format; then
 `variant` over the assignments, and `structural` with no localization, there being no graph to
 localize in. A case with no finite value separates when the suite judges it.
 -/
@@ -366,13 +367,15 @@ def bounded (j : Judge) : Except String Unit := do
   let count := (j.vars.map (·.options.length)).foldl (· * ·) 1
   if count > 1024 then throw s!"the spec's variants give {count} assignments, more than 1024"
 
-/-- the outcomes the output `out` of every case decides, each with its fields: `consistent`,
-`numerical`, or `variant` once per other assignment that meets; none when it meets at none -/
-def compare (j : Judge) (f : FloatFormat) (vals : List Values) (out : Nat) :
+/-- the outcomes the output `out` of every case decides, each with its fields: `consistent`, or
+`variant` once per other assignment whose suite encloses it; none when no suite does; an error
+when only the spec at the IEEE carrier of format `p` meets it, no theorem bounding that -/
+def compare (j : Judge) (p : Precision) (vals : List Values) (out : Nat) :
     Except String (List (String × List (String × Json))) := do
   let d ← defaults j.vars
   if enclosed j.base vals out then return [("consistent", tol "enclosure" j.vectorsHash)]
-  if rounded j.inputs f (names d) j.base vals out then return [("numerical", proved)]
+  if rounded j.inputs (floatFormat p) (names d) j.base vals out then
+    throw s!"no proved bound for the IEEE execution at {(toJson p).getStr?.toOption.getD ""}"
   let key (a : Choice) := a.map fun (v, o) => (v.id, o)
   return ((product j.vars).filter (key · != key d)).filterMap fun a =>
     match suite j.inputs a with
@@ -381,7 +384,6 @@ def compare (j : Judge) (f : FloatFormat) (vals : List Values) (out : Nat) :
       let as := [("assignment", Json.mkObj (key a |>.map fun (v, o) => (v, toJson o)))]
       if enclosed s vals out then
         some ("variant", as ++ tol "enclosure" (Sha256.digest (vectorsDoc j.specHash s).compress))
-      else if rounded j.inputs f (names a) s vals out then some ("variant", as ++ proved)
       else none
 
 /-- the verdicts of a capture, or why it cannot be judged -/
@@ -404,7 +406,7 @@ def judge (j : Judge) (c : Capture) (h : String) : Except String (List Json) := 
       | throw s!"the capture has no graph of the shapes {r.inputs.map fun (n, d) => (n, d.shape)}"
     return (g, ← values f g r.inputs)
   let vals := gvs.map (·.2)
-  let found ← compare j f vals g.output
+  let found ← compare j c.format vals g.output
   unless found.isEmpty do return found.map fun (o, fs) => verdict j c h o fs
   unless separates j.base vals g.output do
     throw s!"the graph's enclosure is too wide to judge at node {g.output}"
@@ -476,7 +478,7 @@ def judgeRun (j : Judge) (r : Run) (h : String) : Except String (List Json) := d
   unless r.outputs.length == j.base.cases.length do
     throw s!"the run records {r.outputs.length} outputs for the suite's {j.base.cases.length} cases"
   bounded j
-  let found ← compare j (floatFormat r.format) (r.outputs.map point) 0
+  let found ← compare j r.format (r.outputs.map point) 0
   if found.isEmpty then return [black j r h "structural" proved]
   return found.map fun (o, fs) => black j r h o fs
 

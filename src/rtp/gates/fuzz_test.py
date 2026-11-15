@@ -267,7 +267,8 @@ def verdict(
             "clause": draw(st.sampled_from([c["id"] for c in cs])),
             "code": f"{n['aten']} at {n['source']}",
         }
-    proved = {"source": "proved_bound", "id": conformance.PROVED}
+    bound = spec["properties"][0]["lean"] if outcome == "numerical" else conformance.PROVED
+    proved = {"source": "proved_bound", "id": bound}  # a numerical one the spec's first, proved
     tolerance = {"source": "enclosure", "id": of_suite[0]} if outcome == "consistent" else proved
     assigned = None
     if outcome == "variant":  # every variant pinned, one of them off its default

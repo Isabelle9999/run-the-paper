@@ -63,8 +63,8 @@ def says(axis: str, value: str) -> str:
 
 
 # what the corpus does not carry yet: one spec of one method family, suites of format exact at
-# level enclosed only, so those two values are covered, and white verdicts numerical,
-# structural, variant and unsupported, so consistent and black are not
+# level enclosed only, so those two values are covered, and white verdicts structural, variant
+# and unsupported, so consistent and black are not, nor numerical, which no spec proves a bound for
 MISSING: dict[str, tuple[str, ...]] = {
     "evidence": ("delegated",),
     "reason": ("stated",),
@@ -72,7 +72,7 @@ MISSING: dict[str, tuple[str, ...]] = {
     "status": ("stated", "refuted"),
     "level": ("certified",),
     "format": ("binary32", "binary64"),
-    "outcome": ("consistent",),
+    "outcome": ("consistent", "numerical"),
     "mode": ("black",),
     "port": ("batched", "state"),
 }

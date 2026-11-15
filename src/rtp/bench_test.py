@@ -285,7 +285,7 @@ def test_an_empty_failure_still_says_it_failed() -> None:
 def test_the_committed_cases_match_the_manifest() -> None:
     cases, problems = bench.frozen(ROOT)
     assert problems == []
-    assert len(cases) == 16
+    assert len(cases) == 23
     text = (ROOT / bench.MANIFEST).read_text(encoding="utf-8")
     assert text == bench.manifest(ROOT)  # what rtp bench --freeze writes
 
@@ -296,9 +296,12 @@ def test_every_grpo_target_has_a_committed_case() -> None:
     store = ROOT / "artifacts" / "grpo"
     for p in sorted((store / "verdicts").glob("verdict.*.json")):
         v = contract.Verdict.model_validate_json(p.read_text(encoding="utf-8"))
-        cap = json.loads((store / "captures" / f"capture.{v.inputsHash}.json").read_text())
+        lowered: list[str] = []
+        if v.mode == "white":  # a black run record lowers nothing
+            cap = store / "captures" / f"capture.{v.inputsHash}.json"
+            lowered = json.loads(cap.read_text(encoding="utf-8"))["lowered"]
         at = f"{v.target.repository}::{v.target.entry}"
-        assert (at, v.target.commit, tuple(cap["lowered"])) in pinned, p.name
+        assert (at, v.target.commit, tuple(lowered)) in pinned, p.name
     files = {c.target.partition("::")[0] for c in cases.values()}
     assert files == {
         p.relative_to(ROOT).as_posix() for p in (ROOT / "benchmark/targets/grpo").glob("*.py")

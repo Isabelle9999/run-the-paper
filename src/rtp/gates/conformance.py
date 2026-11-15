@@ -48,7 +48,8 @@ PROVED = "RunThePaper.Conform.Ieee.eval_contains"  # the bound of a white struct
 
 
 def records(folder: Path) -> dict[str, tuple[str, object]]:
-    """Every file of `captures/` by name: the digest of its text, and what it parses to or none."""
+    """Every file of `captures/` by name: the digest of its text as git stores it, line ends lf,
+    and what it parses to or none."""
     out: dict[str, tuple[str, object]] = {}
     for p in sorted((folder / bundle.CAPTURES).glob("*")):
         if not p.is_file():
@@ -56,7 +57,8 @@ def records(folder: Path) -> dict[str, tuple[str, object]]:
         data, doc = p.read_bytes(), None
         with contextlib.suppress(ValueError):  # no json, a repeated key, no utf-8
             doc = json.loads(data, object_pairs_hook=migrate.unique)
-        out[p.name] = (hashlib.sha256(data.removesuffix(b"\n")).hexdigest(), doc)
+        stored = data.replace(b"\r\n", b"\n").removesuffix(b"\n")  # git stores lf
+        out[p.name] = (hashlib.sha256(stored).hexdigest(), doc)
     return out
 
 

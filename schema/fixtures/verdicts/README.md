@@ -6,23 +6,23 @@ Every verdict, capture and run record here was written by `uv run rtp conform` o
 is a committed one of `artifacts/grpo/`.
 
 - `uv run rtp conform rtp:grpo benchmark/targets/grpo/reference.py::grpo_loss`:
-  `capture.afacfdf0`, `verdict.4ce3e512` (white consistent).
-- `uv run rtp conform rtp:grpo benchmark/targets/grpo/mutants.py::c2`: `capture.c91c0234`,
-  `verdict.8903814b` (white structural at `rtp:grpo:c2`).
-- `uv run rtp conform rtp:grpo benchmark/targets/grpo/drgrpo.py::grpo_loss`: `capture.d35bda95`,
-  `verdict.992f96ef` and `verdict.e2e94bc9` (white variant), with the suites they name,
-  `vectors.2f17080f` and `vectors.d7710886`.
+  `capture.fbfd5619`, `verdict.237f787b` (white consistent).
+- `uv run rtp conform rtp:grpo benchmark/targets/grpo/mutants.py::c2`: `capture.ebc792b7`,
+  `verdict.d7ed47ca` (white structural at `rtp:grpo:c2`).
+- `uv run rtp conform rtp:grpo benchmark/targets/grpo/drgrpo.py::grpo_loss`: `capture.42da0ca6`,
+  `verdict.12d7ce6e` and `verdict.495abfd0` (white variant), with the suites they name,
+  `vectors.9b567819` and `vectors.e732145b`.
 - `uv run rtp conform rtp:grpo benchmark/targets/grpo/log_softmax.py::grpo_loss`:
-  `capture.82b00c00`, `verdict.f30bacb8` (white unsupported, naming `aten.log_softmax.int`).
+  `capture.faf73053`, `verdict.8250d39c` (white unsupported, naming `aten.log_softmax.int`).
 - `uv run rtp conform rtp:grpo benchmark/targets/grpo/reference.py::grpo_loss --black`:
-  `run.efb57fac`, `verdict.53e88036` (black consistent).
-- `uv run rtp conform rtp:grpo benchmark/targets/grpo/mutants.py::c1 --black`: `run.f72da25d`,
-  `verdict.4658a9c0` (black unsupported, its values outside the suite and the spec's IEEE
+  `run.b675d53c`, `verdict.6504be42` (black consistent).
+- `uv run rtp conform rtp:grpo benchmark/targets/grpo/mutants.py::c1 --black`: `run.f93ec4df`,
+  `verdict.55825d14` (black unsupported, its values outside the suite and the spec's IEEE
   enclosure).
 - `uv run rtp conform rtp:grpo benchmark/targets/grpo/drgrpo.py::grpo_loss --black`:
-  `run.469879e8`, `verdict.4abbd5da` and `verdict.63dce08b` (black variant).
+  `run.6905893a`, `verdict.41626403` and `verdict.f8bf92bd` (black variant).
 - `uv run rtp conform rtp:grpo benchmark/targets/grpo/reference.py::grpo_loss --black --format
-  binary32`: `run.3b9b5aeb`, `verdict.9b7ee088` (black unsupported, no proved bound at binary32).
+  binary32`: `run.384b4e7e`, `verdict.766fb611` (black unsupported, no proved bound at binary32).
 
 `rtp_conform` prints no `numerical` verdict in either mode: no theorem bounds the distance of an
 execution from the spec at a format. Its tests relabel one of these verdicts first. Nor does it

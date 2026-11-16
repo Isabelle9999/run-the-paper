@@ -28,11 +28,13 @@ instead of graphs, the one rejection that stopped it.
   input a pipe. There, before the script runs, an empty `tmpfs` is mounted
   on `/run`, `/var/run`, `/tmp`, `/var/tmp`, `/dev/shm`, `/dev/pts`, `/mnt`,
   `/media`, `/home`,
-  `/root` and the user's home, where each exists; the repository, the
-  interpreter's prefixes, the script's folder and the temporary folder that
-  holds the adapter and a clone are bound back at their own paths, the
-  links on the interpreter's path made again, and the repository's
-  `private/` and `artifacts/`, whose suites hold the expected outputs, masked
+  `/root` and the user's home, where each exists; the interpreter's
+  prefixes, the script's folder, the target file's folder and the temporary
+  folder that holds the adapter and a clone are bound back at their own
+  paths, never the repository itself, whose suites, fixtures, checks and
+  history hold the expected outputs; the links on the interpreter's path are
+  made again, and where a folder bound back holds the repository's
+  `private/`, `artifacts/`, `schema/`, `lean/` or `.git/`, they are masked
   in turn. Every mount is then made read-only with one
   recursive `mount_setattr`, a fresh empty `tmpfs` is mounted on the child's
   folder, the one writable path, and a user namespace nested in the first
@@ -59,8 +61,9 @@ instead of graphs, the one rejection that stopped it.
 - The threat model: the sandbox protects the repository, the checker, the
   artifacts, the user's files and the network from the target, which writes
   only its own folder, gone when it ends, and reads only what is bound back:
-  the repository but `private/` and `artifacts/`, so a target cannot read
-  the outputs it is judged against, the interpreter with its packages, the
+  its own folder, not the repository's suites, fixtures, checks or history,
+  so a target cannot read the outputs it is judged against, the interpreter
+  with its packages, the
   system folders outside the masks, and its own request. A read-only mount
   does not refuse a connection to a Unix socket, and libc reached through
   `ctypes` raises no audit event, so the masks are what hide the host's
@@ -108,7 +111,12 @@ instead of graphs, the one rejection that stopped it.
   `run_decompositions`, and the capture records that it was.
 - The function is exported once per distinct input shape among the judged
   cases of the default suite, fed the first such case, so each graph is the
-  one that runs on those inputs.
+  one that runs on those inputs. Before any lowering, the exported program
+  and the function itself are called on that case, and a program whose
+  result differs from the call's in its shape, its dtype or a bit of an
+  entry is a rejection: a white verdict judges the exported graph, and this
+  ties it to what the function computed on one case of its shape, not on
+  every input.
 
 ## Consequences
 

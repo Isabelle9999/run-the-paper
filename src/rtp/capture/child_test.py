@@ -1,5 +1,6 @@
 import io
 import json
+import math
 import subprocess
 import sys
 from collections.abc import Callable
@@ -77,8 +78,14 @@ class Module:
         return self.forward(*xs)
 
 
-def standin(file: Path, seen: list[Any], outputs: str = "USER_OUTPUT") -> SimpleNamespace:
-    """a stand-in torch whose export runs the module and gives a fixed program per shape"""
+def standin(
+    file: Path,
+    seen: list[Any],
+    outputs: str = "USER_OUTPUT",
+    traced: Callable[[Any], object] = lambda y: y,
+) -> SimpleNamespace:
+    """a stand-in torch whose export runs the module and gives a fixed program per shape, whose
+    module gives what `traced` makes of the module's result"""
 
     def export(model: Module, xs: tuple[Tensor, ...], strict: bool) -> SimpleNamespace:
         assert strict  # the strict tracer keeps the target's frames in a node's trace
@@ -104,6 +111,7 @@ def standin(file: Path, seen: list[Any], outputs: str = "USER_OUTPUT") -> Simple
             constants={"k": Tensor([0.1], [1])},
         )
         ep.run_decompositions = lambda table: decompose(table, ep)
+        ep.module = lambda: lambda *_: traced(y)
         return ep
 
     def decompose(table: dict[object, Callable[..., object]], ep: object) -> object:
@@ -200,7 +208,7 @@ def test_the_child_exports_each_shape_and_records_every_node(
         None,
         None,
     )
-    assert capsys.readouterr().err == "the target prints\n" * 2  # the result alone on stdout
+    assert capsys.readouterr().err == "the target prints\n" * 4  # traced and called, per shape
 
 
 def test_a_node_s_source_is_its_innermost_frame_in_the_target(tmp_path: Path) -> None:
@@ -302,6 +310,30 @@ def test_the_child_refuses_an_export_that_mutates_state(
 ) -> None:
     r = capture(monkeypatch, request(tmp_path), [], outputs="BUFFER_MUTATION")["rejection"]
     assert (r["operator"], r["reason"]) == ("torch.export", "the export mutates an input or state")
+
+
+def test_the_child_refuses_an_export_that_does_not_compute_what_the_function_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """a program that differs from the call in one entry, its dtype, its shape or one bit, as a
+    target that asks whether it is traced gives"""
+    why = "the exported graph does not compute what the function does on the case's inputs"
+    drifts: list[Callable[[Any], object]] = [
+        lambda y: Tensor([v + 1 for v in y.data], y.shape),
+        lambda y: Tensor(y.data, y.shape, "torch.float32"),
+        lambda y: Tensor(y.data, [*y.shape, 1]),
+        lambda y: Tensor([math.nextafter(v, math.inf) for v in y.data], y.shape),
+        lambda y: (y,),
+    ]
+    rejected = {"operator": "torch.export", "source": "pkg/t.py", "reason": why}
+    for traced in drifts:
+        seen: list[Any] = []
+        assert capture(monkeypatch, request(tmp_path), seen, traced=traced) == {
+            "rejection": rejected
+        }
+        assert len([s for s in seen if s[0] == "export"]) == 1  # the first shape stops it
+    copy = capture(monkeypatch, request(tmp_path), [], traced=lambda y: Tensor([*y.data], y.shape))
+    assert len(copy["graphs"]) == 2  # equal in every bit, though not the same tensor
 
 
 def test_the_child_decomposes_log_softmax_only_when_asked(

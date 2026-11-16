@@ -6,7 +6,9 @@ target is loaded it installs an audit hook that refuses sockets, new processes, 
 libraries where Python raises an audit event for them; the sandbox's namespaces contain the rest,
 such as `_posixsubprocess.fork_exec`, which raises none. It exports the target
 function once per shape of the request with `torch.export` in strict mode, whose trace keeps the
-target's own frames, offers every node to the tensor library's adapter on its own, and
+target's own frames, refuses an export whose program gives on the shape's inputs a result that
+differs in a bit from the function's own call, offers every node to the tensor library's
+adapter on its own, and
 writes per graph every node with its arguments, shape, dtype, source line in the target and the
 adapter's answer, and every lifted constant with its values as exact rationals. A target that does
 not load, does not take the ports, or does not export is written as the reason.
@@ -19,6 +21,7 @@ import inspect
 import json
 import math
 import os
+import struct
 import sys
 from fractions import Fraction
 from types import ModuleType
@@ -67,6 +70,14 @@ def enc(torch: Any, x: object) -> object:
     if isinstance(x, dict):
         return {str(k): enc(torch, v) for k, v in x.items()}
     return {"other": str(x)}
+
+
+def bits(x: Any) -> object:
+    """a result as its shape, dtype and the bytes of every entry, nested as it came back"""
+    if isinstance(x, list | tuple):
+        return [bits(y) for y in x]
+    data = [struct.pack("<d", v) for v in x.flatten().tolist()]  # a float32 widens exactly
+    return [[int(d) for d in x.shape], str(x.dtype), data]
 
 
 def source(node: Any, file: str, root: str) -> str:
@@ -168,10 +179,13 @@ def run(torch: Any, req: dict[str, Any]) -> dict[str, Any]:
                 for q in order
             )
             ep = torch.export.export(model, xs, strict=True)
-            if "log_softmax" in req["lower"]:
-                ep = ep.run_decompositions({torch.ops.aten.log_softmax.int: naive})
             if any(s.kind.name != "USER_OUTPUT" for s in ep.graph_signature.output_specs):
                 return reject("torch.export", "the export mutates an input or state")
+            if bits(ep.module()(*xs)) != bits(model(*xs)):  # before lowering, which may round
+                why = "the exported graph does not compute what the function does"
+                return reject("torch.export", f"{why} on the case's inputs")
+            if "log_softmax" in req["lower"]:
+                ep = ep.run_decompositions({torch.ops.aten.log_softmax.int: naive})
             shapes = {names[q]: g[names[q]]["shape"] for q in order}
             graphs.append({"shapes": shapes, "nodes": graph(torch, adapter, model, ep, req)})
     except Exception as e:

@@ -17,7 +17,8 @@ enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in th
 
 - `unsupported`, naming the reason: the capture's rejection, a port the spec's signature does not
   have or lacks, a kind the evaluator does not evaluate, graphs that differ across shapes, more
-  than 1024 assignments, a case with no graph or a graph that does not evaluate;
+  than 1024 assignments, a case with no graph or a graph that does not evaluate, an output whose
+  shape on a judged case is not the suite's;
 - `consistent`: the graph's output fits the suite's enclosures at both carriers, over the reals
   and in every execution of the format, the tolerance the suite's enclosures;
 - `unsupported`, `no proved bound for the IEEE execution at <format>`: it accords with the spec at
@@ -113,10 +114,10 @@ def meets : Dense Encl → Dense Encl → Bool := pairs touch
 /-- a tensor of enclosures fits another: one shape, and every entry lies within reach of its own -/
 def snug : Dense Encl → Dense Encl → Bool := pairs within
 
-/-- two tensors of enclosures are apart: other shapes, or an entry whose enclosures are both
-bounded and do not meet; an entry with no bounds is never apart -/
+/-- two tensors of enclosures are apart: as many entries, and one whose enclosures are both
+bounded and do not meet; an entry with no bounds is never apart, nor are tensors of other sizes -/
 def apart (a b : Dense Encl) : Bool :=
-  !(a.shape == b.shape && a.data.size == b.data.size) ||
+  a.data.size == b.data.size &&
     (a.data.zip b.data).any fun (x, y) => Encl.lt? x y || Encl.lt? y x
 
 /-- an output of a suite as enclosures -/
@@ -411,6 +412,10 @@ def judge (j : Judge) (c : Capture) (h : String) : Except String (List Json) := 
       | throw s!"the capture has no graph of the shapes {r.inputs.map fun (n, d) => (n, d.shape)}"
     return (g, ← values f g r.inputs)
   let vals := gvs.map (·.2)
+  for (r, v) in j.base.cases.zip vals do
+    if let some d := r.out then
+      let s := (v.encl.getD g.output none').shape
+      unless s == d.shape do throw s!"the graph's output has shape {s}, the signature's is {d.shape}"
   let found ← compare j c.format vals g.output
   unless found.isEmpty do return found.map fun (o, fs) => verdict j c h o fs
   unless separates j.base vals g.output do

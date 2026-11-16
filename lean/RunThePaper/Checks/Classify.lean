@@ -26,11 +26,11 @@ and the node that adds the one; the objective as `o + (((0 * o + b) + 1) - b) - 
 exact over the reals and one off in every execution, and as `o + 2 ^ 32 * (o - o)`, never
 consistent or structural, its enclosure wider than the suite's, unsupported for the same want,
 where `o + (o - o)`, three times as wide, still fits; the Dr. GRPO objective one off in every
-execution, as above, no variant, its IEEE enclosure outside Dr. GRPO's suite; an output reshaped
-to `[1]` structural, its shape not the suite's; and unsupported, naming the reason, for a
-rejection, a port the capture lacks, a kind the evaluator does not evaluate, graphs that differ
-in a constant across the shapes and a variant of 1025 options beside the spec's. A check graph
-records its wire kind as its operator.
+execution, as above, no variant, its IEEE enclosure outside Dr. GRPO's suite; and unsupported,
+naming the reason, for a rejection, a port the capture lacks, a kind the evaluator does not
+evaluate, graphs that differ in a constant across the shapes, an output reshaped to `[1]`, the
+same values at a shape not the suite's, and a variant of 1025 options beside the spec's. A check
+graph records its wire kind as its operator.
 
 Run records of the same cases are judged in black mode: the suite's own midpoints are consistent; the upper bound of the paper's reading at
 the binary32 carrier, judged at binary32, unsupported for want of a proved bound; the midpoints of Dr. GRPO's suite a variant,
@@ -292,7 +292,7 @@ def drOffByOne : List Spec :=
   [("graphs", Json.arr #[graph (grpoNodes [0, 1] "6/5") 2 1,
     graph (grpoNodes [0, 1] "13/10") 2 2])])))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"code":"reshape at grpo.py:43","node":43},"mode":"white","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the graph's output has shape [1], the signature's is []","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" (grpoNodes [0, 1] "6/5" ++ [op "reshape" [42] ["1"]])))
 

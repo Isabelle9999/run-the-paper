@@ -896,6 +896,11 @@ def nanoda() -> bool:
         return all(oks)
 
 
+def bench() -> bool:
+    """`rtp bench`, torch synced for it: every frozen case run again, as `recaptured` runs one"""
+    return run(["uv", "run", "--locked", "--group", "capture", "rtp", "bench"])[0] == 0
+
+
 MUTATION_SURVIVAL_LIMIT = "20"  # percent; a score of 80 or more
 
 
@@ -940,6 +945,7 @@ GATES: list[tuple[str, Callable[[], bool]]] = [
     ("lean-lint", lean_lint),
     ("export", export_current),
     ("gates", gates_current),
+    ("bench", bench),
     ("nanoda", nanoda),
     ("mutation", mutation),
 ]

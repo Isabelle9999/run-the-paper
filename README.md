@@ -103,8 +103,10 @@ uv run rtp bench --freeze   # benchmark/manifest.json from the case files; runs 
 ```
 
 `rtp bench` captures or runs each case's target as `rtp conform` would,
-judges the record with `rtp_conform` in a temporary folder, writes nothing
-under `artifacts/`, and prints one row per case: its name, the verdicts it
+judges the record with `rtp_conform` in a temporary folder, refuses a
+variant whose tolerance does not name the suite `rtp_vectors` writes for its
+assignment, writes nothing under `artifacts/`, and prints one row per case:
+its name, the verdicts it
 expects (the outcome, the clause a white structural verdict is localized at,
 each assignment a variant matches), `==` or `!=`, and the verdicts observed,
 with the mode or target commit when it is not the case's, or the step that
@@ -172,6 +174,7 @@ stops at the first failure:
 | `lean-lint` | a finding of Batteries' environment linters (`lake lint`) |
 | `export` | a committed spec document, vector suite or `latest.json` that differs from what a fresh `rtp export` and `rtp vectors` of `specs.json` write, one they write that is not committed, or a committed file neither writes, but for the gate's reports and what `rtp conform` captured under `captures/` |
 | `gates` | a finding of any gate on a committed artifact: a document its model refuses, a part that does not belong or resolve, an axiom a record claims beyond the kernel's three or a pin this repository does not hold, a name or a hash that does not bind, a suite case whose enclosure is empty or misses its shape, whose ports are not the signature's at one size per dimension, or an exact suite that widens or is not at format exact, a verdict whose capture or run record is not under `captures/` for its mode, does not hash to its name or names another spec, suite or target, a file of `captures/` that is no capture or run record a verdict names, a judged outcome with no suite, on a record that rejects or on a run whose target raised on a judged case, a black `structural` one, an unsupported one without a reason or with a tolerance, a variant that leaves a variant open or sits at the default assignment, a localization at a node the capture's graphs lack or with another node's code, a `consistent` tolerance that is not the suite's enclosure, a `structural` one that is not the bound proved in `RunThePaper.Conform` or a `numerical` one that is not the theorem of a property the spec proves, or a committed gate report that is not the one a fresh run writes; the corpus report names the coverage values no spec carries yet and fails nothing |
+| `bench` | a frozen benchmark case whose fresh `rtp bench` run differs from what it expects, a case file that is not its canonical case, or a manifest that does not pin exactly the case files by their digests; it runs `rtp bench` with the `capture` group synced, so it needs torch and a Lean build |
 | `mutation` | more than 20% of the substrate's mutants surviving its tests |
 
 `uv run check nanoda`, run only when named, has a second kernel, nanoda,

@@ -203,8 +203,10 @@ problem: a case file the manifest does not name, a name with no file, a
 digest that differs, a file that is not its canonical case. Then each case,
 in file name order, is captured or run through the same steps as
 `rtp conform`, the record written into a temporary folder and judged there
-by `rtp_conform`, so a run leaves `artifacts/` as it was; the variant
-suites `rtp conform` writes beside a variant verdict are not asked for. A
+by `rtp_conform`, so a run leaves `artifacts/` as it was; the suite of each
+variant verdict is asked of `rtp_vectors` and refused, as `rtp conform`
+refuses it, unless it is the suite the verdict's tolerance names, and it is
+not written. A
 case matches when the summaries of the verdicts printed, the outcome, the
 localization's clause and the assignment as `name=option`, with the mode or
 the target commit where it is not the case's, equal the expected ones in

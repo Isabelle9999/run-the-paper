@@ -1638,7 +1638,7 @@ def test_bench_judges_each_record_outside_artifacts(
     put(tmp_path, v={"outcome": "variant", "assignments": [dict(VARIANT.assignment)]})
     seen: list[list[str]] = []
     printed = verdicts({"outcome": "variant", "assignment": VARIANT.assignment, "tolerance": OWN})
-    monkeypatch.setattr(cli, "lake", judge(seen, printed, vectors=lambda _: (1, "", "not asked")))
+    monkeypatch.setattr(cli, "lake", judge(seen, printed))
     asked: list[dict[str, Any]] = []
     monkeypatch.setattr(cli, "sandbox", sandbox(asked))
     assert cli.bench([]) == 0
@@ -1649,8 +1649,36 @@ def test_bench_judges_each_record_outside_artifacts(
     assert held.name.startswith("capture.")
     assert art not in held.parents
     assert not held.exists()  # the temporary folder goes with the run
-    assert not [a for a in seen if a[:2] == ["exe", "rtp_vectors"]]  # the suite is not asked for
+    assert seen[-1] == ["exe", "rtp_vectors", "rtp:grpo", "lengthNorm=sequence"]  # checked
     assert asked[0]["lower"] == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [
+        ((1, "", "no suite"), "rtp_vectors rtp:grpo lengthNorm=sequence failed"),
+        ((0, "not json\n", ""), "the suite of lengthNorm=sequence is not a valid Vectors"),
+        (
+            (0, hash.canonical(suite()) + "\n", ""),
+            "the suite of lengthNorm=sequence is not the suite the verdict names",
+        ),
+    ],
+)
+def test_bench_refuses_a_variant_without_the_suite_its_tolerance_names(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    answer: tuple[int, str, str],
+    why: str,
+) -> None:
+    stored(tmp_path, monkeypatch)
+    put(tmp_path, v={"outcome": "variant", "assignments": [dict(VARIANT.assignment)]})
+    printed = verdicts({"outcome": "variant", "assignment": VARIANT.assignment, "tolerance": OWN})
+    monkeypatch.setattr(cli, "lake", judge([], printed, vectors=lambda _: answer))
+    monkeypatch.setattr(cli, "sandbox", sandbox([]))
+    assert cli.bench([]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[1:] == [f"v    variant lengthNorm=sequence != failed: {why}", "1 cases, 1 differ"]
 
 
 def test_bench_counts_a_run_that_fails_as_a_mismatch(

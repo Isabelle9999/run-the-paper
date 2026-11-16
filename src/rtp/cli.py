@@ -702,7 +702,8 @@ def judged(id: str, module: str, path: Path) -> list[contract.Verdict] | str:
 
 def rerun(c: benchmark.Case, modules: dict[str, str]) -> list[contract.Verdict] | str:
     """the verdicts of one case run as `rtp conform` runs it, the record in a temporary folder
-    rather than under `artifacts/`; or the step that failed"""
+    rather than under `artifacts/` and each variant's suite checked but not written; or the step
+    that failed"""
     if c.spec not in modules:
         return f"specs.json lists no spec {c.spec}"
     black = c.mode == "black"
@@ -719,7 +720,11 @@ def rerun(c: benchmark.Case, modules: dict[str, str]) -> list[contract.Verdict] 
             path = record.write(Path(tmp), doc)
         else:
             path = graph.write(Path(tmp), doc)
-        return judged(c.spec, modules[c.spec], path)
+        found = judged(c.spec, modules[c.spec], path)
+    if isinstance(found, str):
+        return found
+    asked = [assigned(c.spec, v) for v in found if variant(v)]
+    return next((s for s in asked if isinstance(s, str)), found)
 
 
 def freeze() -> int:

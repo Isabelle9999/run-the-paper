@@ -331,12 +331,14 @@ def chain(p: Path) -> list[list[str]]:
 def view(script: Path, keep: list[Path]) -> str:
     """What the jail mounts: the folders it masks with an empty file system; the ones it binds
     back, the repository, the interpreter, the script's folder and `keep`; the links to the
-    interpreter it makes again; and the folders it masks in those."""
+    interpreter it makes again; and the folders it masks in those, the repository's `private/`
+    and its `artifacts/`."""
     ps = {Path(os.path.realpath(p)) for p in (ROOT, sys.prefix, sys.base_prefix, script.parent)}
     ps |= {Path(os.path.realpath(p)) for p in keep}
     kept = sorted(str(p) for p in ps if not any(q != p and p.is_relative_to(q) for q in ps))
     links = chain(Path(sys.executable).absolute())
-    return json.dumps([[*MASKED, str(Path.home())], kept, links, [str(ROOT / "private")]])
+    hidden = [str(ROOT / "private"), str(ROOT / "artifacts")]  # secrets, answers
+    return json.dumps([[*MASKED, str(Path.home())], kept, links, hidden])
 
 
 def sandbox(
@@ -352,7 +354,8 @@ def sandbox(
     mounted on every folder of `MASKED` and on the user's home, so no socket of the host, such as
     a session bus, no terminal of the user and no file of the user is reached; the
     repository, the interpreter, the script's folder and the folders of `keep` are bound back,
-    the repository's `private/` masked in turn; every mount is made read-only, a fresh empty file
+    the repository's `private/` and `artifacts/`, whose suites hold the expected outputs, masked
+    in turn; every mount is made read-only, a fresh empty file
     system is mounted on its folder, the one writable path, its home and its temporary folder,
     and a user namespace nested in the first locks the mounts read-only. It and every process it
     starts have no network but a loopback that is down, and all of them die with `unshare`, which

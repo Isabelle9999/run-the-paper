@@ -32,7 +32,8 @@ instead of graphs, the one rejection that stopped it.
   interpreter's prefixes, the script's folder and the temporary folder that
   holds the adapter and a clone are bound back at their own paths, the
   links on the interpreter's path made again, and the repository's
-  `private/` masked in turn. Every mount is then made read-only with one
+  `private/` and `artifacts/`, whose suites hold the expected outputs, masked
+  in turn. Every mount is then made read-only with one
   recursive `mount_setattr`, a fresh empty `tmpfs` is mounted on the child's
   folder, the one writable path, and a user namespace nested in the first
   locks the mounts: the child keeps no right to make them writable again or
@@ -58,7 +59,8 @@ instead of graphs, the one rejection that stopped it.
 - The threat model: the sandbox protects the repository, the checker, the
   artifacts, the user's files and the network from the target, which writes
   only its own folder, gone when it ends, and reads only what is bound back:
-  the repository but `private/`, the interpreter with its packages, the
+  the repository but `private/` and `artifacts/`, so a target cannot read
+  the outputs it is judged against, the interpreter with its packages, the
   system folders outside the masks, and its own request. A read-only mount
   does not refuse a connection to a Unix socket, and libc reached through
   `ctypes` raises no audit event, so the masks are what hide the host's

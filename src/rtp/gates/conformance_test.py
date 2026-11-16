@@ -513,7 +513,7 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
             "white",
             "structural",
             lambda d, f: d.update(inputsHash=record(f, "capture", False)),
-            "node 22 is no node of every graph of the capture",
+            "node 15 is no node of every graph of the capture",
         ),
         (
             "white",

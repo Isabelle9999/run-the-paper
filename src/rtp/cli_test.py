@@ -663,7 +663,7 @@ c.connect.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
 fd, at = c.socket(1, 1, 0), SOCK.encode()  # unix, stream: libc, no audit event
 addr = (1).to_bytes(2, sys.byteorder) + at + bytes(108 - len(at))
 seen = {"connect": [c.connect(fd, addr, len(addr)), errno.errorcode[ctypes.get_errno()]]}
-for p in (SECRET, PRIVATE, HOME):
+for p in (SECRET, PRIVATE, ANSWERS, HOME):
     try:
         seen[p] = sorted(os.listdir(p)) if os.path.isdir(p) else open(p).read()
     except OSError as e:
@@ -672,14 +672,16 @@ os.write(int(sys.argv[1]), json.dumps(seen).encode())
 """
 
 
-def test_the_sandbox_masks_host_sockets_the_home_and_private(
+def test_the_sandbox_masks_host_sockets_the_home_private_and_the_answers(
     tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    """a socket the user listens on, a file of the user outside the repository, the home and
-    `private/` are out of the target's reach, whatever it calls through libc"""
+    """a socket the user listens on, a file of the user outside the repository, the home,
+    `private/` and the committed suites' expected outputs are out of the target's reach, whatever
+    it calls through libc"""
     host = tmp_path_factory.mktemp("host")
     (host / "secret").write_text("a token", encoding="utf-8")
     places = {"SOCK": host / "s", "SECRET": host / "secret", "PRIVATE": ROOT / "private"}
+    places["ANSWERS"] = ROOT / "artifacts" / "grpo" / "latest.json"
     places["HOME"] = Path.home()
     script = tmp_path / "s.py"
     head = "".join(f"{k} = {str(p)!r}\n" for k, p in places.items())
@@ -699,6 +701,8 @@ def test_the_sandbox_masks_host_sockets_the_home_and_private(
         assert seen["connect"] == [-1, "ENOENT"]
         assert seen[str(host / "secret")] == "ENOENT"
         assert seen[str(ROOT / "private")] in ([], "ENOENT")  # masked, or none
+        assert (ROOT / "artifacts" / "grpo" / "latest.json").is_file()  # there outside
+        assert seen[str(ROOT / "artifacts" / "grpo" / "latest.json")] == "ENOENT"
         bound = [Path(os.path.realpath(p)) for p in (ROOT, sys.prefix, sys.base_prefix)]
         home = Path(os.path.realpath(Path.home()))
         ways = {p.relative_to(home).parts[0] for p in bound if p.is_relative_to(home)}
@@ -845,7 +849,7 @@ def test_sandbox_starts_the_child_under_unshare_on_every_platform(
     assert {f"/{p}" for p in ("run", "tmp", "dev/shm", "mnt", "home")} <= set(masked)  # sockets
     assert {os.path.realpath(p) for p in (cli.ROOT, sys.base_prefix, tmp_path)} <= set(kept)
     assert links == cli.chain(Path(sys.executable).absolute())
-    assert hidden == [str(cli.ROOT / "private")]
+    assert hidden == [str(cli.ROOT / "private"), str(cli.ROOT / "artifacts")]
     assert kw["env"] == {"HOME": kw["cwd"], "TMPDIR": kw["cwd"]}
     assert kw["stderr"] is subprocess.STDOUT  # one log, never the result
     assert not Path(str(kw["cwd"])).exists()  # the folder goes with the child

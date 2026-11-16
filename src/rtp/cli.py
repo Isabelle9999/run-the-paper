@@ -15,7 +15,7 @@ from pathlib import Path
 from rtp import bench as benchmark
 from rtp import contract, hash, migrate
 from rtp.capture import child, graph
-from rtp.gates import bundle, corpus, store
+from rtp.gates import bundle, conformance, corpus, store
 from rtp.run import child as runner
 from rtp.run import record
 
@@ -702,8 +702,9 @@ def judged(id: str, module: str, path: Path) -> list[contract.Verdict] | str:
 
 def rerun(c: benchmark.Case, modules: dict[str, str]) -> list[contract.Verdict] | str:
     """the verdicts of one case run as `rtp conform` runs it, the record in a temporary folder
-    rather than under `artifacts/` and each variant's suite checked but not written; or the step
-    that failed"""
+    rather than under `artifacts/` and each variant's suite checked but not written, each verdict
+    held to the conformance gate's outcome, localization and tolerance rules over its record, the
+    default suite and the variants' suites; or the step or the first rule that failed"""
     if c.spec not in modules:
         return f"specs.json lists no spec {c.spec}"
     black = c.mode == "black"
@@ -724,7 +725,22 @@ def rerun(c: benchmark.Case, modules: dict[str, str]) -> list[contract.Verdict] 
     if isinstance(found, str):
         return found
     asked = [assigned(c.spec, v) for v in found if variant(v)]
-    return next((s for s in asked if isinstance(s, str)), found)
+    why = next((s for s in asked if isinstance(s, str)), None)
+    if why is not None:
+        return why
+    latest = json.loads((made[0] / "latest.json").read_text(encoding="utf-8"))
+    own = [named(made[0] / latest["vectors"], contract.Vectors)]
+    own += [s for s in asked if isinstance(s, contract.Vectors)]
+    suites: dict[str | None, object] = {hash.hash_of(s): s.model_dump(mode="json") for s in own}
+    rec = doc.model_dump(mode="json")
+    for v in found:
+        d = v.model_dump(mode="json")
+        says = conformance.outcome(d, rec, suites, c.target)
+        says += conformance.localization(d, rec, c.target)
+        says += conformance.tolerance(d, suites, c.target)
+        if says:
+            return f"{says[0].code}: {says[0].message}"
+    return found
 
 
 def freeze() -> int:

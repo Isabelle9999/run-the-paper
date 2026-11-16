@@ -1559,17 +1559,25 @@ def turns(*printed: Printed) -> Printed:
 STRUCTURAL: dict[str, object] = {
     "outcome": "structural",
     "tolerance": PROVED,
-    "localization": {"node": 1, "clause": "rtp:grpo:c1", "code": "aten.exp.default at t.py:2"},
+    "localization": {"node": 1, "clause": "rtp:grpo:c1", "code": "aten.exp.default at t.py:3"},
 }
+
+
+def benched(folder: Path, *over: dict[str, object]) -> Printed:
+    """what rtp_conform prints, each verdict judged on the default suite and its enclosure"""
+    v = json.loads((folder / "latest.json").read_text(encoding="utf-8"))["vectors"].split(".")[1]
+    on = {"vectorsHash": v, "tolerance": {"source": "enclosure", "id": v}}
+    return verdicts(*({**on, **o} for o in over))
 
 
 def test_bench_prints_one_row_per_case_and_exits_0_when_every_case_matches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    stored(tmp_path, monkeypatch)
+    folder = stored(tmp_path, monkeypatch)
     put(tmp_path, ok={}, mutant={"outcome": "structural", "clause": "rtp:grpo:c1"})
     seen: list[list[str]] = []
-    monkeypatch.setattr(cli, "lake", judge(seen, turns(verdicts(STRUCTURAL), verdicts({}))))
+    printed = turns(benched(folder, STRUCTURAL), benched(folder, {}))
+    monkeypatch.setattr(cli, "lake", judge(seen, printed))
     monkeypatch.setattr(cli, "sandbox", sandbox([]))
     assert cli.main(["bench"]) == 0
     assert capsys.readouterr().out == (
@@ -1584,14 +1592,57 @@ def test_bench_prints_one_row_per_case_and_exits_0_when_every_case_matches(
 def test_bench_exits_1_on_a_case_whose_verdict_differs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    stored(tmp_path, monkeypatch)
+    folder = stored(tmp_path, monkeypatch)
     put(tmp_path, ok={})
-    printed = verdicts({"outcome": "numerical", "tolerance": PROVED})
+    printed = benched(folder, {"outcome": "unsupported", "tolerance": None, "reason": "r"})
     monkeypatch.setattr(cli, "lake", judge([], printed))
     monkeypatch.setattr(cli, "sandbox", sandbox([]))
     assert cli.bench([]) == 1
     out = capsys.readouterr().out.splitlines()
-    assert out[1:] == ["ok   consistent != numerical", "1 cases, 1 differ"]
+    assert out[1:] == ["ok   consistent != unsupported", "1 cases, 1 differ"]
+
+
+@pytest.mark.parametrize(
+    ("over", "why"),
+    [
+        ({"vectorsHash": None}, "conformance/outcome: a consistent verdict names no suite"),
+        (
+            {"tolerance": {"source": "enclosure", "id": H}},
+            f"conformance/tolerance: the enclosure {H} is not the suite ",
+        ),
+        (
+            {"tolerance": PROVED},
+            "conformance/tolerance: a white consistent verdict's tolerance is proved_bound",
+        ),
+        (
+            {**STRUCTURAL, "tolerance": {"source": "proved_bound", "id": "x"}},
+            f"conformance/tolerance: the bound x is not {PROVED['id']}",
+        ),
+        (
+            {**STRUCTURAL, "localization": {"node": 1, "clause": "rtp:grpo:c1", "code": "a"}},
+            "conformance/localization: node 1 is aten.exp.default at t.py:3, not a",
+        ),
+        (
+            {**STRUCTURAL, "localization": {"node": 5, "clause": "rtp:grpo:c1", "code": "a"}},
+            "conformance/localization: node 5 is no node of every graph of the capture",
+        ),
+    ],
+)
+def test_bench_refuses_a_verdict_the_conformance_gate_refuses(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    over: dict[str, object],
+    why: str,
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+    put(tmp_path, ok={})
+    monkeypatch.setattr(cli, "lake", judge([], benched(folder, over)))
+    monkeypatch.setattr(cli, "sandbox", sandbox([]))
+    assert cli.bench([]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[1].startswith(f"ok   consistent != failed: {why}")
+    assert out[2:] == ["1 cases, 1 differ"]
 
 
 def test_bench_exits_1_with_manifest_and_runs_no_case_when_a_case_is_edited(
@@ -1613,12 +1664,12 @@ def test_bench_exits_1_with_manifest_and_runs_no_case_when_a_case_is_edited(
 def test_bench_runs_a_black_case_through_the_runner(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    stored(tmp_path, monkeypatch)
+    folder = stored(tmp_path, monkeypatch)
     put(tmp_path, black={"mode": "black", "format": "binary32", "ports": {"logp": "x"}})
     calls: list[dict[str, Any]] = []
     seen: list[list[str]] = []
     black: dict[str, object] = {"mode": "black", "captureHash": None}
-    monkeypatch.setattr(cli, "lake", judge(seen, verdicts(black)))
+    monkeypatch.setattr(cli, "lake", judge(seen, benched(folder, black)))
     monkeypatch.setattr(cli, "sandbox", runner_sandbox(calls))
     assert cli.bench([]) == 0
     (req,) = calls
@@ -1637,7 +1688,9 @@ def test_bench_judges_each_record_outside_artifacts(
     before = {p: p.read_bytes() for p in art.rglob("*") if p.is_file()}
     put(tmp_path, v={"outcome": "variant", "assignments": [dict(VARIANT.assignment)]})
     seen: list[list[str]] = []
-    printed = verdicts({"outcome": "variant", "assignment": VARIANT.assignment, "tolerance": OWN})
+    printed = benched(
+        folder, {"outcome": "variant", "assignment": VARIANT.assignment, "tolerance": OWN}
+    )
     monkeypatch.setattr(cli, "lake", judge(seen, printed))
     asked: list[dict[str, Any]] = []
     monkeypatch.setattr(cli, "sandbox", sandbox(asked))

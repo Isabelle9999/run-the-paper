@@ -261,7 +261,19 @@ UNSHARE = [
     "--mount-proc",  # the new pid namespace's proc alone
 ]
 MASKED = tuple(  # empty in the jail
-    f"/{p}" for p in ("run", "var/run", "tmp", "var/tmp", "dev/shm", "mnt", "media", "home", "root")
+    f"/{p}"
+    for p in (
+        "run",
+        "var/run",
+        "tmp",
+        "var/tmp",
+        "dev/shm",
+        "dev/pts",
+        "mnt",
+        "media",
+        "home",
+        "root",
+    )
 )
 JAIL = """\
 import ctypes, json, os, runpy, sys
@@ -334,10 +346,11 @@ def sandbox(
 
     `python -I` with the request on standard input and the write end of a pipe as its one extra
     descriptor, whose number is its argument: the result is what it writes there, and standard
-    output and standard error are its log, never read as a result. `unshare` starts it in new
-    user, mount, network and process namespaces with a proc of its own; there, before the script
-    runs, an empty file system is mounted on every folder of `MASKED` and on the user's home, so
-    no socket of the host, such as a session bus, and no file of the user is reached; the
+    output and standard error are its log, never read as a result. `unshare` starts it in a
+    session of its own, with no controlling terminal, and in new user, mount, network and process
+    namespaces with a proc of its own; there, before the script runs, an empty file system is
+    mounted on every folder of `MASKED` and on the user's home, so no socket of the host, such as
+    a session bus, no terminal of the user and no file of the user is reached; the
     repository, the interpreter, the script's folder and the folders of `keep` are bound back,
     the repository's `private/` masked in turn; every mount is made read-only, a fresh empty file
     system is mounted on its folder, the one writable path, its home and its temporary folder,
@@ -363,6 +376,7 @@ def sandbox(
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 pass_fds=(w,),
+                start_new_session=True,  # no terminal
                 text=True,
                 encoding="utf-8",
                 errors="replace",

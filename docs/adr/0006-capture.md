@@ -23,9 +23,11 @@ instead of graphs, the one rejection that stopped it.
 - The child runs as `python -I` with `HOME` and `TMPDIR` its own folder as
   its whole environment, its request on standard input, and a timeout of
   300 s. The kernel contains it: `unshare` starts it in new user, mount,
-  network and process namespaces with a proc of the new process namespace.
-  There, before the script runs, an empty `tmpfs` is mounted on `/run`,
-  `/var/run`, `/tmp`, `/var/tmp`, `/dev/shm`, `/mnt`, `/media`, `/home`,
+  network and process namespaces with a proc of the new process namespace,
+  in a session of its own with no controlling terminal and with standard
+  input a pipe. There, before the script runs, an empty `tmpfs` is mounted
+  on `/run`, `/var/run`, `/tmp`, `/var/tmp`, `/dev/shm`, `/dev/pts`, `/mnt`,
+  `/media`, `/home`,
   `/root` and the user's home, where each exists; the repository, the
   interpreter's prefixes, the script's folder and the temporary folder that
   holds the adapter and a clone are bound back at their own paths, the
@@ -62,7 +64,10 @@ instead of graphs, the one rejection that stopped it.
   `ctypes` raises no audit event, so the masks are what hide the host's
   sockets, a session bus among them, which could start a process outside the
   namespaces; a socket of the host's network namespace that is not on the
-  file system is out of reach of the new one. What the target prints, and
+  file system is out of reach of the new one. The target has no terminal:
+  its session has none, so `/dev/tty` opens nothing, and `/dev/pts` is
+  masked, so it can neither read the user's keys nor type into the user's
+  shell. What the target prints, and
   the text of its exception, is a rejection's reason and is committed with
   the capture and the verdict: it can carry only what the target can read.
   A verdict is about the code as it ran. The target runs in the process

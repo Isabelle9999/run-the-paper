@@ -705,6 +705,71 @@ def test_the_sandbox_masks_host_sockets_the_home_and_private(
         assert listed == "ENOENT" or set(listed) <= ways
 
 
+TERMINAL = """
+import errno, fcntl, json, os, sys, termios
+seen, fds = {}, [0, 1, 2]
+try:
+    fd = os.open("/dev/tty", os.O_RDWR)
+    os.write(fd, b"written from the sandbox\\n")
+    seen["tty"], fds = "opened", [*fds, fd]
+except OSError as e:
+    seen["tty"] = errno.errorcode[e.errno]
+try:
+    seen["pts"] = sorted(os.listdir("/dev/pts"))
+except OSError as e:
+    seen["pts"] = errno.errorcode[e.errno]
+seen["sti"] = []
+for fd in fds:
+    try:
+        fcntl.ioctl(fd, termios.TIOCSTI, b"#")
+        seen["sti"].append("typed")
+    except OSError as e:
+        seen["sti"].append(errno.errorcode[e.errno])
+os.write(int(sys.argv[1]), json.dumps(seen).encode())
+"""
+HELD = """
+import fcntl, json, os, sys, termios
+from pathlib import Path
+sys.path.insert(0, SRC)
+from rtp import cli
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)  # the pty, its terminal
+os.close(os.open("/dev/tty", os.O_RDWR))  # reached here
+print(json.dumps(cli.sandbox(Path(SCRIPT), "", timeout=20)))
+"""
+
+
+def test_the_sandboxed_target_has_no_controlling_terminal(tmp_path: Path) -> None:
+    """run from a process whose terminal is a pty, as from a user's shell, the target opens no
+    terminal, sees none, and types nothing into one"""
+    script = tmp_path / "s.py"
+    script.write_text(TERMINAL, encoding="utf-8")
+    if refused(script):
+        return
+    if sys.platform != "win32":  # no pty there, and refused above
+        master, slave = os.openpty()
+        head = f"SRC = {str(ROOT / 'src')!r}\nSCRIPT = {str(script)!r}\n"
+        try:
+            p = subprocess.run(
+                [sys.executable, "-c", head + HELD],
+                stdin=slave,
+                capture_output=True,
+                text=True,
+                start_new_session=True,
+                timeout=60,
+                check=False,
+            )
+            assert p.returncode == 0, p.stderr
+            code, out, log = json.loads(p.stdout)
+            assert code == 0, log
+            assert json.loads(out) == {"tty": "ENXIO", "pts": [], "sti": ["ENOTTY"] * 3}
+            os.set_blocking(master, False)
+            with pytest.raises(BlockingIOError):
+                os.read(master, 1024)  # nothing written, nothing typed and echoed
+        finally:
+            os.close(slave)
+            os.close(master)
+
+
 def test_sandbox_runs_nothing_where_it_cannot_contain_the_child(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

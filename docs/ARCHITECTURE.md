@@ -140,7 +140,9 @@ fed in.
   bounds the graph's evaluation, not its distance from the spec), so
   `numerical` is not emitted; `variant`, once per other assignment of the
   variants whose suite encloses it as `consistent` requires, with that
-  assignment and that suite; `structural` when on some judged case an enclosure
+  assignment and that suite; `unsupported`, no proved bound, naming the
+  assignment, when no other suite encloses it and it meets the spec at the
+  IEEE carrier at another assignment; `structural` when on some judged case an enclosure
   of the output at either carrier is disjoint from the suite's, the tolerance
   `Ieee.eval_contains`, for a graph only: a run, with no graph to tell a
   numerical difference from a structural one, is `unsupported` there; and

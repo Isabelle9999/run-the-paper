@@ -27,6 +27,11 @@ enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in th
 - `variant`: every other assignment of the document's variants, in its order, whose suite's
   enclosures the output fits at both carriers, one verdict per such assignment, the tolerance
   that suite's enclosures;
+- `unsupported`, `no proved bound for the IEEE execution at <format>, where the output accords
+  with <assignment>`: no other assignment's suite encloses it, and it accords with the spec at
+  the IEEE carrier at one of them, the first in the document's order, so a reading the paper
+  leaves open is never `structural` for want of a bound, as at binary32, where a unit in the last
+  place is wider than a suite;
 - `unsupported`, `the graph's enclosure is too wide to judge at node <n>`, the output: on no
   judged case is an enclosure of the output, at either carrier, apart from the suite's, so nothing
   shows a separation;
@@ -62,7 +67,8 @@ rules with each recorded value, a point, in place of the graph's output enclosur
 when the target did not load, its ports are not the spec's inputs, it gives another number of
 outputs than the suite has cases or it raised on a case the suite judges; `consistent` when every
 point lies in the suite's enclosure; `unsupported` when it lies in the spec evaluated at the IEEE
-carrier of the record's format; then `variant` over the assignments, and otherwise `unsupported`,
+carrier of the record's format; then `variant` over the assignments, `unsupported` when it lies
+in the spec at the IEEE carrier at another assignment, and otherwise `unsupported`,
 never `structural`: a point outside the suite's enclosure and outside the spec's IEEE evaluation
 at the format says the values differ, and without a graph a structural difference and a numerical
 one, the reference computed at a lower precision, look alike. A case with no finite value lies
@@ -436,22 +442,30 @@ def bounded (j : Judge) : Except String Unit := do
 
 /-- the outcomes the output `out` of every case decides, each with its fields: `consistent`, or
 `variant` once per other assignment whose suite encloses it; none when no suite does; an error
-when only the spec at the IEEE carrier of format `p` meets it, no theorem bounding that -/
+when only the spec at the IEEE carrier of format `p` meets it, at the default assignment or, when
+no suite encloses it, at another, no theorem bounding that -/
 def compare (j : Judge) (p : Precision) (vals : List Values) (out : Nat) :
     Except String (List (String × List (String × Json))) := do
   let d ← defaults j.vars
+  let f := floatFormat p
+  let fmt := (toJson p).getStr?.toOption.getD ""
   if enclosed j.base vals out then return [("consistent", tol "enclosure" j.vectorsHash)]
-  if rounded j.inputs (floatFormat p) (names d) j.base vals out then
-    throw s!"no proved bound for the IEEE execution at {(toJson p).getStr?.toOption.getD ""}"
+  if rounded j.inputs f (names d) j.base vals out then
+    throw s!"no proved bound for the IEEE execution at {fmt}"
   let key (a : Choice) := a.map fun (v, o) => (v.id, o)
-  return ((product j.vars).filter (key · != key d)).filterMap fun a =>
-    match suite j.inputs a with
-    | .error _ => none
-    | .ok s =>
-      let as := [("assignment", Json.mkObj (key a |>.map fun (v, o) => (v, toJson o)))]
-      if enclosed s vals out then
-        some ("variant", as ++ tol "enclosure" (Sha256.digest (vectorsDoc j.specHash s).compress))
-      else none
+  let others := ((product j.vars).filter (key · != key d)).filterMap fun a =>
+    (suite j.inputs a).toOption.map (a, ·)
+  let found := others.filterMap fun (a, s) =>
+    let as := [("assignment", Json.mkObj (key a |>.map fun (v, o) => (v, toJson o)))]
+    if enclosed s vals out then
+      some ("variant", as ++ tol "enclosure" (Sha256.digest (vectorsDoc j.specHash s).compress))
+    else none
+  if found.isEmpty then
+    if let some (a, _) := others.find? fun (a, s) => rounded j.inputs f (names a) s vals out then
+      let said := (names a).mergeSort (fun x y => decide (x.1 ≤ y.1)) |>.map fun (n, o) => s!"{n}={o}"
+      throw s!"no proved bound for the IEEE execution at {fmt}, where the output accords with \
+        {",".intercalate said}"
+  return found
 
 /-- the verdicts of a capture, or why it cannot be judged -/
 def judge (j : Judge) (c : Capture) (h : String) : Except String (List Json) := do

@@ -89,9 +89,13 @@ GRPO values is about `2^-52` times the value, and a few dozen such errors
 stay many orders of magnitude inside that width.
 
 In binary32 a unit in the last place near one is `2^-23`, wider than a
-suite's width. A binary32 execution is therefore judged by its IEEE
-enclosure overlapping the spec's enclosure, not by its value falling inside
-the spec's enclosure.
+suite's width, so a binary32 IEEE enclosure never fits a suite. A binary32
+execution that accords with the spec evaluated at the same IEEE carrier is
+`unsupported`, for want of a proved bound: at the default assignment, and,
+when no other assignment's suite encloses it, at the first other assignment
+it accords with, which the reason names. A reading the paper leaves open is
+therefore never reported as `structural` because binary32 cannot be
+enclosed.
 
 ## Consequences
 

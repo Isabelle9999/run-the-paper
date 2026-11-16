@@ -9,7 +9,10 @@ per shape, judged against the suite of the paper's reading of those cases, every
 pinned: the GRPO objective written as a graph is consistent; with its clipping bound a binary32
 rounding of the paper's, judged at binary32, unsupported for want of a proved bound on the IEEE
 execution; the Dr. GRPO objective a variant, once
-per reading of the standard deviation, which it does not compute; with the importance ratio
+per reading of the standard deviation, which it does not compute, and at binary32 unsupported for
+the same want, naming the first reading it accords with at the IEEE carrier; the variance a sum
+over the group, at two outputs the sample variance, a variant at the sample reading, and at
+binary32 unsupported naming it; with the importance ratio
 inverted structural, at the ratio's clause and the node that inverts it; with the ratio reading
 `logpRef` for `logpOld`, or the KL estimate reading `logpOld` for `logpRef`, structural at the
 ratio's or the estimator's clause and the first node that separates from that clause's
@@ -26,7 +29,8 @@ and the node that adds the one; the objective as `o + (((0 * o + b) + 1) - b) - 
 exact over the reals and one off in every execution, and as `o + 2 ^ 32 * (o - o)`, never
 consistent or structural, its enclosure wider than the suite's, unsupported for the same want,
 where `o + (o - o)`, three times as wide, still fits; the Dr. GRPO objective one off in every
-execution, as above, no variant, its IEEE enclosure outside Dr. GRPO's suite; and unsupported,
+execution, as above, no variant, its IEEE enclosure outside Dr. GRPO's suite, unsupported for the
+same want, naming Dr. GRPO's reading; and unsupported,
 naming the reason, for a rejection, a port the capture lacks, a kind the evaluator does not
 evaluate, graphs that differ in a constant across the shapes, an output reshaped to `[1]`, the
 same values at a shape not the suite's, a variant of 1025 options beside the spec's, and the
@@ -34,7 +38,8 @@ inverted ratio judged with no clause map entry, a separation no clause covers. A
 graph records its wire kind as its operator.
 
 Run records of the same cases are judged in black mode: the suite's own midpoints are consistent; the upper bound of the paper's reading at
-the binary32 carrier, judged at binary32, unsupported for want of a proved bound; the midpoints of Dr. GRPO's suite a variant,
+the binary32 carrier, judged at binary32, unsupported for want of a proved bound, and Dr. GRPO's
+the same, naming its reading; the midpoints of Dr. GRPO's suite a variant,
 once per reading of the standard deviation; the midpoints shifted by one, and the midpoints with
 the first case not finite, unsupported, never structural, a value outside both enclosures saying
 nothing of the structure; and a target that did not load, or that raised on every case,
@@ -149,6 +154,21 @@ info: {"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:
 -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" drNodes))
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary32, where the output accords with clip=1/5,kl=none,lengthNorm=false,stdNorm=false,stdSample=false","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary32" drNodes))
+
+/-- the GRPO objective with the variance a sum over the group, at two outputs the sample variance -/
+def sampleStd : List Spec := (grpoNodes [0, 1] "6/5").set 11 (red "reduce_sum" 10 0 [])
+
+/-- info: {"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"1/25","rtp:grpo:v:lengthNorm":"true","rtp:grpo:v:stdNorm":"true","rtp:grpo:v:stdSample":"true"},"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"variant","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"04dcb2e7f60ed831d2d7f722d39c1c0c17ed0a9edccadf354e5d473a16497d54","source":"enclosure"},"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary64" sampleStd))
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary32, where the output accords with clip=1/5,kl=1/25,lengthNorm=true,stdNorm=true,stdSample=true","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary32" sampleStd))
 
 /-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c4","code":"sub at grpo.py:5","node":5},"mode":"white","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
 #guard_msgs in
@@ -283,7 +303,7 @@ def drOffByOne : List Spec :=
     op "add" [25, 26] [], cst "1", op "add" [27, 28] [], op "sub" [29, 26] [],
     op "sub" [30, 28] [], op "add" [23, 31] []]
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c2","code":"reduce_mean at grpo.py:23","node":23},"mode":"white","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary64, where the output accords with clip=1/5,kl=none,lengthNorm=false,stdNorm=false,stdSample=false","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" drOffByOne))
 
@@ -325,11 +345,12 @@ def outputsAt (a : List (String × String)) (f : Dense (ℚ × ℚ) → Dense �
   | .ok s => s.cases.map (·.out.map f)
   | .error _ => []
 
-/-- the upper bound of the paper's reading at the binary32 carrier, on every judged case -/
-def binary32Hi : List (Option (Dense ℚ)) :=
+/-- the upper bound of the paper's reading but for `a` at the binary32 carrier, on every judged
+case -/
+def binary32Hi (a : List (String × String) := []) : List (Option (Dense ℚ)) :=
   match defaults grpoVars >>= suite few with
   | .ok s => s.cases.map fun r => r.out.bind fun _ =>
-    match few.eval (List.lookup · paperReading) (ieeeCase .binary32 r.inputs) with
+    match few.eval (fun n => a.lookup n <|> paperReading.lookup n) (ieeeCase .binary32 r.inputs) with
     | .ok d => some ⟨d.shape, (ieeeEncl d).data.map fun e => (e.map (·.hi)).getD 0⟩
     | .error _ => none
   | .error _ => []
@@ -358,6 +379,11 @@ def blackLines (run : Json) : String :=
 /-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary32","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (blackLines (runOf "binary32" binary32Hi))
+
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary32, where the output accords with clip=1/5,kl=none,lengthNorm=false,stdNorm=false,stdSample=false","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (blackLines (runOf "binary32"
+  (binary32Hi [("lengthNorm", "false"), ("stdNorm", "false"), ("kl", "none")])))
 
 /--
 info: {"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:lengthNorm":"false","rtp:grpo:v:stdNorm":"false","rtp:grpo:v:stdSample":"false"},"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"variant","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"d4db017c0ca3442e636680c3b953e81d10d0941bef47eca8d077eefdc675239e","source":"enclosure"},"vectorsHash":"suite"}

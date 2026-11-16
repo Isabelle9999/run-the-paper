@@ -24,10 +24,11 @@ then rounded outward.
 
 Then the graph. `Sim` names what a relation between two carriers respects, operation by
 operation, and `eval_sim` carries it through `eval`: where the one carrier evaluates a graph, the
-other evaluates it too, node for node related. Two instances give `eval_contains`, the bound a
+other evaluates it too, node for node related. Three instances give `eval_contains`, the bound a
 verdict names: the carrier encloses the graph over the reals, and every execution in the format
 (`Near`: every operation rounded to the nearest number, `exp` and `log` correctly rounded, which
-is an assumption about the target's math library, and every sum in any order).
+is an assumption about the target's math library, and every sum in any order); and the enclosed
+engine, the classifier's other carrier, encloses the graph over the reals (`eval_encloses`).
 -/
 
 open FloatLib.Numerics FloatLib.Numerics.Interval FloatLib.Floats.Formats.BinaryInterchange
@@ -945,6 +946,47 @@ theorem sim_real (hf : f.isIEEE = true) : Sim (Within (f := f)) (sum f) realSum 
 /-- info: 'RunThePaper.Conform.Ieee.sim_real' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms sim_real
 
+/-- the enclosed engine's sum, a fold of the entries in order from zero, encloses the real sum -/
+theorem sum_encl {xs : Array Encl} {ys : Array ℝ} (h : AR Encl.Encloses xs ys) :
+    Encl.Encloses (xs.foldl (· + ·) 0) (realSum ys) := by
+  rw [← Array.foldl_toList, realSum, List.sum_eq_foldl]
+  exact Encl.foldl_encloses h.forall₂ Encl.zero_encloses
+
+/-- info: 'RunThePaper.Conform.Ieee.sum_encl' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms sum_encl
+
+theorem sim_encl : Sim Encl.Encloses (fun xs : Array Encl => xs.foldl (· + ·) 0) realSum where
+  add := Encl.add_encloses
+  sub := Encl.sub_encloses
+  mul := Encl.mul_encloses
+  div := Encl.div_encloses
+  max := Encl.max_encloses
+  min := Encl.min_encloses
+  abs := Encl.abs_encloses
+  sqrt := Encl.sqrt_encloses
+  exp := Encl.exp_encloses
+  log := Encl.log_encloses
+  one := Encl.one_encloses
+  nat := Encl.natCast_encloses
+  rat := Encl.ratCast_encloses
+  dflt := trivial
+  sum := sum_encl
+
+/-- info: 'RunThePaper.Conform.Ieee.sim_encl' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms sim_encl
+
+/-- where a graph evaluates at the enclosed engine, every node's enclosure holds the node's value
+over the reals, on any real inputs its inputs enclose -/
+theorem eval_encloses (g : Graph) {ins : List (String × Dense Encl)} {vals : Array (Dense Encl)}
+    (h : eval (fun xs : Array Encl => xs.foldl (· + ·) 0) g ins = .ok vals)
+    {xs : List (String × Dense ℝ)}
+    (hx : List.Forall₂ (fun p q => p.1 = q.1 ∧ DR Encl.Encloses p.2 q.2) ins xs) :
+    ∃ ys, eval realSum g xs = .ok ys ∧ AR (DR Encl.Encloses) vals ys :=
+  eval_sim sim_encl hx g h
+
+/-- info: 'RunThePaper.Conform.Ieee.eval_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms eval_encloses
+
 /-- an execution in the format: a real carrier whose every operation is the real one rounded to
 the nearest number of the format, ties to even; `exp`, `log` and `sqrt` are rounded so too, which
 the standard asks of a square root and a math library need not give an exponential or a logarithm -/
@@ -1079,7 +1121,9 @@ carrier, every node's value encloses the node's value over the reals, on any rea
 inputs enclose; and it encloses the node's value in any execution in the format, on any numbers
 of the format its inputs enclose, with every operation rounded to the nearest number, ties to
 even, and every sum added in any order. The second claim assumes `exp` and `log` correctly
-rounded, as `Near` states, which a math library need not give -/
+rounded, as `Near` states, which a math library need not give. The third is the other leg the
+classifier reads: where the graph evaluates at the enclosed engine, on any inputs, every node's
+enclosure holds the node's value over the reals, on any real inputs its inputs enclose -/
 
 theorem eval_contains (hf : f.isIEEE = true) (g : Graph) {ins : List (String × Dense (Ieee f))}
     {vals : Array (Dense (Ieee f))} (h : eval (sum f) g ins = .ok vals) :
@@ -1088,8 +1132,14 @@ theorem eval_contains (hf : f.isIEEE = true) (g : Graph) {ins : List (String × 
       ∃ ys, eval realSum g xs = .ok ys ∧ AR (DR Within) vals ys) ∧
     (∀ s : Array (Near f) → Near f, Orders f s → ∀ xs : List (String × Dense (Near f)),
       List.Forall₂ (fun p q => p.1 = q.1 ∧ DR OnGrid p.2 q.2) ins xs →
-        ∃ ys, eval s g xs = .ok ys ∧ AR (DR OnGrid) vals ys) :=
-  ⟨fun _ hx => eval_sim (sim_real hf) hx g h, fun _ hs _ hx => eval_sim (sim_near hf hs) hx g h⟩
+        ∃ ys, eval s g xs = .ok ys ∧ AR (DR OnGrid) vals ys) ∧
+    (∀ (es : List (String × Dense Encl)) (ev : Array (Dense Encl)),
+      eval (fun xs : Array Encl => xs.foldl (· + ·) 0) g es = .ok ev →
+      ∀ xs : List (String × Dense ℝ),
+        List.Forall₂ (fun p q => p.1 = q.1 ∧ DR Encl.Encloses p.2 q.2) es xs →
+          ∃ ys, eval realSum g xs = .ok ys ∧ AR (DR Encl.Encloses) ev ys) :=
+  ⟨fun _ hx => eval_sim (sim_real hf) hx g h, fun _ hs _ hx => eval_sim (sim_near hf hs) hx g h,
+    fun _ _ he _ hx => eval_encloses g he hx⟩
 
 
 

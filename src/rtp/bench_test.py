@@ -1,7 +1,10 @@
 import hashlib
 import json
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -309,3 +312,357 @@ def test_every_grpo_target_has_a_committed_case() -> None:
     for c in cases.values():
         held = (ROOT / c.target.partition("::")[0]).read_bytes()
         assert c.commit == "sha256:" + hashlib.sha256(held).hexdigest()
+
+
+ID, ID2 = "0a1b2c3d", "4e5f6a7b"
+SHA = "0123456789abcdef" * 2 + "01234567"
+CODE = "https://example.org/code"
+PAPER = "https://arxiv.org/abs/2402.03300"
+SPECS = [
+    {
+        "id": f"rtp:{f}",
+        "family": f,
+        "title": f,
+        "module": "RunThePaper.Spec.X",
+        "declaration": "X.f",
+        "papers": [{"title": f, "url": url, "version": "v1"}],
+        "tags": [],
+    }
+    for f, url in [("grpo", PAPER), ("dpo", "https://example.org/q.pdf")]
+]
+CURATED = {
+    "spec": "rtp:grpo",
+    "entry": "pkg.loss:grpo",
+    "mode": "white",
+    "format": "binary64",
+    "ports": {},
+    "lower": [],
+    "outcome": "structural",
+    "clause": "rtp:grpo:c2",
+    "assignments": [],
+}
+OFF = ": not a change of the method's computation"
+NO_PAPER = "its paper is no paper of a spec in specs.json"
+OMITTED = "Paper Omission: the paper does not state what the code computes, so no clause can"
+UNPINNED = "its code is not pinned at a full commit"
+NO_ENTRY = "no curated entry point and expectation"
+NOT_CITED = "a curated spec that does not cite its paper"
+
+
+def row(**over: object) -> dict[str, object]:
+    """a row of a loss differing from a GRPO paper in code pinned at a full commit"""
+    return {
+        "discrepancy_id": ID,
+        "paper_url": PAPER,
+        "paper_url_versioned": "https://arxiv.org/pdf/2402.03300v3.pdf",
+        "code_url": CODE,
+        "code_url_versioned": f"{CODE}/tree/{SHA}",
+        "discrepancy_type": "Difference",
+        "discrepancy_category": "Loss",
+        "is_valid_discrepancy_gpt": "model-written, never read",
+        **over,
+    }
+
+
+def parsed(**over: object) -> bench.Row:
+    r = bench.row(json.dumps(row(**over)))
+    assert r is not None
+    return r
+
+
+ENTRIES = [contract.SpecEntry.model_validate(e) for e in SPECS]
+
+
+def dataset(root: Path, rows: list[dict[str, object]]) -> Path:
+    data = root / "data.jsonl"
+    data.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8", newline="\n")
+    return data
+
+
+def project(root: Path, rows: list[dict[str, object]], curated: object = None) -> Path:
+    """a project of `SPECS` with no case, this curation and these rows as `data.jsonl`"""
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "specs.json").write_text(json.dumps(SPECS), encoding="utf-8")
+    (root / bench.CURATED).parent.mkdir(parents=True, exist_ok=True)
+    cur = {ID: CURATED} if curated is None else curated
+    (root / bench.CURATED).write_text(json.dumps(cur), encoding="utf-8")
+    put(root)
+    return dataset(root, rows)
+
+
+def test_a_row_of_no_spec_s_paper_is_excluded_for_its_family() -> None:
+    r = parsed(paper_url="https://doi.org/10.1/x", paper_url_versioned="https://example.org/x")
+    assert bench.reasons(r, ENTRIES, {}) == [NO_PAPER, NO_ENTRY]
+    assert bench.reasons(r, ENTRIES, {ID: CURATED}) == [NO_PAPER, NOT_CITED]
+    assert bench.reasons(parsed(), [], {}) == [NO_PAPER, NO_ENTRY]
+    q = parsed(paper_url="http://example.org/q.pdf", paper_url_versioned=None)
+    assert bench.reasons(q, ENTRIES, {ID: {**CURATED, "spec": "rtp:dpo"}}) == []
+    gone = {"paper_url": None, "paper_url_versioned": None, "code_url": None}
+    every = parsed(**gone, discrepancy_type="Paper Omission", discrepancy_category="Data")
+    assert bench.reasons(every, ENTRIES, {ID: CURATED}) == [
+        NO_PAPER,
+        OMITTED,
+        f"Data{OFF}",
+        UNPINNED,
+        NOT_CITED,
+    ]
+    every = parsed(**gone, discrepancy_type=None, discrepancy_category=None)
+    assert bench.reasons(every, ENTRIES, {}) == [
+        NO_PAPER,
+        "no discrepancy type",
+        "no category",
+        UNPINNED,
+        NO_ENTRY,
+    ]
+
+
+def test_an_arxiv_paper_matches_at_any_version_and_form() -> None:
+    for url in [
+        PAPER,
+        "https://arxiv.org/abs/2402.03300v1",
+        "http://arxiv.org/pdf/2402.03300",
+        "https://arxiv.org/pdf/2402.03300v3.pdf",
+    ]:
+        assert bench.paper(url) == "arxiv:2402.03300"
+        r = parsed(paper_url=url, paper_url_versioned=None)
+        assert bench.reasons(r, ENTRIES, {ID: CURATED}) == []
+    assert bench.paper("https://arxiv.org/abs/2402.0330") == "arxiv:2402.0330"
+    assert bench.paper("https://arxiv.org/abs/hep-th/9901001v2") == "arxiv:hep-th/9901001"
+    assert bench.paper("https://doi.org/10.1/x") == "doi.org/10.1/x"
+    assert bench.paper(None) is None
+    r = parsed(paper_url="https://arxiv.org/abs/2402.03301", paper_url_versioned=None)
+    assert bench.reasons(r, ENTRIES, {})[0] == NO_PAPER
+
+
+@pytest.mark.parametrize(
+    ("overs", "curated", "said"),
+    [
+        ([{"discrepancy_type": "Paper Omission"}], {ID: CURATED}, [OMITTED]),
+        ([{"discrepancy_category": "Data"}], {ID: CURATED}, [f"Data{OFF}"]),
+        ([{"discrepancy_category": "Evaluation"}], {ID: CURATED}, [f"Evaluation{OFF}"]),
+        ([{"discrepancy_category": "Training"}], {ID: CURATED}, [f"Training{OFF}"]),
+        (
+            [{"discrepancy_type": None, "discrepancy_category": None}],
+            {ID: CURATED},
+            ["no discrepancy type", "no category"],
+        ),
+        (
+            [
+                {"code_url_versioned": f"{CODE}/tree/main"},
+                {"code_url_versioned": f"{CODE}/tree/{SHA[:7]}"},
+                {"code_url_versioned": f"{CODE}/tree/{SHA}0"},
+                {"code_url_versioned": f"https://example.org/fork/tree/{SHA}"},
+                {"code_url_versioned": None},
+                {"code_url": None},
+            ],
+            {ID: CURATED},
+            [UNPINNED],
+        ),
+        ([{}], {ID2: CURATED}, [NO_ENTRY]),
+    ],
+    ids=[
+        "a paper omission",
+        "a data discrepancy",
+        "an evaluation discrepancy",
+        "a training discrepancy",
+        "no type or category",
+        "code not pinned",
+        "no curated entry",
+    ],
+)
+def test_a_row_is_excluded_for_every_reason_that_applies(
+    overs: list[dict[str, object]], curated: dict[str, Any], said: list[str]
+) -> None:
+    assert bench.reasons(parsed(), ENTRIES, {ID: CURATED}) == []
+    for o in overs:
+        assert bench.reasons(parsed(**o), ENTRIES, curated) == said
+
+
+def test_a_curated_row_is_written_as_a_case_with_the_ground_truth_as_expectation(
+    tmp_path: Path,
+) -> None:
+    data = project(tmp_path, [row()])
+    code, lines = bench.scicoqa(tmp_path, data)
+    assert (code, lines[0]) == (0, f"{ID} included: benchmark/cases/scicoqa-{ID}.json")
+    cases, problems = bench.frozen(tmp_path)
+    assert problems == []
+    want = case(
+        target=f"{CODE}@{SHA}::pkg.loss:grpo",
+        commit=SHA,
+        outcome="structural",
+        clause="rtp:grpo:c2",
+        source=f"scicoqa:{ID}",
+    )
+    assert cases == {f"scicoqa-{ID}.json": bench.Case.model_validate(want)}
+
+
+def refusal(root: Path, curated: dict[str, object]) -> list[str]:
+    """what the import of a row so curated and of another says; it writes nothing"""
+    data = project(root, [row(), row(discrepancy_id=ID2)], {ID: curated, ID2: CURATED})
+    code, lines = bench.scicoqa(root, data)
+    assert code == 1
+    assert lines[1] == f"{ID2} included: benchmark/cases/scicoqa-{ID2}.json"
+    assert list((root / bench.CASES).iterdir()) == []
+    assert (root / bench.MANIFEST).read_text(encoding="utf-8") == "{}\n"
+    return lines
+
+
+def test_a_curated_expectation_of_agreement_is_refused(tmp_path: Path) -> None:
+    for outcome in ["consistent", "numerical"]:
+        lines = refusal(tmp_path / outcome, {**CURATED, "outcome": outcome, "clause": None})
+        why = f"a curated outcome {outcome}: the ground truth is that the code departs"
+        assert lines[0] == f"{ID} refused: {why}"
+
+
+def test_a_curated_entry_that_makes_no_case_is_refused(tmp_path: Path) -> None:
+    made: list[tuple[dict[str, object], str]] = [
+        ({"entry": "pkg/loss.py::grpo"}, "a curated entry is no <module>:<function>"),
+        ({"entry": 1}, "a curated entry is no <module>:<function>"),
+        ({"clause": None}, "no case: 1 validation error for Case"),
+        ({"mode": "grey"}, "no case: 1 validation error for Case mode"),
+    ]
+    for i, (over, why) in enumerate(made):
+        lines = refusal(tmp_path / str(i), {**CURATED, **over})
+        assert lines[0].startswith(f"{ID} refused: {why}")
+        assert "\n" not in lines[0]
+
+
+def test_a_curated_spec_that_does_not_cite_the_row_s_paper_is_refused(tmp_path: Path) -> None:
+    for spec in ["rtp:dpo", "rtp:nope"]:
+        assert bench.reasons(parsed(), ENTRIES, {ID: {**CURATED, "spec": spec}}) == [NOT_CITED]
+    data = project(tmp_path, [row()], {ID: {**CURATED, "spec": "rtp:dpo"}})
+    assert bench.scicoqa(tmp_path, data)[1][0] == f"{ID} excluded: {NOT_CITED}"
+    assert list((tmp_path / bench.CASES).iterdir()) == []
+
+
+def test_the_import_never_overwrites_a_frozen_case(tmp_path: Path) -> None:
+    data = project(tmp_path, [row()])
+    assert bench.scicoqa(tmp_path, data)[0] == 0
+    p = tmp_path / bench.CASES / f"scicoqa-{ID}.json"
+    held = p.read_bytes()
+    code, lines = bench.scicoqa(tmp_path, data)
+    assert (code, lines[0]) == (0, f"{ID} included: benchmark/cases/scicoqa-{ID}.json")
+    other = {ID: {**CURATED, "outcome": "unsupported", "clause": None}}
+    (tmp_path / bench.CURATED).write_text(json.dumps(other), encoding="utf-8")
+    code, lines = bench.scicoqa(tmp_path, data)
+    why = (
+        f"benchmark/cases/scicoqa-{ID}.json holds other text, and a frozen case is not overwritten"
+    )
+    assert (code, lines[0]) == (1, f"{ID} refused: {why}")
+    assert p.read_bytes() == held
+
+
+def test_the_import_rewrites_the_manifest_only_when_it_writes_a_case(tmp_path: Path) -> None:
+    data = project(tmp_path, [row(discrepancy_type="Paper Omission")])
+    m = tmp_path / bench.MANIFEST
+    m.write_text("held\n", encoding="utf-8")
+    assert bench.scicoqa(tmp_path, data)[0] == 0
+    assert m.read_text(encoding="utf-8") == "held\n"
+    dataset(tmp_path, [row()])
+    assert bench.scicoqa(tmp_path, data)[0] == 0
+    assert m.read_text(encoding="utf-8") == bench.manifest(tmp_path)
+    assert bench.frozen(tmp_path)[1] == []
+    m.write_text("held\n", encoding="utf-8")
+    assert bench.scicoqa(tmp_path, data)[0] == 0
+    assert m.read_text(encoding="utf-8") == "held\n"
+    (tmp_path / bench.CASES / f"scicoqa-{ID}.json").unlink()
+    (tmp_path / bench.CASES / "x.json").write_text("{}\n", encoding="utf-8")
+    code, lines = bench.scicoqa(tmp_path, data)
+    assert code == 1
+    assert lines[-1].startswith("manifest: x.json is no case: ")
+    assert m.read_text(encoding="utf-8") == "held\n"
+
+
+def test_the_import_prints_the_subset_size_and_the_dataset_digest(tmp_path: Path) -> None:
+    data = project(tmp_path, [row(discrepancy_id=ID2, discrepancy_category="Training"), row()])
+    d = hashlib.sha256(data.read_bytes()).hexdigest()
+    assert bench.scicoqa(tmp_path, data) == (
+        0,
+        [
+            f"{ID2} excluded: Training{OFF}; {NO_ENTRY}",
+            f"{ID} included: benchmark/cases/scicoqa-{ID}.json",
+            f"subset 1 of 2 rows, data.jsonl sha256 {d}",
+        ],
+    )
+
+
+def test_the_import_refuses_a_line_that_is_not_a_row(tmp_path: Path) -> None:
+    data = project(tmp_path, [])
+    good = json.dumps(row(discrepancy_id=ID2))
+    lacking = {k: v for k, v in row().items() if k != "code_url"}
+    for bad in [
+        "not json",
+        "[]",
+        "",
+        json.dumps(lacking),
+        json.dumps(row(paper_url=1)),
+        json.dumps(row(discrepancy_id="0A1B2C3D")),
+        json.dumps(row(discrepancy_id=None)),
+        f'{{"discrepancy_id":"{ID}","discrepancy_id":"{ID}"}}',
+        good,
+    ]:
+        data.write_text(f"{good}\n{bad}\n", encoding="utf-8", newline="\n")
+        why = "data.jsonl line 2 is no row of the dataset with an id of its own"
+        assert bench.scicoqa(tmp_path, data) == (1, [why])
+    data.write_bytes(b"\xff\n")
+    (line,) = bench.scicoqa(tmp_path, data)[1]
+    assert line.startswith("data.jsonl cannot be read: ")
+    (line,) = bench.scicoqa(tmp_path, tmp_path / "gone.jsonl")[1]
+    assert line.startswith("gone.jsonl cannot be read: ")
+    assert list((tmp_path / bench.CASES).iterdir()) == []
+
+
+def test_the_import_refuses_a_curation_it_cannot_read(tmp_path: Path) -> None:
+    data = project(tmp_path, [row()])
+    cur = tmp_path / bench.CURATED
+    shape = f"{bench.CURATED} is no object of discrepancy ids to partial cases of "
+    for text, why in [
+        ("not json", f"{bench.CURATED} is no JSON: "),
+        (f'{{"{ID}":{{}},"{ID}":{{}}}}', f"{bench.CURATED} is no JSON: an object repeats a key"),
+        ("[]", shape),
+        (json.dumps({"xyz": CURATED}), shape),
+        (json.dumps({ID: []}), shape),
+        (json.dumps({ID: {**CURATED, "source": "reference"}}), shape),
+        (json.dumps({ID: {k: v for k, v in CURATED.items() if k != "lower"}}), shape),
+    ]:
+        cur.write_text(text, encoding="utf-8")
+        (line,) = bench.scicoqa(tmp_path, data)[1]
+        assert line.startswith(why)
+    cur.unlink()
+    (line,) = bench.scicoqa(tmp_path, data)[1]
+    assert line.startswith(f"{bench.CURATED} is no JSON: ")
+
+
+def test_the_import_script_prints_the_record_of_the_rows_it_reads(tmp_path: Path) -> None:
+    data = tmp_path / "rows.jsonl"
+    r = row(paper_url="https://example.org/p", paper_url_versioned=None)
+    data.write_text(json.dumps(r) + "\n", encoding="utf-8", newline="\n")
+    d = hashlib.sha256(data.read_bytes()).hexdigest()
+    script = str(ROOT / "benchmark/import/scicoqa.py")
+    usage = "usage: uv run python benchmark/import/scicoqa.py [<dataset.jsonl>]"
+    record = [
+        f"{ID} excluded: {NO_PAPER}; {NO_ENTRY}",
+        f"subset 0 of 1 rows, rows.jsonl sha256 {d}",
+    ]
+    gone = str(tmp_path / "gone.jsonl")
+    for args, code, out in [([str(data)], 0, record), (["a", "b"], 2, [usage]), ([gone], 1, None)]:
+        p = subprocess.run(
+            [sys.executable, script, *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            cwd=tmp_path,
+        )
+        assert (p.returncode, p.stderr) == (code, "")
+        assert out is None or p.stdout.splitlines() == out
+    assert list(tmp_path.iterdir()) == [data]
+
+
+def test_a_committed_dataset_case_comes_with_the_dataset_s_notice() -> None:
+    cases, _ = bench.frozen(ROOT)
+    if any(c.source.startswith("scicoqa:") for c in cases.values()):
+        notices = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+        data = notices.partition("\n## Data\n")[2].partition("\n## ")[0]
+        assert "UKPLab/scicoqa" in data
+        assert "CC-BY-4.0" in data

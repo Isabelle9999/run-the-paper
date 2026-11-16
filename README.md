@@ -114,6 +114,16 @@ the case files by their digests. A case is evidence: it changes only in a
 commit that says why and names the digest it replaces, with the manifest
 written again by `--freeze`.
 
+`uv run python benchmark/import/scicoqa.py` imports the executable subset of
+the public discrepancy dataset `UKPLab/scicoqa`, downloaded by hand into
+`private/scicoqa/` and never committed: a row whose human finding is a
+computable change of a method a spec states, with a curated entry point and
+expectation in `benchmark/import/scicoqa.json`, becomes a case expecting the
+code to depart from the paper; every other row is printed with each reason
+it is not one, and then the subset's size and the file's digest.
+`docs/adr/0008-benchmark-subset.md` gives the rules and the record: 0 of the
+real file's 92 rows, since no row's paper is one a spec cites.
+
 The client `rtp.vectors.check.run` judges one suite against one function
 and needs no Lean. The function takes one keyword argument per input port,
 as nested lists unless an adapter is given (`adapt=lambda r:

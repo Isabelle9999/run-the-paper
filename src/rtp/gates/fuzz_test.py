@@ -19,7 +19,7 @@ from math import prod
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from hypothesis import given, settings
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 from rtp import contract, hash, migrate
@@ -51,12 +51,14 @@ OUTCOMES = ("consistent", "numerical", "structural", "variant", "unsupported")
 
 
 class Folder(NamedTuple):
-    """One drawn spec: the entry a runner reads it through, its documents by kind, and the
-    capture or run record its verdict judged, by its kind."""
+    """One drawn spec: the entry a runner reads it through, its documents by kind, the capture
+    or run record its verdict judged, by its kind, and the suite of a variant verdict's
+    assignment beside the default one."""
 
     entry: contract.SpecEntry
     docs: dict[str, dict[str, Any]]
     records: dict[str, dict[str, Any]]
+    suites: list[dict[str, Any]]
 
 
 def put(path: Path, doc: object) -> None:
@@ -66,7 +68,8 @@ def put(path: Path, doc: object) -> None:
 
 def write(root: Path, drawn: Folder) -> Path:
     """A drawn folder on disk: each document named by its content hash, the verdict in the store
-    and its record in `captures/`, every top-level document named by latest."""
+    and its record in `captures/`, every top-level document but a variant's suite named by
+    latest."""
     folder = root / "artifacts" / drawn.entry.id.removeprefix("rtp:")
     sub = {"verdict": store.STORE, "capture": bundle.CAPTURES, "run": bundle.CAPTURES}
     for at in set(sub.values()):
@@ -77,6 +80,8 @@ def write(root: Path, drawn: Folder) -> Path:
         put(folder / sub.get(of, "") / name, doc)
         if of not in sub:  # a reader starts at a spec, a suite or a card
             named[of] = name
+    for doc in drawn.suites:
+        put(folder / f"vectors.{hash.sha256(hash.canonical(doc))}.json", doc)
     put(folder / bundle.LATEST, named)
     return folder
 
@@ -246,11 +251,15 @@ def verdict(
     of_spec: str,
     of_suite: tuple[str, dict[str, Any]],
     spec: dict[str, Any],
-) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
-    """A verdict of the drawn spec, its record, and its fields the ones its outcome allows."""
+    full: bool,
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    """A verdict of the drawn spec, its record, its fields the ones its outcome allows, and the
+    suite of its assignment when it is a variant one; never numerical, which rtp_conform does
+    not print."""
     vs, cs = spec["variants"], spec["clauses"]
     mode = draw(st.sampled_from(("white", "black")))
-    outcome = draw(st.sampled_from([o for o in OUTCOMES if (mode, o) != ("black", "structural")]))
+    drawn = [o for o in OUTCOMES if o != "numerical" and (mode, o) != ("black", "structural")]
+    outcome = draw(st.sampled_from(drawn))
     target = {k: draw(WORDS) for k in ("repository", "commit", "entry", "framework", "version")}
     base: dict[str, Any] = {"schemaVersion": contract.SCHEMA_VERSION, "specHash": of_spec}
     base |= {"vectorsHash": of_suite[0], "target": target}
@@ -267,15 +276,18 @@ def verdict(
             "clause": draw(st.sampled_from([c["id"] for c in cs])),
             "code": f"{n['aten']} at {n['source']}",
         }
-    bound = spec["properties"][0]["lean"] if outcome == "numerical" else conformance.PROVED
-    proved = {"source": "proved_bound", "id": bound}  # a numerical one the spec's first, proved
-    enclosed = outcome == "consistent"
-    tolerance = {"source": "enclosure", "id": of_suite[0]} if enclosed else proved
-    assigned = None
+    tolerance = {"source": "proved_bound", "id": conformance.PROVED}
+    if outcome == "consistent":
+        tolerance = {"source": "enclosure", "id": of_suite[0]}
+    assigned, suites = None, []
     if outcome == "variant":  # every variant pinned, one of them off its default
         first = vs[0]
         off = [o for o in first["options"] if o != first["default"]]
         assigned = {**assign(draw, vs), first["id"]: draw(st.sampled_from(off))}
+        suites = [suite(draw, of_spec, assigned, spec["signature"], full)]
+        own = hash.sha256(hash.canonical(suites[0]))
+        assume(own != of_suite[0])  # the default suite is no variant's enclosure
+        tolerance = {"source": "enclosure", "id": own}
     why = {"tolerance": None, "reason": draw(WORDS)} if outcome == "unsupported" else {}
     doc = {
         **base,
@@ -288,7 +300,7 @@ def verdict(
         "captureHash": h if mode == "white" else None,
         **why,
     }
-    return doc, {of: rec}
+    return doc, {of: rec}, suites
 
 
 def prose(draw: st.DrawFn, parts: list[str]) -> str:
@@ -358,9 +370,10 @@ def folders(draw: st.DrawFn, full: bool = False) -> Folder:
     if full or draw(st.booleans()):
         docs["vectors"] = suite(draw, of_spec, assign(draw, vs), spec["signature"], full)
     records: dict[str, dict[str, Any]] = {}
+    suites: list[dict[str, Any]] = []
     if "vectors" in docs and (full or draw(st.booleans())):  # a verdict names the suite it ran
         ran = (hash.sha256(hash.canonical(docs["vectors"])), docs["vectors"])
-        docs["verdict"], records = verdict(draw, of_spec, ran, spec)
+        docs["verdict"], records, suites = verdict(draw, of_spec, ran, spec, full)
     if full or draw(st.booleans()):
         docs["card"] = card(draw, of_spec, vs, cs, ps, full)
     entry = contract.SpecEntry.model_validate(
@@ -374,12 +387,15 @@ def folders(draw: st.DrawFn, full: bool = False) -> Folder:
             "tags": draw(st.lists(NAMES, max_size=2, unique=True)),
         }
     )
-    return Folder(entry, docs, records)
+    return Folder(entry, docs, records, suites)
 
 
 def doc_at(folder: Path, of: str) -> tuple[Path, dict[str, Any]]:
-    """The one document of a kind a drawn folder holds, a verdict in the store."""
+    """The one document of a kind a drawn folder holds, a verdict in the store; of a kind with
+    more than one, the one latest.json names."""
     found = list((folder / (store.STORE if of == "verdict" else "")).glob(f"{of}.*.json"))
+    if len(found) > 1:
+        found = [folder / json.loads((folder / bundle.LATEST).read_text(encoding="utf-8"))[of]]
     assert len(found) == 1, found
     p = found[0]
     doc: dict[str, Any] = json.loads(p.read_text(encoding="utf-8"))
@@ -529,7 +545,7 @@ def test_a_drawn_spec_folder_raises_no_finding(drawn: Folder) -> None:
         root = Path(tmp)
         write(root, drawn)
         b = bundle.load(root, drawn.entry)
-        assert len(b.docs) == len(drawn.docs) + 1  # every document read, latest.json among them
+        assert len(b.docs) == len(drawn.docs) + len(drawn.suites) + 1  # latest.json among them
         for gate in store.GATES:
             assert gate(b) == []
 
@@ -540,6 +556,9 @@ def test_a_drawn_spec_document_passes_the_contract(drawn: Folder) -> None:
     for of, doc in drawn.docs.items():
         read = migrate.load(hash.canonical(doc) + "\n", contract.MODELS[of])
         assert read.schemaVersion == contract.SCHEMA_VERSION
+    for doc in drawn.suites:  # a variant's suite, of the verdict's assignment
+        own = migrate.load(hash.canonical(doc) + "\n", contract.Vectors)
+        assert own.assignment == drawn.docs["verdict"]["assignment"]
     for of, doc in drawn.records.items():  # the record a verdict judged, as its producer writes it
         rec = (
             graph.Capture.model_validate(doc) if of == "capture" else record.Run.model_validate(doc)

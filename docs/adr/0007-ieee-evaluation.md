@@ -11,7 +11,8 @@ A captured graph is evaluated node by node by `eval` in
 with two carriers:
 
 - the enclosed engine of ADR 0005 (`Encl`), which encloses the graph's value
-  over the reals, the same kind of engine as the spec's suites;
+  over the reals (`eval_encloses`), the same kind of engine as the spec's
+  suites;
 - the IEEE carrier `Ieee f` (`lean/RunThePaper/Conform/Ieee.lean`), for `f`
   binary32 or binary64. Every operation is the enclosed engine's on the
   bounds, then the lower bound rounded down and the upper bound rounded up
@@ -50,7 +51,10 @@ sum divided by its count.
   real value and its value in every execution in the format with every
   operation rounded to nearest-even and every sum in any order. The
   second claim assumes `exp` and `log` correctly rounded, which a math
-  library need not give.
+  library need not give. The third claim is the enclosed engine's leg, which
+  the separation, the localization and the width rule also read: where the
+  graph evaluates at the enclosed engine, every node's enclosure holds the
+  node's real value (`eval_encloses`, from `sim_encl` through `eval_sim`).
 - A black verdict evaluates no graph, so no black verdict names
   `eval_contains`, and none is `structural`. A recorded value outside the
   suite's enclosure, which the vectors engine proves holds the spec's real
@@ -85,9 +89,13 @@ GRPO values is about `2^-52` times the value, and a few dozen such errors
 stay many orders of magnitude inside that width.
 
 In binary32 a unit in the last place near one is `2^-23`, wider than a
-suite's width. A binary32 execution is therefore judged by its IEEE
-enclosure overlapping the spec's enclosure, not by its value falling inside
-the spec's enclosure.
+suite's width, so a binary32 IEEE enclosure never fits a suite. A binary32
+execution that accords with the spec evaluated at the same IEEE carrier is
+`unsupported`, for want of a proved bound: at the default assignment, and,
+when no other assignment's suite encloses it, at the first other assignment
+it accords with, which the reason names. A reading the paper leaves open is
+therefore never reported as `structural` because binary32 cannot be
+enclosed.
 
 ## Consequences
 

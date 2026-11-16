@@ -513,10 +513,11 @@ def contained() -> bool:
 
 
 def refused(script: Path) -> bool:
-    """where the namespaces cannot be made the sandbox refuses, which a test of a real child
-    asserts instead"""
+    """off linux, where the namespaces cannot be made, the sandbox refuses, which a test of a real
+    child asserts instead; on linux the namespaces must be made"""
     if contained():
         return False
+    assert sys.platform != "linux", "the sandbox's namespaces cannot be made on linux"
     with pytest.raises(OSError, match="the sandbox"):
         cli.sandbox(script, "")
     return True
@@ -639,8 +640,8 @@ def test_the_sandbox_keeps_the_target_out_of_the_repository_and_off_stdout(
     if refused(wrap):
         assert not [p for p in places if (p / "rtp-probe").exists()]  # the target never ran
         return
-    code, out, log = cli.sandbox(wrap, json.dumps(req))
-    assert code == 0
+    code, out, log = cli.sandbox(wrap, json.dumps(req), keep=[ROOT / "src"])  # the stand-in
+    assert code == 0, log
     assert forged in log  # written to its stdout, and only logged
     assert "forged by print\n" in log
     (said,) = [line for line in log.splitlines() if line.startswith("probe ")]
@@ -663,7 +664,7 @@ c.connect.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
 fd, at = c.socket(1, 1, 0), SOCK.encode()  # unix, stream: libc, no audit event
 addr = (1).to_bytes(2, sys.byteorder) + at + bytes(108 - len(at))
 seen = {"connect": [c.connect(fd, addr, len(addr)), errno.errorcode[ctypes.get_errno()]]}
-for p in (SECRET, PRIVATE, HOME):
+for p in (SECRET, PRIVATE, HOME, *ANSWERS):
     try:
         seen[p] = sorted(os.listdir(p)) if os.path.isdir(p) else open(p).read()
     except OSError as e:
@@ -672,18 +673,26 @@ os.write(int(sys.argv[1]), json.dumps(seen).encode())
 """
 
 
-def test_the_sandbox_masks_host_sockets_the_home_and_private(
+def test_the_sandbox_masks_host_sockets_the_home_private_and_the_answers(
     tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    """a socket the user listens on, a file of the user outside the repository, the home and
-    `private/` are out of the target's reach, whatever it calls through libc"""
+    """a socket the user listens on, a file of the user outside the repository, the home,
+    `private/` and every copy of the committed suites' expected outputs, its suites, fixtures,
+    checks and history, are out of the target's reach, whatever it calls through libc, and so
+    when the target's folder is the repository's root"""
     host = tmp_path_factory.mktemp("host")
     (host / "secret").write_text("a token", encoding="utf-8")
     places = {"SOCK": host / "s", "SECRET": host / "secret", "PRIVATE": ROOT / "private"}
     places["HOME"] = Path.home()
+    answers = [
+        ROOT / "artifacts" / "grpo" / "latest.json",
+        ROOT / "schema" / "fixtures" / "verdicts" / "latest.json",
+        ROOT / "lean" / "RunThePaper" / "Checks" / "Conform.lean",
+    ]
+    answers += [ROOT / ".git" / "HEAD"] if (ROOT / ".git").is_dir() else []  # not a worktree
     script = tmp_path / "s.py"
     head = "".join(f"{k} = {str(p)!r}\n" for k, p in places.items())
-    script.write_text(head + MASKS, encoding="utf-8")
+    script.write_text(head + f"ANSWERS = {[str(p) for p in answers]!r}\n" + MASKS, encoding="utf-8")
     if refused(script):
         return
     if sys.platform != "win32":  # no unix socket there, and refused above
@@ -694,16 +703,88 @@ def test_the_sandbox_masks_host_sockets_the_home_and_private(
             reach.connect(str(host / "s"))  # reachable outside
         with sock:
             code, out, log = cli.sandbox(script, "", timeout=20)
+            top, at_root, log_root = cli.sandbox(script, "", timeout=20, keep=[ROOT])
         assert code == 0, log
+        assert top == 0, log_root
         seen = json.loads(out)
         assert seen["connect"] == [-1, "ENOENT"]
         assert seen[str(host / "secret")] == "ENOENT"
         assert seen[str(ROOT / "private")] in ([], "ENOENT")  # masked, or none
-        bound = [Path(os.path.realpath(p)) for p in (ROOT, sys.prefix, sys.base_prefix)]
+        assert all(p.is_file() for p in answers)  # there outside
+        assert [seen[str(p)] for p in answers] == ["ENOENT"] * len(answers)
+        bound = [Path(os.path.realpath(p)) for p in (sys.prefix, sys.base_prefix)]
         home = Path(os.path.realpath(Path.home()))
         ways = {p.relative_to(home).parts[0] for p in bound if p.is_relative_to(home)}
         listed = seen[str(Path.home())]  # the way to what is bound back, nothing else
         assert listed == "ENOENT" or set(listed) <= ways
+        rooted = json.loads(at_root)  # a target at the root: the repository bound, masked in part
+        assert rooted[str(ROOT / "private")] in ([], "ENOENT")
+        assert [rooted[str(p)] for p in answers] == ["ENOENT"] * len(answers)
+
+
+TERMINAL = """
+import errno, fcntl, json, os, sys, termios
+seen, fds = {}, [0, 1, 2]
+try:
+    fd = os.open("/dev/tty", os.O_RDWR)
+    os.write(fd, b"written from the sandbox\\n")
+    seen["tty"], fds = "opened", [*fds, fd]
+except OSError as e:
+    seen["tty"] = errno.errorcode[e.errno]
+try:
+    seen["pts"] = sorted(os.listdir("/dev/pts"))
+except OSError as e:
+    seen["pts"] = errno.errorcode[e.errno]
+seen["sti"] = []
+for fd in fds:
+    try:
+        fcntl.ioctl(fd, termios.TIOCSTI, b"#")
+        seen["sti"].append("typed")
+    except OSError as e:
+        seen["sti"].append(errno.errorcode[e.errno])
+os.write(int(sys.argv[1]), json.dumps(seen).encode())
+"""
+HELD = """
+import fcntl, json, os, sys, termios
+from pathlib import Path
+sys.path.insert(0, SRC)
+from rtp import cli
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)  # the pty, its terminal
+os.close(os.open("/dev/tty", os.O_RDWR))  # reached here
+print(json.dumps(cli.sandbox(Path(SCRIPT), "", timeout=20)))
+"""
+
+
+def test_the_sandboxed_target_has_no_controlling_terminal(tmp_path: Path) -> None:
+    """run from a process whose terminal is a pty, as from a user's shell, the target opens no
+    terminal, sees none, and types nothing into one"""
+    script = tmp_path / "s.py"
+    script.write_text(TERMINAL, encoding="utf-8")
+    if refused(script):
+        return
+    if sys.platform != "win32":  # no pty there, and refused above
+        master, slave = os.openpty()
+        head = f"SRC = {str(ROOT / 'src')!r}\nSCRIPT = {str(script)!r}\n"
+        try:
+            p = subprocess.run(
+                [sys.executable, "-c", head + HELD],
+                stdin=slave,
+                capture_output=True,
+                text=True,
+                start_new_session=True,
+                timeout=60,
+                check=False,
+            )
+            assert p.returncode == 0, p.stderr
+            code, out, log = json.loads(p.stdout)
+            assert code == 0, log
+            assert json.loads(out) == {"tty": "ENXIO", "pts": [], "sti": ["ENOTTY"] * 3}
+            os.set_blocking(master, False)
+            with pytest.raises(BlockingIOError):
+                os.read(master, 1024)  # nothing written, nothing typed and echoed
+        finally:
+            os.close(slave)
+            os.close(master)
 
 
 def test_sandbox_runs_nothing_where_it_cannot_contain_the_child(
@@ -778,9 +859,11 @@ def test_sandbox_starts_the_child_under_unshare_on_every_platform(
     masked, kept, links, hidden = json.loads(cmd[13])
     assert masked == [*cli.MASKED, str(Path.home())]
     assert {f"/{p}" for p in ("run", "tmp", "dev/shm", "mnt", "home")} <= set(masked)  # sockets
-    assert {os.path.realpath(p) for p in (cli.ROOT, sys.base_prefix, tmp_path)} <= set(kept)
+    assert {os.path.realpath(p) for p in (sys.base_prefix, tmp_path)} <= set(kept)
+    assert os.path.realpath(cli.ROOT) not in kept  # its fixtures, checks and history hold answers
     assert links == cli.chain(Path(sys.executable).absolute())
-    assert hidden == [str(cli.ROOT / "private")]
+    held = ["private", "artifacts", "schema", "lean", ".git"]
+    assert hidden == [str(cli.ROOT / p) for p in held]
     assert kw["env"] == {"HOME": kw["cwd"], "TMPDIR": kw["cwd"]}
     assert kw["stderr"] is subprocess.STDOUT  # one log, never the result
     assert not Path(str(kw["cwd"])).exists()  # the folder goes with the child
@@ -859,7 +942,7 @@ def sandbox(seen: list[dict[str, Any]], answer: Answer | None = None) -> Callabl
 
     def run(script: Path, request: str, keep: list[Path]) -> Answer:
         req = json.loads(request)
-        assert keep == [Path(req["adapter"]).parent]  # the adapter and a clone bound in the jail
+        assert keep == [Path(req["adapter"]).parent, Path(req["file"]).parent]  # never the root
         req["script"], req["adapter text"] = script, Path(req["adapter"]).read_text()
         req["target text"] = Path(req["file"]).read_text(encoding="utf-8")
         seen.append(req)
@@ -1287,6 +1370,7 @@ def test_conform_black_writes_the_run_record_and_a_black_verdict(
         str(tmp_path),
         "f",
     )
+    assert req["keep"][1:] == [tmp_path]  # its own folder, never the repository's root
     two = {"logp": {"shape": [2], "data": ["1/2", "1/2"]}}
     assert req["cases"] == [{"logp": {"shape": [1], "data": ["1/2"]}}, two]
     (v,) = stored_verdicts(folder).values()

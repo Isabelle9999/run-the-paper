@@ -25,7 +25,8 @@ are a safe definition of its module whose type is `RunThePaper.Vectors.Inputs` a
 uses the definition, directly or through definitions of the module, declared once; that it uses
 it is all the record checks, not that it evaluates nothing else. The clause map of a definition is
 a safe definition of its module whose type is `RunThePaper.Conform.ClauseMap`, declared once, after
-every clause it names. The exporter skips both records, as the spec's artifact holds neither.
+every clause it names, that its own check passes: no clause twice, each entry after the entries it
+consumes. The exporter skips both records, as the spec's artifact holds neither.
 `#rtp_entries` prints a declaration's records as the exporter writes them, with
 `rtp:<declaration>` for the spec id, so a check module can pin them under `#guard_msgs`.
 
@@ -84,6 +85,9 @@ def clauseMapName : Name := `RunThePaper.Conform.ClauseMap
 
 /-- the clause numbers of a clause map, named without importing its module -/
 def clausesName : Name := `RunThePaper.Conform.ClauseMap.clauses
+
+/-- the check of a clause map, named without importing its module -/
+def checkName : Name := `RunThePaper.Conform.ClauseMap.check
 
 /-- the constructor of an enumeration a name spells -/
 def choose {α : Type} [FromJson α] (what : String) (id : Ident) : CommandElabM α :=
@@ -188,6 +192,17 @@ def scalar (t e : Expr) : MetaM (Option String) := do
       | _ => pure none
     return n.map fun n => if d == 1 then toString n else s!"{n}/{d}"
   return none
+
+/-- a closed string as its text, read back through its UTF-8 bytes -/
+def text (s : Expr) : MetaM (Option String) := do
+  let bytes ← mkAppM ``ByteArray.toList #[← mkAppM ``String.toUTF8 #[s]]
+  let some (_, bs) := (← withTransparency .all (reduce (← mkAppM ``List.map
+    #[mkConst ``UInt8.toNat, bytes]))).listLit? | return none
+  let mut out := ByteArray.empty
+  for b in bs do
+    let some k ← (evalNat b).run | return none
+    out := out.push k.toUInt8
+  return String.fromUTF8? out
 
 /-- a closed value of a type as the artifact writes it: a Boolean, natural number or rational, or
 an option of one, `none` or its value's -/
@@ -294,6 +309,10 @@ def check (decl : Name) (before : Array Entry) : Entry → MetaM Unit
     for k in ks do
       let some k ← (evalNat k).run | throwError "the clause {k} of {n} is not a numeral"
       unless 1 ≤ k && k ≤ count do throwError "clause {k} of {decl} is not declared before its map"
+    let r ← withTransparency .all (whnf (mkApp (mkConst checkName) (mkConst n)))
+    if r.isAppOfArity ``Except.error 3 then
+      throwError "{(← text r.appArg!).getD s!"{n} fails its check"}"
+    unless r.isAppOfArity ``Except.ok 3 do throwError "the check of {n} does not reduce"
   | .clause r => do
     for v in r.variants do
       unless (variantNames before).contains v do throwError "variant {v} of {decl} is not declared"

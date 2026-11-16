@@ -586,7 +586,8 @@ def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path
     """Every committed capture and run record judged again, after a fresh export and suite run.
 
     A capture or a run record of a file of this repository is first made again (`recaptured`),
-    which must write that record byte for byte. Each record is put back in place and
+    which must write that record byte for byte; one of a repository target is not made again
+    here, so it is refused. Each record is put back in place and
     `rtp_conform` judges it as `rtp conform` did: the verdicts it prints are exactly the committed
     verdicts whose inputs
     hash names the record, byte for byte, and a record no committed verdict names is a finding.
@@ -614,7 +615,7 @@ def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path
     for p, doc in held:
         folder, rel = p.parent.parent, p.relative_to(ROOT).as_posix()
         named = {
-            q: data
+            q: data.replace(b"\r\n", b"\n")  # git stores lf
             for q, data in before.items()
             if q.parent == folder / store.STORE
             and q.name.startswith("verdict.")
@@ -627,11 +628,16 @@ def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path
         if e is None:
             bad.append(f"{rel}: specs.json lists no spec of {folder.name}")
             continue
+        what = "run" if isinstance(doc, record.Run) else "capture"
         if doc.target.commit.startswith("sha256:"):
             again = recaptured(e.id, doc)
-            what = "run" if isinstance(doc, record.Run) else "capture"
             if f"wrote {rel}" not in again.splitlines():
                 bad.append(f"{rel}: a fresh {what} of its target does not write it\n{again}")
+        elif named:  # one no verdict names is refused above
+            bad.append(
+                f"{rel}: a {what} of a repository target is not made again here,"
+                " so it cannot be committed"
+            )
         p.write_bytes(before[p])
         out = cli.judged(e.id, e.module, p)
         if isinstance(out, str):
@@ -642,7 +648,7 @@ def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path
             q = folder / f"vectors.{v.tolerance.id if v.tolerance else ''}.json"
             judged.add(q)
             text = s if isinstance(s, str) else hash.canonical(s.model_dump(mode="json")) + "\n"
-            if before.get(q) != text.encode("utf-8"):
+            if before.get(q, b"").replace(b"\r\n", b"\n") != text.encode("utf-8"):  # git stores lf
                 at = q.relative_to(ROOT).as_posix()
                 bad.append(f"{at}: is not the suite rtp_vectors writes for the variant\n{text}")
         printed = {

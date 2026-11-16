@@ -140,7 +140,9 @@ fed in.
   bounds the graph's evaluation, not its distance from the spec), so
   `numerical` is not emitted; `variant`, once per other assignment of the
   variants whose suite encloses it as `consistent` requires, with that
-  assignment and that suite; `structural` when on some judged case an enclosure
+  assignment and that suite; `unsupported`, no proved bound, naming the
+  assignment, when no other suite encloses it and it meets the spec at the
+  IEEE carrier at another assignment; `structural` when on some judged case an enclosure
   of the output at either carrier is disjoint from the suite's, the tolerance
   `Ieee.eval_contains`, for a graph only: a run, with no graph to tell a
   numerical difference from a structural one, is `unsupported` there; and
@@ -155,8 +157,10 @@ fed in.
   the clause and the code the node came from. When no replacement does, a
   node that reads another port than the clause does among them, the verdict
   names the clause and its first separated node, the first such node apart
-  from the clause's probe; when there is none, no clause and the output. A
-  black verdict has no graph, so it is not localized.
+  from the clause's probe. A structural verdict always names its clause:
+  where none is placed the verdict is `unsupported`, the separating node
+  covered by no clause, and the gate refuses a white `structural` verdict
+  that names none. A black verdict has no graph, so it is not localized.
 
 Every line `rtp_conform` prints is loaded as a `Verdict` and written to
 `verdicts/verdict.<hash>.json` beside the gate's reports; nothing is written
@@ -230,8 +234,9 @@ and was not judged on a record that rejects, a black one is never
 reason and no tolerance; a variant pins every variant at an assignment other
 than the default; a localization is a node of every graph of the capture,
 with that node's code; `consistent` is the suite's enclosure, `structural`
-the bound proved in `RunThePaper.Conform`, and `numerical` the theorem of a
-property the spec lists as proved. `corpus` is the
+the bound proved in `RunThePaper.Conform`, a `variant` the enclosure of the
+committed suite of its own assignment, and `numerical` is refused: no
+theorem bounds the IEEE comparison, and `rtp_conform` prints none. `corpus` is the
 seventh and reads the whole corpus at once: one report per coverage value no
 spec carries yet.
 

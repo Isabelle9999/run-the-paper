@@ -98,6 +98,11 @@ def fixtureMap : Conform.ClauseMap :=
 /-- a clause map naming a fourth clause -/
 def farMap : Conform.ClauseMap :=
   ⟨[⟨4, [], fun {_} [_] _ _ => .error "the fixture probes nothing"⟩]⟩
+
+/-- a clause map naming the first clause twice -/
+def twiceMap : Conform.ClauseMap :=
+  ⟨[⟨1, [], fun {_} [_] _ _ => .error "the fixture probes nothing"⟩,
+    ⟨1, [], fun {_} [_] _ _ => .error "the fixture probes nothing"⟩]⟩
 /-- a definition with an instance argument that carries a tensor of a fixed shape -/
 @[nolint unusedArguments]
 def boxed {α : Type} [Inhabited (Tensor α [3])] {g : Nat} (x : Tensor α [g]) : Tensor α [g] := x
@@ -251,6 +256,8 @@ rtp_clause poly "a type and an instance on it" (kind := step) (source := "s") (q
 #guard_msgs in rtp_clause_map unproved fixtureMap
 /-- error: clause 4 of RunThePaper.Checks.poly is not declared before its map -/
 #guard_msgs in rtp_clause_map poly farMap
+/-- error: clause 1 is mapped twice -/
+#guard_msgs in rtp_clause_map poly twiceMap
 /-- error: remark is not a kind -/
 #guard_msgs in rtp_clause fixture "x" (kind := remark) (source := "s") (quote := "q") (evidence := paper_supported)
 /-- error: obvious is not an evidence status -/

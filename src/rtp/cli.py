@@ -263,7 +263,19 @@ UNSHARE = [
     "--mount-proc",  # the new pid namespace's proc alone
 ]
 MASKED = tuple(  # empty in the jail
-    f"/{p}" for p in ("run", "var/run", "tmp", "var/tmp", "dev/shm", "mnt", "media", "home", "root")
+    f"/{p}"
+    for p in (
+        "run",
+        "var/run",
+        "tmp",
+        "var/tmp",
+        "dev/shm",
+        "dev/pts",
+        "mnt",
+        "media",
+        "home",
+        "root",
+    )
 )
 JAIL = """\
 import ctypes, json, os, runpy, sys
@@ -320,13 +332,15 @@ def chain(p: Path) -> list[list[str]]:
 
 def view(script: Path, keep: list[Path]) -> str:
     """What the jail mounts: the folders it masks with an empty file system; the ones it binds
-    back, the repository, the interpreter, the script's folder and `keep`; the links to the
-    interpreter it makes again; and the folders it masks in those."""
-    ps = {Path(os.path.realpath(p)) for p in (ROOT, sys.prefix, sys.base_prefix, script.parent)}
+    back, the interpreter, the script's folder and `keep`, never the repository itself; the links
+    to the interpreter it makes again; and the folders of the repository it masks where one of
+    those holds them, `private/` and every one that holds a copy of the expected outputs."""
+    ps = {Path(os.path.realpath(p)) for p in (sys.prefix, sys.base_prefix, script.parent)}
     ps |= {Path(os.path.realpath(p)) for p in keep}
     kept = sorted(str(p) for p in ps if not any(q != p and p.is_relative_to(q) for q in ps))
     links = chain(Path(sys.executable).absolute())
-    return json.dumps([[*MASKED, str(Path.home())], kept, links, [str(ROOT / "private")]])
+    hidden = [str(ROOT / p) for p in ("private", "artifacts", "schema", "lean", ".git")]
+    return json.dumps([[*MASKED, str(Path.home())], kept, links, hidden])
 
 
 def sandbox(
@@ -336,12 +350,15 @@ def sandbox(
 
     `python -I` with the request on standard input and the write end of a pipe as its one extra
     descriptor, whose number is its argument: the result is what it writes there, and standard
-    output and standard error are its log, never read as a result. `unshare` starts it in new
-    user, mount, network and process namespaces with a proc of its own; there, before the script
-    runs, an empty file system is mounted on every folder of `MASKED` and on the user's home, so
-    no socket of the host, such as a session bus, and no file of the user is reached; the
-    repository, the interpreter, the script's folder and the folders of `keep` are bound back,
-    the repository's `private/` masked in turn; every mount is made read-only, a fresh empty file
+    output and standard error are its log, never read as a result. `unshare` starts it in a
+    session of its own, with no controlling terminal, and in new user, mount, network and process
+    namespaces with a proc of its own; there, before the script runs, an empty file system is
+    mounted on every folder of `MASKED` and on the user's home, so no socket of the host, such as
+    a session bus, no terminal of the user and no file of the user is reached; the interpreter,
+    the script's folder and the folders of `keep` are bound back, not the repository, whose
+    suites, fixtures, checks and history hold the expected outputs, and where a folder bound back
+    holds the repository's `private/`, `artifacts/`, `schema/`, `lean/` or `.git/` they are
+    masked in turn; every mount is made read-only, a fresh empty file
     system is mounted on its folder, the one writable path, its home and its temporary folder,
     and a user namespace nested in the first locks the mounts read-only. It and every process it
     starts have no network but a loopback that is down, and all of them die with `unshare`, which
@@ -365,6 +382,7 @@ def sandbox(
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 pass_fds=(w,),
+                start_new_session=True,  # no terminal
                 text=True,
                 encoding="utf-8",
                 errors="replace",
@@ -496,7 +514,8 @@ def captured(
             "adapter": str(Path(tmp) / "adapter.py"),
         }
         try:
-            done, out, err = sandbox(Path(child.__file__), json.dumps(request), keep=[Path(tmp)])
+            keep = [Path(tmp), file.parent]  # the adapter and a clone, the target's folder
+            done, out, err = sandbox(Path(child.__file__), json.dumps(request), keep=keep)
         except OSError as x:
             print(f"rtp capture: {x}")
             return 1
@@ -565,7 +584,8 @@ def ran(id: str, text: str, ports: dict[str, str], fmt: str) -> tuple[Path, reco
             ],
         }
         try:
-            done, out, err = sandbox(Path(runner.__file__), json.dumps(request), keep=[Path(tmp)])
+            keep = [Path(tmp), at[1].parent]  # a clone, the target's folder
+            done, out, err = sandbox(Path(runner.__file__), json.dumps(request), keep=keep)
         except OSError as x:
             print(f"rtp conform: {x}")
             return 1

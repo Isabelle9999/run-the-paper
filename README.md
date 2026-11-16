@@ -70,7 +70,9 @@ assignment the code matches, or
 at the IEEE carrier, for which no theorem bounds the comparison, so
 `numerical` is not emitted. A verdict says the code agrees with the spec
 on the judged inputs within the tolerance it names, not that the method
-works.
+works; a white verdict judges the graph `torch.export` traced, which the
+capture checks bit for bit against the function's own call on one case of
+each shape.
 
 The conformance runs of GRPO's benchmark targets, `benchmark/targets/grpo/`,
 are committed under `artifacts/grpo/`. In white mode the reference

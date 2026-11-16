@@ -1278,6 +1278,49 @@ def test_export_current_makes_no_record_of_a_repository_target_again(
     assert bad == [f"artifacts/a/captures/{p.name}: no committed verdict names it"]
 
 
+def test_a_committed_capture_of_a_repository_target_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A graph and a run record no code here makes again, each with its verdict, fail."""
+    art, held = records(monkeypatch, tmp_path)
+    printed: dict[str, Verdict] = {}
+    for p in held:  # a capture and a run record
+        model = record.Run if p.name.startswith("run.") else graph.Capture
+        doc = model.model_validate_json(p.read_text(encoding="utf-8"))
+        t = doc.target.model_copy(update={"repository": "https://example.invalid/grpo.git"})
+        doc = doc.model_copy(update={"target": t.model_copy(update={"commit": "a" * 40})})
+        p.unlink()
+        h = hash.hash_of(doc)
+        (art / "captures" / f"{kind(doc)}.{h}.json").write_text(
+            hash.canonical(doc.model_dump(mode="json")) + "\n", encoding="utf-8"
+        )
+        first = fixtures(p.name.split(".")[1])[0]
+        v = Verdict.model_validate_json(first.read_text(encoding="utf-8"))
+        if cli.variant(v) and v.tolerance:  # the suite it was judged by
+            shutil.copy(FIXTURES / f"vectors.{v.tolerance.id}.json", art)
+        v = v.model_copy(update={"inputsHash": h})
+        (art / store.STORE / f"verdict.{hash.hash_of(v)}.json").write_text(
+            hash.canonical(v.model_dump(mode="json")) + "\n", encoding="utf-8"
+        )
+        printed[h] = v
+    made: list[object] = []
+
+    def again(_i: str, c: object) -> str:
+        made.append(c)
+        return ""
+
+    monkeypatch.setattr(check, "recaptured", again)
+    monkeypatch.setattr(cli, "judged", lambda _i, _m, p: [printed[p.name.split(".")[1]]])
+    assert check.export_current() is False
+    out = capsys.readouterr().out
+    assert made == []  # not made again
+    for h, v in printed.items():
+        what = "run" if v.mode == "black" else "capture"
+        said = f"artifacts/a/captures/{what}.{h}.json: a {what} of a repository target"
+        assert f"{said} is not made again here, so it cannot be committed\n" in out
+    assert out.count("artifacts/a/") == 2  # nothing else is wrong
+
+
 def test_recaptured_runs_rtp_capture_with_torch(monkeypatch: pytest.MonkeyPatch) -> None:
     (p,) = [p for p in sorted(FIXTURES.glob("capture.*.json")) if fixtures(p.name.split(".")[1])][
         :1

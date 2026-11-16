@@ -10,10 +10,11 @@ output, nor on a run whose target raised on a case its suite judges, a black one
 `structural`, an unsupported one names its reason and no tolerance, a variant verdict pins every
 declared variant at an assignment other than the default, a localization is a node of every graph
 of the capture with that node's code, `consistent` is the suite's enclosure, a `structural` the
-one bound the checker proves for its graph evaluation, `numerical` a property the spec proves, a
-variant's enclosure is a committed suite of its own assignment, and no two verdicts of one record
-contradict each other. Whether the code computes what the verdict says is the checker's answer,
-which this gate never recomputes: it runs no Lean.
+one bound the checker proves for its graph evaluation, a variant's enclosure is a committed suite
+of its own assignment, no verdict is `numerical`, for no theorem bounds the IEEE comparison and
+`rtp_conform` prints none, and no two verdicts of one record contradict each other. Whether the
+code computes what the verdict says is the checker's answer, which this gate never recomputes: it
+runs no Lean.
 """
 
 import contextlib
@@ -32,7 +33,7 @@ HINTS = {
     " black one is never structural",
     "conformance/assignment": "a variant verdict pins every variant, and not at the default",
     "conformance/localization": "localize at a node of the capture's graphs, with its code",
-    "conformance/tolerance": "consistent is the suite's enclosure, numerical a proved property",
+    "conformance/tolerance": "consistent and variant are a suite's enclosure, none is numerical",
     "conformance/contradiction": "a record has one verdict, or one variant verdict per assignment",
 }
 
@@ -41,9 +42,9 @@ RECORD = {"white": "capture", "black": "run"}  # the record each mode judges
 BOUND = {  # the tolerance source of an outcome in a mode
     ("white", "consistent"): "enclosure",
     ("black", "consistent"): "enclosure",
-    ("white", "numerical"): "proved_bound",
-    ("black", "numerical"): "proved_bound",
     ("white", "structural"): "proved_bound",
+    ("white", "variant"): "enclosure",
+    ("black", "variant"): "enclosure",
 }
 PROVED = "RunThePaper.Conform.Ieee.eval_contains"  # the bound of a white structural verdict
 HELD = re.compile(r"(capture|run)\.[0-9a-f]{64}\.json")  # what rtp conform writes to captures/
@@ -169,28 +170,23 @@ def localization(doc: object, rec: object, path: str) -> list[Finding]:
     return []
 
 
-def proved(spec: object) -> set[str]:
-    """the lean theorem of every property the spec document lists as proved"""
-    ps = bundle.lst(spec, "properties")
-    return {t for p in ps if bundle.txt(p, "status") == "proved" and (t := bundle.txt(p, "lean"))}
-
-
-def tolerance(
-    doc: object, spec: object, suites: dict[str | None, object], path: str
-) -> list[Finding]:
+def tolerance(doc: object, suites: dict[str | None, object], path: str) -> list[Finding]:
     """The tolerance an outcome is judged with: its source, and the suite or the bound it names.
 
     A variant's enclosure is a suite committed beside the verdict, of the verdict's assignment and
     not the default suite: `rtp conform` writes the suite of every assignment it reports. A
-    numerical verdict's bound is a theorem the spec proves about the comparison, and with no one
-    spec to read there is none.
+    numerical verdict has no tolerance the producer writes, whatever it names or none: no theorem
+    bounds the IEEE comparison, so `rtp_conform` prints no numerical verdict.
     """
     tol = bundle.obj(doc, "tolerance")
-    if not tol:
-        return []
     o, src, i = bundle.txt(doc, "outcome"), bundle.txt(tol, "source"), bundle.txt(tol, "id")
     vh, mo = bundle.txt(doc, "vectorsHash"), (bundle.txt(doc, "mode"), o)
     out = []
+    if o == "numerical":
+        says = f"a {mo[0]} verdict is numerical: no theorem bounds the IEEE comparison"
+        out.append(Finding("conformance/tolerance", path, says))
+    if not tol:
+        return out
     if mo in BOUND and src != BOUND[mo]:
         says = f"a {mo[0]} {o} verdict's tolerance is {src}, not {BOUND[mo]}"
         out.append(Finding("conformance/tolerance", path, says))
@@ -202,10 +198,7 @@ def tolerance(
     if src == "enclosure" and o == "variant" and (i == vh or not own):
         says = f"the enclosure {i} is no suite of the verdict's assignment"
         out.append(Finding("conformance/tolerance", path, says))
-    if src == "proved_bound" and o == "numerical" and i not in proved(spec):
-        says = f"the bound {i} is no property the spec proves"
-        out.append(Finding("conformance/tolerance", path, says))
-    if src == "proved_bound" and o != "numerical" and i != PROVED:
+    if src == "proved_bound" and i != PROVED:
         says = f"the bound {i} is not {PROVED}"
         out.append(Finding("conformance/tolerance", path, says))
     return out
@@ -266,6 +259,6 @@ def gate(b: bundle.Bundle) -> list[Finding]:
         doc, path = b.docs[name], bundle.at(b, name)
         found, rec = evidence(doc, held, path)
         out += found + outcome(doc, rec, suites, path) + assignment(doc, spec, path)
-        out += localization(doc, rec, path) + tolerance(doc, spec, suites, path)
+        out += localization(doc, rec, path) + tolerance(doc, suites, path)
         out += contradiction(doc, seen, name, path)
     return out + unjudged(b, held)

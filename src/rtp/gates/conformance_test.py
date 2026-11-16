@@ -123,11 +123,9 @@ def structural(d: dict[str, Any], _f: Path) -> None:
     d.update(outcome="structural", localization=None)
 
 
-RELABEL: dict[tuple[str, str], tuple[str, Change]] = {  # what rtp_conform does not print
+REFUSED: dict[tuple[str, str], tuple[str, Change]] = {  # what rtp_conform does not print
     ("white", "numerical"): ("structural", numerical),
     ("black", "numerical"): ("consistent", numerical),
-}
-REFUSED: dict[tuple[str, str], tuple[str, Change]] = {  # what the gate refuses outright
     ("black", "structural"): ("consistent", structural),
 }
 
@@ -135,7 +133,7 @@ REFUSED: dict[tuple[str, str], tuple[str, Change]] = {  # what the gate refuses 
 def verdict(mode: str, outcome: str, change: Change) -> Edit:
     """The first stored verdict of a mode and an outcome, changed and written again under its new
     hash; of an outcome no fixture has, a fixture's verdict relabelled first."""
-    was, relabel = (RELABEL | REFUSED).get((mode, outcome), (outcome, lambda _d, _f: None))
+    was, relabel = REFUSED.get((mode, outcome), (outcome, lambda _d, _f: None))
 
     def apply(folder: Path) -> None:
         p = pick(folder, mode, was)
@@ -319,6 +317,22 @@ TAMPERS: list[tuple[str, str, str, str, Change]] = [
     ("conformance/tolerance", "numerical", "black", "naming a stated property", stated),
     (
         "conformance/tolerance",
+        "numerical",
+        "white",
+        "naming the spec's first proved property",
+        lambda _d, _f: None,
+    ),
+    (
+        "conformance/tolerance",
+        "numerical",
+        "black",
+        "naming the spec's first proved property",
+        lambda _d, _f: None,
+    ),
+    ("conformance/tolerance", "variant", "white", "with a proved bound", graph_bound),
+    ("conformance/tolerance", "variant", "black", "with a proved bound", graph_bound),
+    (
+        "conformance/tolerance",
         "consistent",
         "black",
         "with a tolerance naming another suite",
@@ -355,20 +369,23 @@ def test_the_fixtures_pass_every_gate_and_cover_every_outcome_rtp_conform_prints
             assert f"`verdict.{hash.hash_of(v)[:8]}`" in note
             seen.add((v.mode, v.outcome))
     assert all(f"`{n.split('.')[0]}.{n.split('.')[1][:8]}`" in note for n in held)
-    assert seen | RELABEL.keys() | REFUSED.keys() == set(product(MODES, get_args(contract.Outcome)))
-    assert not seen & (RELABEL.keys() | REFUSED.keys())
+    assert seen | REFUSED.keys() == set(product(MODES, get_args(contract.Outcome)))
+    assert not seen & REFUSED.keys()
     for p in FIXTURES.glob("*.json"):
         if p.name.split(".")[0] in ("spec", "vectors", "latest"):
             assert p.read_bytes() == (ROOT / "artifacts" / "grpo" / p.name).read_bytes()
 
 
-@pytest.mark.parametrize(("mode", "outcome"), sorted(RELABEL))
-def test_a_relabelled_fixture_raises_no_conformance_finding(
+@pytest.mark.parametrize(("mode", "outcome"), sorted(REFUSED))
+def test_a_relabelled_fixture_is_refused_for_its_outcome(
     tmp_path: Path, mode: str, outcome: str
 ) -> None:
     folder = tree(tmp_path)
     verdict(mode, outcome, lambda _d, _f: None)(folder)
-    assert gated(tmp_path) == []
+    found = gated(tmp_path)
+    code = "conformance/tolerance" if outcome == "numerical" else "conformance/outcome"
+    assert {f.code for f in found} == {code}
+    assert any(f.message.startswith(f"a {mode} verdict is {outcome}: ") for f in found)
     assert doc_of(pick(folder, mode, outcome))["outcome"] == outcome
 
 
@@ -529,13 +546,13 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
             lambda d, _f: d.update(
                 tolerance={"source": "proved_bound", "id": "RunThePaper.Conform.anything"}
             ),
-            "the bound RunThePaper.Conform.anything is no property the spec proves",
+            "a white verdict is numerical: no theorem bounds the IEEE comparison",
         ),
         (
             "black",
             "numerical",
             graph_bound,
-            "the bound RunThePaper.Conform.Ieee.eval_contains is no property the spec proves",
+            "a black verdict is numerical: no theorem bounds the IEEE comparison",
         ),
         (
             "white",
@@ -590,8 +607,8 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
         "a variant enclosure that is another assignment's suite",
         "a variant enclosure that is no digest",
         "a bound proved elsewhere",
-        "a numerical bound the spec does not prove",
-        "a numerical bound about the graph's evaluation, not the comparison",
+        "a white numerical verdict, whatever bound it names",
+        "a black numerical verdict naming the graph's bound",
         "a structural bound that is not the graph's",
         "a variant enclosure no committed suite has",
         "two outcomes of one run",
@@ -642,7 +659,7 @@ def test_a_numerical_bound_is_refused_with_no_one_spec_to_read(tmp_path: Path) -
     verdict("black", "numerical", lambda _d, _f: None)(folder)
     (folder / f"spec.{HEX}.json").write_text("{}\n", encoding="utf-8")
     messages = {f.message for f in gated(tmp_path)}
-    assert any("is no property the spec proves" in m for m in messages)
+    assert "a black verdict is numerical: no theorem bounds the IEEE comparison" in messages
 
 
 GRPO = ROOT / "artifacts" / "grpo"

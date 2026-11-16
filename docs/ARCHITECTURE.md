@@ -203,8 +203,9 @@ and was not judged on a record that rejects, a black one is never
 reason and no tolerance; a variant pins every variant at an assignment other
 than the default; a localization is a node of every graph of the capture,
 with that node's code; `consistent` is the suite's enclosure, `structural`
-the bound proved in `RunThePaper.Conform`, and `numerical` the theorem of a
-property the spec lists as proved. `corpus` is the
+the bound proved in `RunThePaper.Conform`, a `variant` the enclosure of the
+committed suite of its own assignment, and `numerical` is refused: no
+theorem bounds the IEEE comparison, and `rtp_conform` prints none. `corpus` is the
 seventh and reads the whole corpus at once: one report per coverage value no
 spec carries yet.
 

@@ -29,7 +29,8 @@ where `o + (o - o)`, three times as wide, still fits; the Dr. GRPO objective one
 execution, as above, no variant, its IEEE enclosure outside Dr. GRPO's suite; and unsupported,
 naming the reason, for a rejection, a port the capture lacks, a kind the evaluator does not
 evaluate, graphs that differ in a constant across the shapes, an output reshaped to `[1]`, the
-same values at a shape not the suite's, and a variant of 1025 options beside the spec's. A check
+same values at a shape not the suite's, a variant of 1025 options beside the spec's, and the
+inverted ratio judged with no clause map entry, a separation no clause covers. A check
 graph records its wire kind as its operator.
 
 Run records of the same cases are judged in black mode: the suite's own midpoints are consistent; the upper bound of the paper's reading at
@@ -305,6 +306,13 @@ def pad (j : Judge) : Judge :=
 /-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the spec's variants give 32800 assignments, more than 1024","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" (grpoNodes [0, 1] "6/5")) pad)
+
+/-- the judge with no clause map entry -/
+def unmapped (j : Judge) : Judge := { j with map := ⟨[]⟩ }
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the graph separates at node 42, which no clause covers","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary64" (grpoNodes [1, 0] "6/5")) unmapped)
 
 /-- the midpoint of every enclosure -/
 def mid (d : Dense (ℚ × ℚ)) : Dense ℚ := ⟨d.shape, d.data.map fun (lo, hi) => (lo + hi) / 2⟩

@@ -512,10 +512,11 @@ def contained() -> bool:
 
 
 def refused(script: Path) -> bool:
-    """where the namespaces cannot be made the sandbox refuses, which a test of a real child
-    asserts instead"""
+    """off linux, where the namespaces cannot be made, the sandbox refuses, which a test of a real
+    child asserts instead; on linux the namespaces must be made"""
     if contained():
         return False
+    assert sys.platform != "linux", "the sandbox's namespaces cannot be made on linux"
     with pytest.raises(OSError, match="the sandbox"):
         cli.sandbox(script, "")
     return True

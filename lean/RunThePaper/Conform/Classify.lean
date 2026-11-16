@@ -12,7 +12,8 @@ it and is no wider, and is apart from it when both have bounds and they do not m
 bounds, an overflow, is neither. On a judged case a node accords with a reference when its
 enclosure at the enclosed engine fits the reference and its enclosure at the IEEE carrier meets
 it. The width bound is what makes agreement a tolerance: the node's value over the reals then lies
-within twice the reference's width of the reference, where meeting alone would let a wide
+within twice the reference's width of the reference (`within_sound`), and apart enclosures hold
+different values (`apart_sound`), where meeting alone would let a wide
 enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in this order:
 
 - `unsupported`, naming the reason: the capture's rejection, a port the spec's signature does not
@@ -48,12 +49,13 @@ enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in th
   entry's sub-computation does among them: the first node of the entry's shape that realizes no
   entry, is no input and no move, descends from a realizer of each entry the entry consumes, is no
   ancestor of a realizer of an entry it does not consume and is apart, at either carrier, from the
-  entry's probe on a judged case. When no node is, the verdict names no clause and the output.
-  When every entry is realized, the clause is the first entry no other entry consumes whose shape
-  is the output's, and the node the first that descends from one of its realizers, has its shape
-  and does not realize it; when no node does, the verdict names no clause and that entry's first
-  separated node, or the output. An entry the default assignment does not compute is left out;
-  when no entry is left, the verdict names no clause and the output.
+  entry's probe on a judged case. When every entry is realized, the clause is the first entry no
+  other entry consumes whose shape is the output's, and the node the first that descends from one
+  of its realizers, has its shape and does not realize it. An entry the default assignment does
+  not compute is left out. A structural verdict always names its clause: where none is placed,
+  no candidate and no separated node of the unrealized entry, no top entry or no node of it, or
+  no entry left, it is `unsupported`, `the graph separates at node <n>, which no clause covers`,
+  `n` that entry's first separated node or the output.
 
 A run record, what a target gave on every case of the suite, is judged in black mode by the same
 rules with each recorded value, a point, in place of the graph's output enclosures: `unsupported`
@@ -120,6 +122,63 @@ def apart (a b : Dense Encl) : Bool :=
   a.data.size == b.data.size &&
     (a.data.zip b.data).any fun (x, y) => Encl.lt? x y || Encl.lt? y x
 
+/-- an enclosure that lies within reach of a reference bounds its value within twice the
+reference's width of any value the reference encloses -/
+theorem within_sound {a b : Encl} {x y : ℝ} (ha : Encl.Encloses a x) (hb : Encl.Encloses b y)
+    (h : within a b = true) : ∃ B : Itv, b = some B ∧ |x - y| ≤ 2 * ((B.hi : ℝ) - B.lo) := by
+  rcases a with _ | A
+  · simp [within] at h
+  rcases b with _ | B
+  · simp [within] at h
+  simp only [within, touch, Encl.bin, Bool.and_eq_true, decide_eq_true_eq,
+    Option.isSome_iff_exists] at h
+  obtain ⟨⟨K, hK⟩, hw⟩ := h
+  simp [intersect?, FloatLib.Numerics.Interval.decode?, Encl.R,
+    Internal.rationalOutwardRounding] at hK
+  obtain ⟨⟨⟨-, h1⟩, h2, -⟩, -⟩ := hK
+  simp only [Encl.Encloses, containsReal_some_iff] at ha hb
+  have h1' : (B.lo : ℝ) ≤ A.hi := by exact_mod_cast h1
+  have h2' : (A.lo : ℝ) ≤ B.hi := by exact_mod_cast h2
+  have hw' : (A.hi : ℝ) - A.lo ≤ B.hi - B.lo := by exact_mod_cast hw
+  refine ⟨B, rfl, abs_sub_le_iff.mpr ⟨?_, ?_⟩⟩ <;> linarith [ha.1, ha.2, hb.1, hb.2]
+
+/-- info: 'RunThePaper.Conform.within_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms within_sound
+
+/-- an enclosure below another encloses a smaller value -/
+theorem lt_sound {p q : Encl} {u v : ℝ} (hp : Encl.Encloses p u) (hq : Encl.Encloses q v)
+    (h : Encl.lt? p q = true) : u < v := by
+  rcases p with _ | P
+  · simp [Encl.lt?] at h
+  rcases q with _ | Q
+  · simp [Encl.lt?] at h
+  simp only [Encl.lt?, decide_eq_true_eq] at h
+  simp only [Encl.Encloses, containsReal_some_iff] at hp hq
+  have h' : (P.hi : ℝ) < Q.lo := by exact_mod_cast h
+  linarith [hp.2, hq.1]
+
+/-- info: 'RunThePaper.Conform.lt_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms lt_sound
+
+/-- two tensors of enclosures that are apart enclose tensors of different values -/
+theorem apart_sound {a b : Dense Encl} {x y : Dense ℝ} (ha : DR Encl.Encloses a x)
+    (hb : DR Encl.Encloses b y) (h : apart a b = true) : x.data ≠ y.data := by
+  intro he
+  simp only [apart, Bool.and_eq_true, beq_iff_eq, Array.any_eq_true] at h
+  obtain ⟨hs, i, hi, hl⟩ := h
+  have hia : i < a.data.size := by simp at hi; omega
+  have hib : i < b.data.size := by omega
+  have pa := ha.2.2 i hia (ha.2.1 ▸ hia)
+  have pb := hb.2.2 i hib (hb.2.1 ▸ hib)
+  simp only [Array.getElem_zip, Bool.or_eq_true] at hl
+  have e : x.data[i]'(ha.2.1 ▸ hia) = y.data[i]'(hb.2.1 ▸ hib) := by simp [he]
+  rcases hl with hl | hl
+  · exact absurd e (ne_of_lt (lt_sound pa pb hl))
+  · exact absurd e (ne_of_gt (lt_sound pb pa hl))
+
+/-- info: 'RunThePaper.Conform.apart_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms apart_sound
+
 /-- an output of a suite as enclosures -/
 def bounds (d : Dense (ℚ × ℚ)) : Dense Encl := ⟨d.shape, d.data.map fun (lo, hi) => some ⟨lo, hi⟩⟩
 
@@ -167,12 +226,13 @@ def names (c : Choice) : List (String × String) := c.map fun (v, o) => (v.name,
 
 /-- node `n` accords with a reference: at the enclosed engine it fits the reference, at the IEEE
 carrier it meets it, so its value over the reals is within twice the reference's width of the
-reference and an execution lies in what meets -/
+reference (`within_sound`) and an execution lies in what meets -/
 def accords (v : Values) (n : Nat) (ref : Dense Encl) : Bool :=
   snug (v.encl.getD n none') ref && meets (v.ieee.getD n none') ref
 
 /-- the graph's output fits the suite's enclosure at both carriers on every judged case: over the
-reals and in every execution of the format -/
+reals and in every execution of the format, each entry within twice the suite's width of the
+spec's value (`within_sound`) -/
 def enclosed (s : Suite) (vals : List Values) (out : Nat) : Bool :=
   (s.cases.zip vals).all fun (r, v) => r.out.all fun d =>
     snug (v.encl.getD out none') (bounds d) && snug (v.ieee.getD out none') (bounds d)
@@ -186,7 +246,8 @@ def rounded (i : Inputs) (f : FloatFormat) (a : List (String × String)) (s : Su
     | .ok d => accords v out (ieeeEncl d)
     | .error _ => false
 
-/-- the graph's output is apart from the suite's enclosure, at either carrier, on a judged case -/
+/-- the graph's output is apart from the suite's enclosure, at either carrier, on a judged case, so
+its value there is not the spec's (`apart_sound`) -/
 def separates (s : Suite) (vals : List Values) (out : Nat) : Bool :=
   (s.cases.zip vals).any fun (r, v) => r.out.any fun d =>
     apart (v.encl.getD out none') (bounds d) || apart (v.ieee.getD out none') (bounds d)
@@ -421,10 +482,11 @@ def judge (j : Judge) (c : Capture) (h : String) : Except String (List Json) := 
   unless separates j.base vals g.output do
     throw s!"the graph's enclosure is too wide to judge at node {g.output}"
   let (k, n) := localize j f (gvs.map (·.1)) g vals (names (← defaults j.vars))
+  let some k := k | throw s!"the graph separates at node {n}, which no clause covers"
   let some node := g.nodes[n]? | throw s!"node {n} is no node of the graph"
-  let clause := k.toList.map fun k => ("clause", toJson s!"{j.id}:c{k}")
   return [verdict j c h "structural" (proved ++ [("localization", Json.mkObj
-    ([("node", toJson n)] ++ clause ++ [("code", toJson s!"{node.aten} at {node.source}")]))])]
+    [("node", toJson n), ("clause", toJson s!"{j.id}:c{k}"),
+      ("code", toJson s!"{node.aten} at {node.source}")])])]
 
 /-- the verdicts of a capture of digest `h`: one per line, an unsupported one naming its reason -/
 def classify (j : Judge) (c : Capture) (h : String) : List Json :=

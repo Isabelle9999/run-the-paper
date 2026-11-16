@@ -277,6 +277,13 @@ TAMPERS: list[tuple[str, str, str, str, Change]] = [
         lambda d, _f: d["localization"].pop("node"),
     ),
     (
+        "conformance/localization",
+        "structural",
+        "white",
+        "naming no clause",
+        lambda d, _f: d["localization"].pop("clause"),
+    ),
+    (
         "conformance/contradiction",
         "structural",
         "white",

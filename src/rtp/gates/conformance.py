@@ -147,12 +147,15 @@ def assignment(doc: object, spec: object, path: str) -> list[Finding]:
 
 
 def localization(doc: object, rec: object, path: str) -> list[Finding]:
-    """A white structural verdict localizes at a node, a node of every graph of the capture, and
-    the code is that node's."""
+    """A white structural verdict localizes at a node, a node of every graph of the capture, names
+    the clause the node realizes, and the code is that node's."""
     loc = bundle.obj(doc, "localization")
     white = (bundle.txt(doc, "mode"), bundle.txt(doc, "outcome")) == ("white", "structural")
     if white and type(loc.get("node")) is not int:
         says = "a white structural verdict localizes at no node"
+        return [Finding("conformance/localization", path, says)]
+    if white and bundle.txt(loc, "clause") is None:
+        says = "a white structural verdict names no clause"
         return [Finding("conformance/localization", path, says)]
     if not loc or rec is None:  # nothing localized, or no record to read: evidence reports it
         return []

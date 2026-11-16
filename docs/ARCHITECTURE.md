@@ -155,8 +155,10 @@ fed in.
   the clause and the code the node came from. When no replacement does, a
   node that reads another port than the clause does among them, the verdict
   names the clause and its first separated node, the first such node apart
-  from the clause's probe; when there is none, no clause and the output. A
-  black verdict has no graph, so it is not localized.
+  from the clause's probe. A structural verdict always names its clause:
+  where none is placed the verdict is `unsupported`, the separating node
+  covered by no clause, and the gate refuses a white `structural` verdict
+  that names none. A black verdict has no graph, so it is not localized.
 
 Every line `rtp_conform` prints is loaded as a `Verdict` and written to
 `verdicts/verdict.<hash>.json` beside the gate's reports; nothing is written

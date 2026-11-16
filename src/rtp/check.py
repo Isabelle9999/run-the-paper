@@ -615,7 +615,7 @@ def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path
     for p, doc in held:
         folder, rel = p.parent.parent, p.relative_to(ROOT).as_posix()
         named = {
-            q: data
+            q: data.replace(b"\r\n", b"\n")  # git stores lf
             for q, data in before.items()
             if q.parent == folder / store.STORE
             and q.name.startswith("verdict.")
@@ -648,7 +648,7 @@ def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path
             q = folder / f"vectors.{v.tolerance.id if v.tolerance else ''}.json"
             judged.add(q)
             text = s if isinstance(s, str) else hash.canonical(s.model_dump(mode="json")) + "\n"
-            if before.get(q) != text.encode("utf-8"):
+            if before.get(q, b"").replace(b"\r\n", b"\n") != text.encode("utf-8"):  # git stores lf
                 at = q.relative_to(ROOT).as_posix()
                 bad.append(f"{at}: is not the suite rtp_vectors writes for the variant\n{text}")
         printed = {

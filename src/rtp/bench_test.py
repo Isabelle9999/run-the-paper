@@ -37,11 +37,14 @@ def case(**over: object) -> dict[str, object]:
 
 
 def put(root: Path, **cases: dict[str, object]) -> None:
-    """case files of these changes to `case`, each canonical, and the manifest pinning them"""
+    """case files of these changes to `case`, each canonical, and the manifest pinning them; the
+    commit is that of `t.py` where the project holds the file"""
     folder = root / bench.CASES
     folder.mkdir(parents=True, exist_ok=True)
+    t = root / "t.py"
+    at = {"commit": "sha256:" + hashlib.sha256(t.read_bytes()).hexdigest()} if t.is_file() else {}
     for name, over in cases.items():
-        text = bench.text(bench.Case.model_validate(case(**over)))
+        text = bench.text(bench.Case.model_validate(case(**{**at, **over})))
         (folder / f"{name}.json").write_text(text, encoding="utf-8", newline="\n")
     (root / bench.MANIFEST).write_text(bench.manifest(root), encoding="utf-8", newline="\n")
 
@@ -552,25 +555,54 @@ def test_the_import_never_overwrites_a_frozen_case(tmp_path: Path) -> None:
     assert p.read_bytes() == held
 
 
-def test_the_import_rewrites_the_manifest_only_when_it_writes_a_case(tmp_path: Path) -> None:
+def test_the_import_adds_the_pin_of_a_case_it_writes_and_changes_no_other(tmp_path: Path) -> None:
     data = project(tmp_path, [row(discrepancy_type="Paper Omission")])
+    put(tmp_path, a={})
     m = tmp_path / bench.MANIFEST
-    m.write_text("held\n", encoding="utf-8")
+    held = m.read_text(encoding="utf-8")
     assert bench.scicoqa(tmp_path, data)[0] == 0
-    assert m.read_text(encoding="utf-8") == "held\n"
+    assert m.read_text(encoding="utf-8") == held
     dataset(tmp_path, [row()])
     assert bench.scicoqa(tmp_path, data)[0] == 0
-    assert m.read_text(encoding="utf-8") == bench.manifest(tmp_path)
+    p = tmp_path / bench.CASES / f"scicoqa-{ID}.json"
+    want = {"a.json": A, p.name: bench.digest(p.read_text(encoding="utf-8"))}
+    assert m.read_text(encoding="utf-8") == hash.canonical(want) + "\n"
     assert bench.frozen(tmp_path)[1] == []
-    m.write_text("held\n", encoding="utf-8")
-    assert bench.scicoqa(tmp_path, data)[0] == 0
-    assert m.read_text(encoding="utf-8") == "held\n"
-    (tmp_path / bench.CASES / f"scicoqa-{ID}.json").unlink()
-    (tmp_path / bench.CASES / "x.json").write_text("{}\n", encoding="utf-8")
+
+
+def edited_case(root: Path) -> list[str]:
+    edited(root)
+    return [f"manifest: a.json is {B}, the manifest pins {A}"]
+
+
+def broken_manifest(root: Path) -> list[str]:
+    (root / bench.MANIFEST).write_text("held\n", encoding="utf-8")
+    return ["manifest: benchmark/manifest.json is no JSON with a canonical form"]
+
+
+def no_case(root: Path) -> list[str]:
+    (root / bench.CASES / "x.json").write_text("{}\n", encoding="utf-8")
+    return ["case: x.json is no case: ", "manifest: benchmark/manifest.json names no case x.json"]
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [edited_case, broken_manifest, no_case],
+    ids=["an edited case", "a manifest that does not read", "a file that is no case"],
+)
+def test_the_import_refuses_frozen_cases_that_do_not_hold_and_writes_nothing(
+    tmp_path: Path, spoil: Callable[[Path], list[str]]
+) -> None:
+    data = project(tmp_path, [row()])
+    put(tmp_path, a={})
+    said = spoil(tmp_path)
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
     code, lines = bench.scicoqa(tmp_path, data)
     assert code == 1
-    assert lines[-1].startswith("manifest: x.json is no case: ")
-    assert m.read_text(encoding="utf-8") == "held\n"
+    assert len(lines) == len(said)
+    assert all(line.startswith(s) for line, s in zip(lines, said, strict=True))
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
+    assert not (tmp_path / bench.CASES / f"scicoqa-{ID}.json").exists()
 
 
 def test_the_import_prints_the_subset_size_and_the_dataset_digest(tmp_path: Path) -> None:

@@ -776,9 +776,9 @@ def fresh(c: benchmark.Case, module: str) -> Judged | str:
 
 def rerun(c: benchmark.Case, modules: dict[str, str]) -> list[contract.Verdict] | str:
     """the verdicts of one case: those committed beside the record a fresh run is made on, where
-    that record is committed, and else those of a fresh run (`fresh`); each verdict held to the
-    conformance gate's outcome, localization and tolerance rules over its record, the default
-    suite and the variants' suites; or the step or the first rule that failed"""
+    that record is committed, and else those of a fresh run (`fresh`); each verdict held to every
+    rule the conformance gate applies to a verdict over its record, the spec, the default suite
+    and the variants' suites; or the step or the first rule that failed"""
     if c.spec not in modules:
         return f"specs.json lists no spec {c.spec}"
     b = bound("rtp conform" if c.mode == "black" else "rtp capture", c.spec, c.target, c.ports)
@@ -793,11 +793,18 @@ def rerun(c: benchmark.Case, modules: dict[str, str]) -> list[contract.Verdict] 
         hash.hash_of(s): s.model_dump(mode="json") for s in [b[2], *own]
     }
     rec = doc.model_dump(mode="json")
+    name = f"{'run' if c.mode == 'black' else 'capture'}.{hash.hash_of(doc)}.json"
+    held: dict[str, tuple[str, object]] = {name: (hash.hash_of(doc), rec)}
+    spec = b[1].model_dump(mode="json")
+    seen: dict[tuple[str, str], list[tuple[str, object, str]]] = {}
     for v in found:
         d = v.model_dump(mode="json")
-        says = conformance.outcome(d, rec, suites, c.target)
+        says = conformance.evidence(d, held, c.target)[0]
+        says += conformance.outcome(d, rec, suites, c.target)
+        says += conformance.assignment(d, spec, c.target)
         says += conformance.localization(d, rec, c.target)
         says += conformance.tolerance(d, suites, c.target)
+        says += conformance.contradiction(d, seen, f"verdict.{hash.hash_of(v)}.json", c.target)
         if says:
             return f"{says[0].code}: {says[0].message}"
     return found

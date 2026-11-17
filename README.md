@@ -111,7 +111,8 @@ and its verdicts again. A case with no committed record is captured or run
 as `rtp conform` would, judged by `rtp_conform` in a temporary folder, and
 a variant is refused whose tolerance does not name the suite `rtp_vectors`
 writes for its assignment. Either way every verdict is held to the
-conformance gate's outcome, localization and tolerance rules, nothing is
+conformance gate's evidence, outcome, assignment, localization, tolerance and
+contradiction rules over the record it names, nothing is
 written under `artifacts/`, and one row per case is printed:
 its name, the verdicts it
 expects (the outcome, the clause a white structural verdict is localized at,

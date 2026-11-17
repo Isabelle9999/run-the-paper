@@ -293,9 +293,14 @@ def scicoqa(root: Path, dataset: Path) -> tuple[int, list[str]]:
     """The import of the dataset's executable subset into the cases under `root`, and its record.
 
     One line per row, excluded with its reasons or included as its case file, then the subset's
-    size and the dataset's digest. A line that is no row, a curated case refused or a frozen case
-    whose text differs exits 1 and writes nothing; a case written rewrites the manifest.
+    size and the dataset's digest. A case or manifest problem of the frozen cases, a line that is
+    no row, a curated case refused or a frozen case whose text differs exits 1 and writes nothing;
+    a case written adds its pin to the manifest and changes no other.
     """
+    _, problems = frozen(root)
+    held = pins(root)
+    if problems or isinstance(held, str):  # a manifest pins nothing only with a problem
+        return 1, problems
     try:
         data = dataset.read_bytes()
         lines = data.decode("utf-8").removesuffix("\n").split("\n")
@@ -333,16 +338,13 @@ def scicoqa(root: Path, dataset: Path) -> tuple[int, list[str]]:
             continue
         out.append(f"{i} refused: {why[0]}")
         refused += 1
-    digest = hashlib.sha256(data).hexdigest()
-    out.append(f"subset {kept} of {len(rows)} rows, {dataset.name} sha256 {digest}")
+    sha = hashlib.sha256(data).hexdigest()
+    out.append(f"subset {kept} of {len(rows)} rows, {dataset.name} sha256 {sha}")
     if refused:
         return 1, out
-    for p, t in new.items():
-        p.write_text(t, encoding="utf-8", newline="\n")
     if new:
-        try:
-            m = manifest(root)
-        except ValueError as x:
-            return 1, [*out, f"manifest: {x}"]
+        m = hash.canonical({**held, **{p.name: digest(t) for p, t in new.items()}}) + "\n"
+        for p, t in new.items():
+            p.write_text(t, encoding="utf-8", newline="\n")
         (root / MANIFEST).write_text(m, encoding="utf-8", newline="\n")
     return 0, out

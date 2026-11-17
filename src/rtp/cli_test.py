@@ -1564,9 +1564,17 @@ STRUCTURAL: dict[str, object] = {
 
 
 def benched(folder: Path, *over: dict[str, object]) -> Printed:
-    """what rtp_conform prints, each verdict judged on the default suite and its enclosure"""
-    v = json.loads((folder / "latest.json").read_text(encoding="utf-8"))["vectors"].split(".")[1]
-    on = {"vectorsHash": v, "tolerance": {"source": "enclosure", "id": v}}
+    """what rtp_conform prints for `t.py::f`, each verdict of its record's spec and target, judged
+    on the default suite and its enclosure"""
+    at = json.loads((folder / "latest.json").read_text(encoding="utf-8"))
+    s, v = at["spec"].split(".")[1], at["vectors"].split(".")[1]
+    t = graph.target("t.py::f", cli.ROOT, "2.14.1").model_dump(mode="json")
+    on = {
+        "specHash": s,
+        "vectorsHash": v,
+        "target": t,
+        "tolerance": {"source": "enclosure", "id": v},
+    }
     return verdicts(*({**on, **o} for o in over))
 
 
@@ -1605,7 +1613,7 @@ def test_bench_exits_1_on_a_case_whose_verdict_differs(
 @pytest.mark.parametrize(
     ("over", "why"),
     [
-        ({"vectorsHash": None}, "conformance/outcome: a consistent verdict names no suite"),
+        ({"vectorsHash": None}, "conformance/evidence: captures/capture."),
         (
             {"tolerance": {"source": "enclosure", "id": H}},
             f"conformance/tolerance: the enclosure {H} is not the suite ",
@@ -1625,6 +1633,19 @@ def test_bench_exits_1_on_a_case_whose_verdict_differs(
         (
             {**STRUCTURAL, "localization": {"node": 5, "clause": "rtp:grpo:c1", "code": "a"}},
             "conformance/localization: node 5 is no node of every graph of the capture",
+        ),
+        ({"specHash": H}, "conformance/evidence: captures/capture."),
+        (
+            {"inputsHash": H},
+            f"conformance/evidence: captures/ holds no capture of the inputs hash {H}",
+        ),
+        (
+            {
+                "outcome": "variant",
+                "assignment": {"rtp:grpo:v:lengthNorm": "token"},
+                "tolerance": OWN,
+            },
+            "conformance/assignment: the assignment is the default",
         ),
     ],
 )

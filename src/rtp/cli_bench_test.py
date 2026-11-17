@@ -121,10 +121,44 @@ def twice(folder: Path, rec: Path) -> str:
     return "2 committed capture records are made on t.py::f"
 
 
+def foreign(key: str, value: str, why: Callable[[Path], str]) -> Callable[[Path, Path], str]:
+    """the committed verdict naming another `key`, under its own hash"""
+
+    def spoil(folder: Path, rec: Path) -> str:
+        (p,) = (folder / store.STORE).glob("verdict.*.json")
+        doc = {**json.loads(p.read_text(encoding="utf-8")), key: value}
+        p.unlink()
+        name = f"verdict.{hash.sha256(hash.canonical(doc))}.json"
+        (p.parent / name).write_text(hash.canonical(doc) + "\n", encoding="utf-8")
+        return f"conformance/evidence: {why(rec)}"
+
+    return spoil
+
+
 @pytest.mark.parametrize(
     "spoil",
-    [gone, suiteless, stray_verdict, stray_record, twice],
-    ids=["no verdict", "no suite", "stray verdict", "stray record", "two records"],
+    [
+        gone,
+        suiteless,
+        stray_verdict,
+        stray_record,
+        twice,
+        foreign("specHash", "d" * 64, lambda rec: f"captures/{rec.name} names another specHash"),
+        foreign(
+            "captureHash",
+            "e" * 64,
+            lambda rec: f"the capture hash {'e' * 64} is not the inputs hash {rec.name[8:-5]}",
+        ),
+    ],
+    ids=[
+        "no verdict",
+        "no suite",
+        "stray verdict",
+        "stray record",
+        "two records",
+        "foreign spec",
+        "foreign capture",
+    ],
 )
 def test_bench_refuses_committed_evidence_that_does_not_hold(
     tmp_path: Path,
@@ -144,6 +178,20 @@ def test_bench_refuses_committed_evidence_that_does_not_hold(
     assert out[1].startswith(f"v    variant lengthNorm=sequence != failed: {why}")
     assert out[2:] == ["1 cases, 1 differ"]
     assert ran == []
+
+
+def test_bench_refuses_two_verdicts_of_one_record_that_contradict_each_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+    put(tmp_path, ok={})
+    monkeypatch.setattr(cli, "lake", judge([], benched(folder, {}, {})))
+    monkeypatch.setattr(cli, "sandbox", sandbox([]))
+    assert cli.bench([]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[1].startswith("ok   consistent != failed: conformance/contradiction: verdict.")
+    assert " says consistent of the same captureHash " in out[1]
+    assert out[2:] == ["1 cases, 1 differ"]
 
 
 def test_bench_counts_a_case_whose_fresh_run_cannot_start_as_a_mismatch(

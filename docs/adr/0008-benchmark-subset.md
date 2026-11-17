@@ -50,8 +50,10 @@ models' answers and carry no human finding.
   or `numerical` exits 1, since the ground truth is that the code departs
   from the paper.
 - The import never overwrites a case file whose text differs, and writes no
-  file when any row is refused; when it writes a case it writes the
-  manifest again. A line of the dataset that is not a row, with the human
+  file when any row is refused. It first reads the frozen cases as
+  `rtp bench` does and exits 1 on any case or manifest problem, so an edited
+  case is never pinned again by an import; when it writes a case it adds
+  that case's pin to the manifest and changes no other. A line of the dataset that is not a row, with the human
   fields as strings or null and an id of its own, exits 1.
 
 ## Record

@@ -897,7 +897,8 @@ def nanoda() -> bool:
 
 
 def bench() -> bool:
-    """`rtp bench`, torch synced for it: every frozen case run again, as `recaptured` runs one"""
+    """`rtp bench`, torch synced for it: every frozen case judged, from its committed record where
+    `export` makes that again, else run again as `recaptured` runs one"""
     return run(["uv", "run", "--locked", "--group", "capture", "rtp", "bench"])[0] == 0
 
 

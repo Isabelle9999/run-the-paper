@@ -201,12 +201,23 @@ SHA-256 of its text without the final newline, and is written only by
 `uv run rtp bench` reads the manifest and the cases first and stops on any
 problem: a case file the manifest does not name, a name with no file, a
 digest that differs, a file that is not its canonical case. Then each case,
-in file name order, is captured or run through the same steps as
-`rtp conform`, the record written into a temporary folder and judged there
-by `rtp_conform`, so a run leaves `artifacts/` as it was; the suite of each
-variant verdict is asked of `rtp_vectors` and refused, as `rtp conform`
-refuses it, unless it is the suite the verdict's tolerance names, and it is
-not written. A
+in file name order, is judged. Where the record a fresh run of it is made on
+is committed, a file of `captures/` of its mode naming the spec, the default
+suite, the target, the format, the ports and the lowering, its verdicts are
+the committed verdicts whose inputs hash names that record and each
+variant's suite is the committed suite its tolerance names; a second such
+record, a file of `captures/` or `verdicts/` that does not read, no verdict
+naming the record or a variant suite not committed fails the case. Lean and
+the sandbox are not needed there, so the check runs on Windows, and the
+`export` check, which makes every committed record and its verdicts again,
+is what holds them to a fresh run. Where no record is committed the case is
+captured or run through the same steps as `rtp conform`, the record written
+into a temporary folder and judged there by `rtp_conform`, so a run leaves
+`artifacts/` as it was; the suite of each variant verdict is asked of
+`rtp_vectors` and refused, as `rtp conform` refuses it, unless it is the
+suite the verdict's tolerance names, and it is not written. Either way each
+verdict is held to the conformance gate's outcome, localization and
+tolerance rules. A
 case matches when the summaries of the verdicts printed, the outcome, the
 localization's clause and the assignment as `name=option`, with the mode or
 the target commit where it is not the case's, equal the expected ones in

@@ -1,0 +1,161 @@
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from rtp import cli, hash
+from rtp.bench_test import put
+from rtp.capture import graph
+from rtp.cli_test import OWN, STRUCTURAL, VARIANT, benched, judge, runner_sandbox, sandbox, stored
+from rtp.gates import store
+
+VARIED: dict[str, object] = {
+    "outcome": "variant",
+    "assignment": VARIANT.assignment,
+    "tolerance": OWN,
+}
+
+
+def unreachable(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """lake and the sandbox, each call recorded and none answered"""
+    ran: list[object] = []
+    monkeypatch.setattr(cli, "lake", ran.append)
+    monkeypatch.setattr(cli, "sandbox", ran.append)
+    return ran
+
+
+def conformed(folder: Path, monkeypatch: pytest.MonkeyPatch, over: dict[str, object]) -> Path:
+    """the capture `rtp conform` commits for `t.py::f` with this verdict, and its path"""
+    monkeypatch.setattr(cli, "lake", judge([], benched(folder, over)))
+    monkeypatch.setattr(cli, "sandbox", sandbox([]))
+    assert cli.main(["conform", "rtp:grpo", "t.py::f"]) == 0
+    (p,) = (folder / "captures").glob("capture.*.json")
+    return p
+
+
+def test_bench_reads_a_committed_record_and_its_verdicts_without_lean_or_the_sandbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+    conformed(folder, monkeypatch, STRUCTURAL)
+    before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+    put(tmp_path, mutant={"outcome": "structural", "clause": "rtp:grpo:c1"})
+    ran = unreachable(monkeypatch)
+    capsys.readouterr()
+    assert cli.main(["bench"]) == 0
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        "mutant structural rtp:grpo:c1 == structural rtp:grpo:c1",
+        "1 cases, 0 differ",
+    ]
+    assert ran == []
+    assert {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()} == before
+
+
+def test_bench_reads_a_committed_run_record_for_a_black_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+    black: dict[str, object] = {"mode": "black", "captureHash": None}
+    monkeypatch.setattr(cli, "lake", judge([], benched(folder, black)))
+    monkeypatch.setattr(cli, "sandbox", runner_sandbox([]))
+    assert cli.conform("rtp:grpo", "t.py::f", {"logp": "x"}, "binary32", [], True) == 0
+    put(tmp_path, black={"mode": "black", "format": "binary32", "ports": {"logp": "x"}})
+    ran = unreachable(monkeypatch)
+    capsys.readouterr()
+    assert cli.bench([]) == 0
+    assert "black consistent == consistent" in capsys.readouterr().out
+    assert ran == []
+
+
+@pytest.mark.parametrize(
+    "over",
+    [{"lower": ["log_softmax"]}, {"ports": {"logp": "x"}}],
+    ids=["lowering", "ports"],
+)
+def test_bench_runs_a_case_whose_record_is_not_committed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    over: dict[str, object],
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+    conformed(folder, monkeypatch, {})
+    put(tmp_path, other=over)
+    asked: list[dict[str, Any]] = []
+    monkeypatch.setattr(cli, "sandbox", sandbox(asked))
+    capsys.readouterr()
+    assert cli.bench([]) == 0
+    assert "other consistent == consistent" in capsys.readouterr().out
+    assert len(asked) == 1  # a fresh capture
+
+
+def gone(folder: Path, rec: Path) -> str:
+    for p in (folder / store.STORE).glob("verdict.*.json"):
+        p.unlink()
+    return f"no committed verdict names {rec.name}"
+
+
+def suiteless(folder: Path, rec: Path) -> str:
+    (folder / f"vectors.{hash.hash_of(VARIANT)}.json").unlink()
+    return f"vectors.{hash.hash_of(VARIANT)}.json, the suite a variant of {rec.name} names,"
+
+
+def stray_verdict(folder: Path, _rec: Path) -> str:
+    (folder / store.STORE / f"verdict.{'0' * 64}.json").write_text("{}\n", encoding="utf-8")
+    return f"verdict.{'0' * 64}.json is no verdict: "
+
+
+def stray_record(folder: Path, _rec: Path) -> str:
+    (folder / "captures" / f"capture.{'0' * 64}.json").write_text("{}\n", encoding="utf-8")
+    return f"capture.{'0' * 64}.json is no capture record: "
+
+
+def twice(folder: Path, rec: Path) -> str:
+    doc = graph.Capture.model_validate(json.loads(rec.read_text(encoding="utf-8")))
+    other = doc.model_copy(
+        update={"graphs": None, "rejection": graph.Rejection(operator="o", source="", reason="r")}
+    )
+    graph.write(folder, other)
+    return "2 committed capture records are made on t.py::f"
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [gone, suiteless, stray_verdict, stray_record, twice],
+    ids=["no verdict", "no suite", "stray verdict", "stray record", "two records"],
+)
+def test_bench_refuses_committed_evidence_that_does_not_hold(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    spoil: Callable[[Path, Path], str],
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+    rec = conformed(folder, monkeypatch, VARIED)
+    put(tmp_path, v={"outcome": "variant", "assignments": [dict(VARIANT.assignment)]})
+    ran = unreachable(monkeypatch)
+    assert cli.bench([]) == 0  # the variant's suite read as committed
+    why = spoil(folder, rec)
+    capsys.readouterr()
+    assert cli.bench([]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[1].startswith(f"v    variant lengthNorm=sequence != failed: {why}")
+    assert out[2:] == ["1 cases, 1 differ"]
+    assert ran == []
+
+
+def test_bench_counts_a_case_whose_fresh_run_cannot_start_as_a_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stored(tmp_path, monkeypatch)
+    put(tmp_path, ok={})
+    monkeypatch.setattr(cli, "lake", lambda _: (1, "", "no native compiler"))
+    assert cli.bench([]) == 1
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        "rtp capture: rtp_conform adapter failed",
+        "no native compiler",
+        "ok   consistent != failed: exit 1",
+        "1 cases, 1 differ",
+    ]

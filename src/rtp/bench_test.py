@@ -510,8 +510,8 @@ def refusal(root: Path, curated: dict[str, object]) -> list[str]:
     return lines
 
 
-def test_a_curated_expectation_of_agreement_is_refused(tmp_path: Path) -> None:
-    for outcome in ["consistent", "numerical"]:
+def test_a_curated_expectation_that_is_no_departure_is_refused(tmp_path: Path) -> None:
+    for outcome in ["consistent", "numerical", "unsupported"]:
         lines = refusal(tmp_path / outcome, {**CURATED, "outcome": outcome, "clause": None})
         why = f"a curated outcome {outcome}: the ground truth is that the code departs"
         assert lines[0] == f"{ID} refused: {why}"
@@ -545,7 +545,7 @@ def test_the_import_never_overwrites_a_frozen_case(tmp_path: Path) -> None:
     held = p.read_bytes()
     code, lines = bench.scicoqa(tmp_path, data)
     assert (code, lines[0]) == (0, f"{ID} included: benchmark/cases/scicoqa-{ID}.json")
-    other = {ID: {**CURATED, "outcome": "unsupported", "clause": None}}
+    other = {ID: {**CURATED, "clause": "rtp:grpo:c3"}}
     (tmp_path / bench.CURATED).write_text(json.dumps(other), encoding="utf-8")
     code, lines = bench.scicoqa(tmp_path, data)
     why = (

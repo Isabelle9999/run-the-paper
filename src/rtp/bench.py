@@ -268,7 +268,7 @@ def curation(root: Path) -> dict[str, Any] | str:
 
 def made(r: Row, c: dict[str, Any]) -> Case | str:
     """the case of a row in the subset, or why its curated fields make none"""
-    if c["outcome"] in ("consistent", "numerical"):
+    if c["outcome"] not in ("structural", "variant"):
         return f"a curated outcome {c['outcome']}: the ground truth is that the code departs"
     entry = c["entry"]
     if not isinstance(entry, str) or not re.fullmatch(r"[A-Za-z_][\w.]*:[A-Za-z_]\w*", entry):

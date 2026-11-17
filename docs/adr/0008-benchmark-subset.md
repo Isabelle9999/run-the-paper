@@ -46,9 +46,12 @@ models' answers and carry no human finding.
   expected outcome with its clause and assignments. The dataset names no
   entry point and no outcome a verdict could be compared with, so a person
   writes both, and the curated spec must cite the row's paper.
-- An expectation of agreement is refused. A curated outcome of `consistent`
-  or `numerical` exits 1, since the ground truth is that the code departs
-  from the paper.
+- Only an expectation of departure is taken. A curated outcome other than
+  `structural` or `variant` exits 1, since the ground truth is that the code
+  departs from the paper: `consistent` and `numerical` say it agrees, and
+  `unsupported` says only that the tool could not judge it. A `variant` is
+  kept, since a difference can be exactly a reading a spec records as a
+  variant.
 - The import never overwrites a case file whose text differs, and writes no
   file when any row is refused. It first reads the frozen cases as
   `rtp bench` does and exits 1 on any case or manifest problem, so an edited

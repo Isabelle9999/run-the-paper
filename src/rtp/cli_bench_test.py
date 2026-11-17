@@ -8,7 +8,17 @@ import pytest
 from rtp import cli, hash
 from rtp.bench_test import put
 from rtp.capture import graph
-from rtp.cli_test import OWN, STRUCTURAL, VARIANT, benched, judge, runner_sandbox, sandbox, stored
+from rtp.cli_test import (
+    OWN,
+    PROVED,
+    STRUCTURAL,
+    VARIANT,
+    benched,
+    judge,
+    runner_sandbox,
+    sandbox,
+    stored,
+)
 from rtp.gates import store
 
 VARIED: dict[str, object] = {
@@ -192,6 +202,24 @@ def test_bench_refuses_two_verdicts_of_one_record_that_contradict_each_other(
     assert out[1].startswith("ok   consistent != failed: conformance/contradiction: verdict.")
     assert " says consistent of the same captureHash " in out[1]
     assert out[2:] == ["1 cases, 1 differ"]
+
+
+def test_bench_refuses_a_verdict_the_outcome_rule_refuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+    put(tmp_path, b={"outcome": "structural", "mode": "black"})
+    over: dict[str, object] = {
+        "outcome": "structural",
+        "mode": "black",
+        "captureHash": None,
+        "tolerance": PROVED,
+    }
+    monkeypatch.setattr(cli, "lake", judge([], benched(folder, over)))
+    monkeypatch.setattr(cli, "sandbox", runner_sandbox([]))
+    assert cli.bench([]) == 1
+    why = "!= failed: conformance/outcome: a black verdict is structural"
+    assert why in capsys.readouterr().out
 
 
 def test_bench_counts_a_case_whose_fresh_run_cannot_start_as_a_mismatch(

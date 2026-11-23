@@ -2,10 +2,13 @@ import errno
 import hashlib
 import json
 import os
+import platform
 import shutil
 import socket
 import subprocess
 import sys
+import sysconfig
+import tempfile
 import time
 import tomllib
 from collections.abc import Callable
@@ -781,6 +784,85 @@ def test_the_sandbox_masks_host_sockets_the_home_private_and_the_answers(
         assert [rooted[str(p)] for p in answers] == ["ENOENT"] * len(answers)
 
 
+LISTED = """
+import errno, json, os, sys
+seen = {}
+for p in PLACES:
+    try:
+        seen[p] = sorted(os.listdir(p)) if os.path.isdir(p) else open(p).read()
+    except OSError as e:
+        seen[p] = errno.errorcode[e.errno]
+os.write(int(sys.argv[1]), json.dumps(seen).encode())
+"""
+
+
+def test_the_jail_shows_only_its_allowlist(tmp_path: Path) -> None:
+    """The jail's root is empty but for what it binds back and the ways to it: the system's
+    configuration, programs and data, this repository's `private/` and `artifacts/`, the fork a
+    target is cloned from and the committed answers of its clone are absent; where torch is
+    installed, the reference captures and runs in it as it did for its consistent verdict."""
+    fork = tmp_path / "fork"
+    (fork / "artifacts").mkdir(parents=True)
+    (fork / "artifacts" / "latest.json").write_text('{"vectors": "answers"}', encoding="utf-8")
+    (fork / "t.py").write_text("def f(logp):\n    return logp\n", encoding="utf-8")
+    git(fork, "init", "--quiet")
+    git(fork, "add", ".")
+    git(fork, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "--quiet", "-m", "t")
+    commit = git(fork, "rev-parse", "HEAD")
+    t = contract.Target(
+        repository=str(fork), commit=commit, entry="t:f", framework="torch", version="2.14.1"
+    )
+    at = cli.checkout("rtp conform", t, tmp_path)
+    assert at is not None
+    root, file = at  # a module at the clone's root: its folder is the root
+    absent = ["/etc", "/opt", "/var/lib", "/usr/local", "/sys", "/root", "/mnt", "/run"]
+    absent += [str(ROOT / "private"), str(ROOT / "artifacts"), str(fork)]
+    answers = [root / "artifacts", root / "artifacts" / "latest.json", root / ".git"]
+    places = ["/", *absent, *map(str, answers), str(file)]
+    (tmp_path / "script").mkdir()
+    script = tmp_path / "script" / "s.py"  # its folder bound, not the fork's
+    script.write_text(f"PLACES = {places!r}\n{LISTED}", encoding="utf-8")
+    if refused(script):
+        return
+    kept, links, _, _ = json.loads(cli.view(script, [file.parent], root))
+    here = Path(os.path.realpath(tempfile.gettempdir())) / "x"  # the child's folder
+    ways = [Path(p) for p in (*kept, *(a for a, _ in links))] + [here]
+
+    def shown(d: str) -> list[str] | str:
+        """what of a folder is on the way to what is bound back, or that it is not there"""
+        on = {p.relative_to(d).parts[0] for p in ways if p.is_relative_to(d) and p != Path(d)}
+        return sorted(on) if on else "ENOENT"
+
+    assert not [p for p in kept if p in ("/", "/etc", "/usr", "/var", "/opt", str(ROOT))]
+    code, out, log = cli.sandbox(script, "", timeout=20, keep=[file.parent], root=root)
+    assert code == 0, log
+    seen = json.loads(out)
+    assert seen["/"] == shown("/")
+    assert {p: seen[p] for p in absent} == {p: shown(p) for p in absent}
+    never = ["/etc", str(ROOT / "private"), str(ROOT / "artifacts"), str(fork)]
+    assert [seen[p] for p in never] == ["ENOENT"] * len(never)  # on no way to what is bound
+    assert all(p.exists() for p in answers)  # there outside
+    assert [seen[str(p)] for p in answers] == [[], "ENOENT", []]  # masked in the clone
+    assert seen[str(file)] == "def f(logp):\n    return logp\n"
+    try:
+        metadata.version("torch")
+    except metadata.PackageNotFoundError:
+        return  # no capture group: no real target to run
+    ref = "benchmark/targets/grpo/reference.py::grpo_loss"
+    made = cli.captured("rtp:grpo", ref, {}, "binary64", [])
+    ran = cli.ran("rtp:grpo", ref, {}, "binary64")
+    assert not isinstance(made, int)
+    assert not isinstance(ran, int)
+    assert made[1].rejection is None
+    (v,) = [  # the committed white verdict of the reference judged this capture and this run
+        v
+        for v in stored_verdicts(made[0]).values()
+        if (v.target.repository, v.mode) == ("benchmark/targets/grpo/reference.py", "white")
+    ]
+    want = ("consistent", hash.hash_of(made[1]), hash.hash_of(ran[1]))
+    assert (v.outcome, v.captureHash, v.runHash) == want
+
+
 TERMINAL = """
 import errno, fcntl, json, os, sys, termios
 seen, fds = {}, [0, 1, 2]
@@ -837,7 +919,7 @@ def test_the_sandboxed_target_has_no_controlling_terminal(tmp_path: Path) -> Non
             assert p.returncode == 0, p.stderr
             code, out, log = json.loads(p.stdout)
             assert code == 0, log
-            assert json.loads(out) == {"tty": "ENXIO", "pts": [], "sti": ["ENOTTY"] * 3}
+            assert json.loads(out) == {"tty": "ENOENT", "pts": "ENOENT", "sti": ["ENOTTY"] * 3}
             os.set_blocking(master, False)
             with pytest.raises(BlockingIOError):
                 os.read(master, 1024)  # nothing written, nothing typed and echoed
@@ -915,14 +997,26 @@ def test_sandbox_starts_the_child_under_unshare_on_every_platform(
         str(script),
         str(w),
     ]
-    masked, kept, links, hidden = json.loads(cmd[13])
-    assert masked == [*cli.MASKED, str(Path.home())]
-    assert {f"/{p}" for p in ("run", "tmp", "dev/shm", "mnt", "home")} <= set(masked)  # sockets
-    assert {os.path.realpath(p) for p in (sys.base_prefix, tmp_path)} <= set(kept)
+    kept, links, hidden, pivot = json.loads(cmd[13])
+    assert os.path.realpath(tmp_path) in kept
+    assert os.path.realpath(sysconfig.get_paths()["stdlib"]) in kept
     assert os.path.realpath(cli.ROOT) not in kept  # its fixtures, checks and history hold answers
-    assert links == cli.chain(Path(sys.executable).absolute())
+    assert os.path.realpath(sys.base_prefix) not in kept  # its standard library, not all of it
+    assert all(not Path(p).is_relative_to(Path(q)) for p in kept for q in kept if p != q)
+    to = cli.chain(Path(sys.executable).absolute())  # the interpreter's links, made again first
+    assert links[: len(to)] == to
     held = ["private", "artifacts", "schema", "lean", ".git"]
     assert hidden == [str(cli.ROOT / p) for p in held]
+    assert pivot == {"x86_64": 155, "aarch64": 41}.get(platform.machine(), -1)
+    sandboxed = json.loads(cli.view(tmp_path / "s.py", [tmp_path / "pkg"], tmp_path))
+    assert sandboxed[2] == hidden + [str(tmp_path / p) for p in held]  # a clone's, masked too
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "libpython.so").touch()
+    for shared in (1, 0):  # the interpreter's shared library, where it has one
+        made = {"Py_ENABLE_SHARED": shared, "LIBDIR": str(tmp_path / "lib")}
+        monkeypatch.setattr(sysconfig, "get_config_var", {**made, "INSTSONAME": "libpython.so"}.get)
+        kept = json.loads(cli.view(tmp_path / "s" / "s.py", []))[0]
+        assert (os.path.realpath(tmp_path / "lib" / "libpython.so") in kept) == bool(shared)
     assert kw["env"] == {"HOME": kw["cwd"], "TMPDIR": kw["cwd"]}
     assert kw["stderr"] is subprocess.STDOUT  # one log, never the result
     assert not Path(str(kw["cwd"])).exists()  # the folder goes with the child
@@ -999,12 +1093,14 @@ Answer = tuple[int | None, str, str]
 def sandbox(seen: list[dict[str, Any]], answer: Answer | None = None) -> Callable[..., Answer]:
     """the sandbox of a capture: what the child was given, and the child's answer"""
 
-    def run(script: Path, request: str, keep: list[Path]) -> Answer:
+    def run(script: Path, request: str, keep: list[Path], root: Path) -> Answer:
         req = json.loads(request)
+        assert root == Path(req["root"])  # its folders masked where a folder bound back holds them
         if script == Path(runner.__file__):  # the run beside a white capture, one value a case
             outs = [{"shape": [], "data": ["1/2"]} for _ in req["cases"]]
             return 0, json.dumps({"outputs": outs}), ""
         assert keep == [Path(req["adapter"]).parent, Path(req["file"]).parent]  # never the root
+        assert not Path(req["file"]).is_relative_to(Path(req["adapter"]).parent)  # nor the clone
         req["script"], req["adapter text"] = script, Path(req["adapter"]).read_text()
         req["target text"] = Path(req["file"]).read_text(encoding="utf-8")
         seen.append(req)
@@ -1444,9 +1540,9 @@ def runner_sandbox(
 ) -> Callable[..., Answer]:
     """the sandbox of a run: what the child was given, and one value per case"""
 
-    def run(script: Path, request: str, keep: list[Path]) -> Answer:
+    def run(script: Path, request: str, keep: list[Path], root: Path) -> Answer:
         req = json.loads(request)
-        seen.append({**req, "script": script, "keep": keep})
+        seen.append({**req, "script": script, "keep": keep, "masked root": root})
         outs = [{"shape": [], "data": ["1/2"]} for _ in req["cases"]]
         return answer or (0, json.dumps({"outputs": outs}), "")
 
@@ -1478,7 +1574,8 @@ def test_conform_black_writes_the_run_record_and_a_black_verdict(
         str(tmp_path),
         "f",
     )
-    assert req["keep"][1:] == [tmp_path]  # its own folder, never the repository's root
+    assert req["keep"] == [tmp_path]  # its own folder, never the repository's root
+    assert req["masked root"] == tmp_path
     two = {"logp": {"shape": [2], "data": ["1/2", "1/2"]}}
     assert req["cases"] == [{"logp": {"shape": [1], "data": ["1/2"]}}, two]
     (v,) = stored_verdicts(folder).values()
@@ -1542,10 +1639,10 @@ def test_a_white_conform_writes_nothing_when_the_run_beside_its_capture_fails(
     folder = stored(tmp_path, monkeypatch)
     capture = sandbox([])
 
-    def run(script: Path, request: str, keep: list[Path]) -> Answer:
+    def run(script: Path, request: str, keep: list[Path], root: Path) -> Answer:
         if script == Path(runner.__file__):
             raise OSError("the sandbox cannot contain the child: unshare failed")
-        return capture(script, request, keep)
+        return capture(script, request, keep, root)
 
     monkeypatch.setattr(cli, "sandbox", run)
     assert cli.conform("rtp:grpo", "t.py::f", {}, "binary64", [], False) == 1

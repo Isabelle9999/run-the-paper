@@ -3,9 +3,11 @@
 import contextlib
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import threading
 from fractions import Fraction
@@ -260,55 +262,47 @@ UNSHARE = [
     "--kill-child",
     "--mount-proc",  # the new pid namespace's proc alone
 ]
-MASKED = tuple(  # empty in the jail
-    f"/{p}"
-    for p in (
-        "run",
-        "var/run",
-        "tmp",
-        "var/tmp",
-        "dev/shm",
-        "dev/pts",
-        "mnt",
-        "media",
-        "home",
-        "root",
-    )
-)
+SYSTEM = ("/usr/lib", "/lib", "/lib64", "/dev/null", "/dev/urandom", "/proc")  # loader, libraries
+HIDDEN = ("private", "artifacts", "schema", "lean", ".git")  # of a repository, masked
+PIVOT = {"x86_64": 155, "aarch64": 41}  # pivot_root, which libc does not wrap
 JAIL = """\
 import ctypes, json, os, runpy, sys
-c = ctypes.CDLL(None, use_errno=True)
-c.syscall.argtypes = [ctypes.c_long] * 2 + [ctypes.c_char_p, ctypes.c_long] * 2
+c, n = ctypes.CDLL(None, use_errno=True), ctypes.c_long
 c.mount.argtypes = [ctypes.c_char_p] * 3 + [ctypes.c_ulong, ctypes.c_char_p]
 here, ro = os.getcwd(), (1).to_bytes(8, sys.byteorder) + bytes(24)  # mount_attr, rdonly set
-masked, kept, links, hidden = json.loads(sys.argv.pop(1))
+kept, links, hidden, pivot = json.loads(sys.argv.pop(1))
 
 
-def mount(src, at, kind, flags, data):
-    if c.mount(src, at.encode(), kind, flags, data):
+def done(r, at):
+    if r:
         raise OSError(ctypes.get_errno(), f"{os.strerror(ctypes.get_errno())}: {at}")
 
 
-def mask(ps):
-    for p in ps:
-        if os.path.isdir(p):
-            mount(b"tmpfs", p, b"tmpfs", 6, b"mode=755")  # nosuid, nodev
+def mount(src, at, kind, flags, data):
+    done(c.mount(src, at.encode(), kind, flags, data), at)
 
 
-fds = [os.open(p, os.O_PATH) for p in kept]  # held before the masks hide them
-mask(masked)
-for fd, p in zip(fds, kept):
-    os.makedirs(p, exist_ok=True)
-    mount(f"/proc/self/fd/{fd}".encode(), p, None, 4096 | 16384, None)  # bind, recursive
+fds = [(os.open(p, os.O_PATH), os.path.isdir(p)) for p in kept]  # held before the root goes
+mount(b"tmpfs", here, b"tmpfs", 6, b"mode=755")  # the new root, empty; nosuid, nodev
+for (fd, folder), p in zip(fds, kept):
+    os.makedirs(here + p if folder else os.path.dirname(here + p), exist_ok=True)
+    if not folder:
+        open(here + p, "x").close()
+    mount(f"/proc/self/fd/{fd}".encode(), here + p, None, 4096 | 16384, None)  # bind, recursive
     os.close(fd)
-for at, to in links:  # the interpreter's links the masks hid
+for p in hidden:
+    if os.path.isdir(here + p):
+        mount(b"tmpfs", here + p, b"tmpfs", 6, b"mode=755")
+os.makedirs(here + here)
+os.chdir(here)
+done(c.syscall(n(pivot), b".", b"."), "pivot_root")  # the old root stacked on the new
+done(c.umount2(b".", 2), "the old root")  # detached
+os.chdir("/")
+for at, to in links:  # the links on the way to what is bound back
     if not os.path.lexists(at):
         os.makedirs(os.path.dirname(at), exist_ok=True)
         os.symlink(to, at)
-mask(hidden)
-os.makedirs(here, exist_ok=True)
-if c.syscall(442, -100, b"/", 0x8000, ro, 32):  # mount_setattr, recursive
-    raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()))
+done(c.syscall(n(442), n(-100), b"/", n(0x8000), ro, n(32)), "/")  # mount_setattr, recursive
 mount(b"tmpfs", here, b"tmpfs", 6, b"mode=700")
 os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNS)  # a new owner, the mounts locked
 os.chdir(here)
@@ -328,21 +322,30 @@ def chain(p: Path) -> list[list[str]]:
     return out
 
 
-def view(script: Path, keep: list[Path]) -> str:
-    """What the jail mounts: the folders it masks with an empty file system; the ones it binds
-    back, the interpreter, the script's folder and `keep`, never the repository itself; the links
-    to the interpreter it makes again; and the folders of the repository it masks where one of
-    those holds them, `private/` and every one that holds a copy of the expected outputs."""
-    ps = {Path(os.path.realpath(p)) for p in (sys.prefix, sys.base_prefix, script.parent)}
-    ps |= {Path(os.path.realpath(p)) for p in keep}
-    kept = sorted(str(p) for p in ps if not any(q != p and p.is_relative_to(q) for q in ps))
-    links = chain(Path(sys.executable).absolute())
-    hidden = [str(ROOT / p) for p in ("private", "artifacts", "schema", "lean", ".git")]
-    return json.dumps([[*MASKED, str(Path.home())], kept, links, hidden])
+def view(script: Path, keep: list[Path], root: Path = ROOT) -> str:
+    """What the jail shows on its empty root: the paths it binds back, the interpreter's file, its
+    standard library and shared library, the site-packages it imports from, `SYSTEM`, the
+    script's folder and `keep`, never a repository itself; the links on the way to them it makes
+    again; the folders of `HIDDEN` it masks, of this repository and of the target's, where a
+    folder bound back holds them; and this machine's number of `pivot_root`."""
+    paths = sysconfig.get_paths()
+    ps = [Path(sys.executable), *(Path(paths[k]) for k in ("stdlib", "purelib", "platlib"))]
+    if sysconfig.get_config_var("Py_ENABLE_SHARED"):
+        ps.append(Path(sysconfig.get_config_var("LIBDIR"), sysconfig.get_config_var("INSTSONAME")))
+    ps = [p.absolute() for p in (*ps, *map(Path, SYSTEM), script.parent, *keep) if p.exists()]
+    real = {Path(os.path.realpath(p)) for p in ps}
+    kept = sorted(str(p) for p in real if not any(q != p and p.is_relative_to(q) for q in real))
+    links = list(dict.fromkeys(tuple(x) for p in ps for x in chain(p)))
+    hidden = list(dict.fromkeys(str(r / p) for r in (ROOT, root) for p in HIDDEN))
+    return json.dumps([kept, links, hidden, PIVOT.get(platform.machine(), -1)])
 
 
 def sandbox(
-    script: Path, request: str, timeout: float = TIMEOUT, keep: list[Path] | None = None
+    script: Path,
+    request: str,
+    timeout: float = TIMEOUT,
+    keep: list[Path] | None = None,
+    root: Path = ROOT,
 ) -> tuple[int | None, str, str]:
     """Run a child script contained: its exit code, its result and its log.
 
@@ -350,13 +353,14 @@ def sandbox(
     descriptor, whose number is its argument: the result is what it writes there, and standard
     output and standard error are its log, never read as a result. `unshare` starts it in a
     session of its own, with no controlling terminal, and in new user, mount, network and process
-    namespaces with a proc of its own; there, before the script runs, an empty file system is
-    mounted on every folder of `MASKED` and on the user's home, so no socket of the host, such as
-    a session bus, no terminal of the user and no file of the user is reached; the interpreter,
-    the script's folder and the folders of `keep` are bound back, not the repository, whose
-    suites, fixtures, checks and history hold the expected outputs, and where a folder bound back
-    holds the repository's `private/`, `artifacts/`, `schema/`, `lean/` or `.git/` they are
-    masked in turn; every mount is made read-only, a fresh empty file
+    namespaces with a proc of its own; there, before the script runs, its root is an empty file
+    system onto which only what `view` names is bound back, read-only: the interpreter, the
+    libraries it loads, two devices, its proc, the script's folder and the folders of `keep`, so
+    no socket of the host, such as a session bus, no terminal and no file of the user or of the
+    system is reached, nor a repository, whose suites, fixtures, checks and history hold the
+    expected outputs; where a folder bound back holds the `HIDDEN` folders of this repository or
+    of `root`, the target's, they are masked in turn; the old root is detached, every mount is
+    made read-only, a fresh empty file
     system is mounted on its folder, the one writable path, its home and its temporary folder,
     and a user namespace nested in the first locks the mounts read-only. It and every process it
     starts have no network but a loopback that is down, and all of them die with `unshare`, which
@@ -367,7 +371,7 @@ def sandbox(
     jail = shutil.which("unshare") if sys.platform == "linux" else None
     if jail is None:
         raise OSError(f"the sandbox needs Linux namespaces and unshare, which {sys.platform} lacks")
-    cmd = [jail, *UNSHARE, sys.executable, "-I", "-c", JAIL, view(script, keep or [])]
+    cmd = [jail, *UNSHARE, sys.executable, "-I", "-c", JAIL, view(script, keep or [], root)]
     r, w = os.pipe()
     got: list[bytes] = []
     with os.fdopen(r, "rb") as res, tempfile.TemporaryDirectory() as tmp:
@@ -507,7 +511,9 @@ def captured(
         if code != 0:
             print(f"rtp capture: rtp_conform adapter failed\n{err}")
             return 1
-        (Path(tmp) / "adapter.py").write_text(out, encoding="utf-8")
+        adapter = Path(tmp) / "adapter" / "adapter.py"  # a folder of its own, not the clone's
+        adapter.parent.mkdir()
+        adapter.write_text(out, encoding="utf-8")
         request = {
             "file": str(file),
             "function": t.entry.rpartition(":")[2],
@@ -517,11 +523,13 @@ def captured(
             "graphs": list(shapes.values()),
             "later": list(later.values()),
             "lower": lowered,
-            "adapter": str(Path(tmp) / "adapter.py"),
+            "adapter": str(adapter),
         }
         try:
-            keep = [Path(tmp), file.parent]  # the adapter and a clone, the target's folder
-            done, out, err = sandbox(Path(child.__file__), json.dumps(request), keep=keep)
+            keep = [adapter.parent, file.parent]  # the target's folder, never its root
+            done, out, err = sandbox(
+                Path(child.__file__), json.dumps(request), keep=keep, root=root
+            )
         except OSError as x:
             print(f"rtp capture: {x}")
             return 1
@@ -590,8 +598,10 @@ def ran(id: str, text: str, ports: dict[str, str], fmt: str) -> tuple[Path, reco
             ],
         }
         try:
-            keep = [Path(tmp), at[1].parent]  # a clone, the target's folder
-            done, out, err = sandbox(Path(runner.__file__), json.dumps(request), keep=keep)
+            keep = [at[1].parent]  # the target's folder, never its root
+            done, out, err = sandbox(
+                Path(runner.__file__), json.dumps(request), keep=keep, root=at[0]
+            )
         except OSError as x:
             print(f"rtp conform: {x}")
             return 1

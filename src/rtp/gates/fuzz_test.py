@@ -282,9 +282,10 @@ def verdict(
             "clause": draw(st.sampled_from([c["id"] for c in cs])),
             "code": f"{n['aten']} at {n['source']}",
         }
-    tolerance = {"source": "proved_bound", "id": conformance.PROVED}
+    tolerance: dict[str, Any] = {"source": "proved_bound", "id": conformance.PROVED}
     if outcome == "consistent":
-        tolerance = {"source": "enclosure", "id": of_suite[0]}
+        tolerance = {"source": "enclosure", "id": of_suite[0], "theorem": conformance.WITHIN}
+        tolerance["width"] = conformance.width(of_suite[1])
     assigned, suites = None, []
     if outcome == "variant":  # every variant pinned, one of them off its default
         first = vs[0]
@@ -293,7 +294,8 @@ def verdict(
         suites = [suite(draw, of_spec, assigned, spec["signature"], full)]
         own = hash.sha256(hash.canonical(suites[0]))
         assume(own != of_suite[0])  # the default suite is no variant's enclosure
-        tolerance = {"source": "enclosure", "id": own}
+        tolerance = {"source": "enclosure", "id": own, "theorem": conformance.WITHIN}
+        tolerance["width"] = conformance.width(suites[0])
     why = {"tolerance": None, "reason": draw(WORDS)} if outcome == "unsupported" else {}
     doc = {
         **base,

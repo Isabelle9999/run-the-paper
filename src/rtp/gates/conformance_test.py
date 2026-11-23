@@ -2,6 +2,7 @@ import json
 import shutil
 from collections import Counter
 from collections.abc import Callable
+from fractions import Fraction
 from itertools import product
 from pathlib import Path
 from typing import Any, get_args
@@ -109,9 +110,14 @@ def bound(folder: Path) -> str:
     return lean
 
 
-def consistent(d: dict[str, Any], _f: Path) -> None:
-    d.update(outcome="consistent", localization=None)
-    d.update(tolerance={"source": "enclosure", "id": d["vectorsHash"]})
+def fits(f: Path, h: str) -> dict[str, Any]:
+    """the enclosure of a suite of the folder as rtp_conform names it, with its theorem and width"""
+    w = conformance.width(doc_of(f / f"vectors.{h}.json"))
+    return {"source": "enclosure", "id": h, "theorem": conformance.WITHIN, "width": w}
+
+
+def consistent(d: dict[str, Any], f: Path) -> None:
+    d.update(outcome="consistent", localization=None, tolerance=fits(f, d["vectorsHash"]))
 
 
 def numerical(d: dict[str, Any], f: Path) -> None:
@@ -189,15 +195,20 @@ def proved_bound(d: dict[str, Any], f: Path) -> None:
 
 
 def enclosure(d: dict[str, Any], f: Path) -> None:
-    d.update(tolerance={"source": "enclosure", "id": suite(f, True)})
+    d.update(tolerance=fits(f, suite(f, True)))
 
 
 def other_suite(d: dict[str, Any], f: Path) -> None:
-    d.update(tolerance={"source": "enclosure", "id": suite(f, False)})
+    d.update(tolerance=fits(f, suite(f, False)))
 
 
 def graph_bound(d: dict[str, Any], _f: Path) -> None:
     d.update(tolerance={"source": "proved_bound", "id": conformance.PROVED})
+
+
+def evaluated(d: dict[str, Any], _f: Path) -> None:
+    """the bound of the graph's evaluation, which shows no separation"""
+    d.update(tolerance={"source": "proved_bound", "id": "RunThePaper.Conform.Ieee.eval_contains"})
 
 
 def junk(_d: dict[str, Any], f: Path) -> None:
@@ -375,6 +386,28 @@ TAMPERS: list[tuple[str, str, str, str, Change]] = [
         other_suite,
     ),
     ("conformance/tolerance", "consistent", "black", "naming the graph's bound", graph_bound),
+    (
+        "conformance/tolerance",
+        "consistent",
+        "white",
+        "resting on another theorem",
+        lambda d, _f: d["tolerance"].update(theorem=conformance.PROVED),
+    ),
+    (
+        "conformance/tolerance",
+        "variant",
+        "black",
+        "with no width",
+        lambda d, _f: d["tolerance"].pop("width"),
+    ),
+    (
+        "conformance/tolerance",
+        "consistent",
+        "black",
+        "with a width that is not the suite s",
+        lambda d, _f: d["tolerance"].update(width="1"),
+    ),
+    ("conformance/tolerance", "structural", "white", "naming the evaluation s bound", evaluated),
 ]
 
 
@@ -574,7 +607,7 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
             lambda d, _f: d.update(
                 tolerance={"source": "proved_bound", "id": "Ieee.eval_contains"}
             ),
-            "the bound Ieee.eval_contains is not RunThePaper.Conform.Ieee.eval_contains",
+            "the bound Ieee.eval_contains is not RunThePaper.Conform.apart_sound",
         ),
         (
             "white",
@@ -594,7 +627,31 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
             "white",
             "structural",
             lambda d, _f: d.update(tolerance={"source": "proved_bound", "id": "rtp:grpo:p1"}),
-            "the bound rtp:grpo:p1 is not RunThePaper.Conform.Ieee.eval_contains",
+            "the bound rtp:grpo:p1 is not RunThePaper.Conform.apart_sound",
+        ),
+        (
+            "white",
+            "structural",
+            evaluated,
+            "Ieee.eval_contains is not RunThePaper.Conform.apart_sound",
+        ),
+        (
+            "white",
+            "variant",
+            lambda d, _f: d["tolerance"].update(theorem="RunThePaper.Conform.Ieee.eval_contains"),
+            "rests on RunThePaper.Conform.Ieee.eval_contains, not RunThePaper.Conform.within_sound",
+        ),
+        (
+            "black",
+            "variant",
+            lambda d, _f: d["tolerance"].pop("width"),
+            "the width None is not the widest enclosure of a committed suite",
+        ),
+        (
+            "white",
+            "consistent",
+            lambda d, _f: d["tolerance"].update(width="0"),
+            "the width 0 is not the widest enclosure of a committed suite",
         ),
         (
             "white",
@@ -669,7 +726,11 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
         "a bound proved elsewhere",
         "a white numerical verdict, whatever bound it names",
         "a black numerical verdict naming the graph's bound",
-        "a structural bound that is not the graph's",
+        "a structural bound that is not the separation's",
+        "a structural bound that is the graph evaluation's",
+        "an enclosure resting on another theorem",
+        "an enclosure with no width",
+        "an enclosure narrower than its suite",
         "a variant enclosure no committed suite has",
         "two outcomes of one run",
         "a variant of one capture at its assignment, under another capture hash",
@@ -686,6 +747,15 @@ def test_a_rule_the_tamper_table_does_not_reach_raises_its_finding(
     tmp_path: Path, mode: str, outcome: str, change: Change, message: str
 ) -> None:
     assert any(message in m for m in said(tmp_path, mode, outcome, change))
+
+
+def test_a_suite_whose_bounds_do_not_pair_as_rationals_has_no_width() -> None:
+    """so an enclosure naming it is refused, whatever width it names"""
+    out = {"shape": [2], "lo": ["0", "1"], "hi": ["1/2", "1"]}
+    assert conformance.width({"cases": [{"outputs": {"out": out}}, {"outputs": {}}]}) == "1/2"
+    assert conformance.width({"cases": []}) == "0"
+    for bad in ({**out, "hi": ["1/2"]}, {**out, "hi": ["0.5", "1"]}, {**out, "lo": [None, "1"]}):
+        assert conformance.width({"cases": [{"outputs": {"out": bad}}]}) is None
 
 
 def test_a_record_that_does_not_name_its_content_or_the_verdict_s_inputs_is_evidence(
@@ -751,7 +821,13 @@ def test_the_reference_is_consistent_within_the_suite_s_enclosure() -> None:
     """Its graph fits the suite's enclosures over the reals and in every binary64 execution."""
     ((v, _),) = runs("reference.py", "grpo_loss")
     assert (v.mode, v.outcome) == ("white", "consistent")
-    assert v.tolerance == contract.Tolerance(source="enclosure", id=v.vectorsHash or "")
+    assert v.vectorsHash is not None
+    w = conformance.width(doc_of(GRPO / f"vectors.{v.vectorsHash}.json"))
+    assert w is not None
+    assert Fraction(w) > 0  # the suite's widest enclosure, which it doubles
+    assert v.tolerance == contract.Tolerance(
+        source="enclosure", id=v.vectorsHash, theorem=conformance.WITHIN, width=w
+    )
 
 
 def test_the_black_runs_are_committed_and_judged_by_the_suite_s_enclosure() -> None:

@@ -20,7 +20,7 @@ open Lean Meta
 namespace RunThePaper.Artifact
 
 /-- the contract version of the artifacts written here, the contract's `SCHEMA_VERSION` -/
-def schemaVersion : String := "1.3.0"
+def schemaVersion : String := "1.4.0"
 
 /-- a spec's entry in `specs.json`: what the exporter reads from it -/
 structure SpecEntry where

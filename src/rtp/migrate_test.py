@@ -90,6 +90,35 @@ def test_a_white_verdict_of_an_earlier_minor_loads_as_written() -> None:
         migrate.load(json.dumps(dict(doc, schemaVersion=contract.SCHEMA_VERSION)), contract.Verdict)
 
 
+def test_a_tolerance_of_an_earlier_minor_loads_as_written() -> None:
+    """a 1.3.0 enclosure names no theorem and no width; from 1.4.0 both are named"""
+    doc = {
+        "schemaVersion": "1.3.0",
+        "specHash": "a" * 64,
+        "vectorsHash": "b" * 64,
+        "target": {
+            "repository": "r",
+            "commit": "c",
+            "entry": "e",
+            "framework": "f",
+            "version": "v",
+        },
+        "mode": "black",
+        "outcome": "consistent",
+        "assignment": None,
+        "localization": None,
+        "tolerance": {"source": "enclosure", "id": "b" * 64},
+        "inputsHash": "c" * 64,
+        "captureHash": None,
+    }
+    v = migrate.load(json.dumps(doc), contract.Verdict)
+    assert v.tolerance is not None
+    assert (v.schemaVersion, v.tolerance.theorem, v.tolerance.width) == ("1.3.0", None, None)
+    assert v.model_dump(mode="json") == doc
+    with pytest.raises(ValueError, match="names the theorem it rests on"):
+        migrate.load(json.dumps(dict(doc, schemaVersion=contract.SCHEMA_VERSION)), contract.Verdict)
+
+
 def test_repeated_keys_are_refused_at_every_depth() -> None:
     text = json.dumps(minimal())
     top = text.replace('"title":', '"title": "x", "title":', 1)

@@ -131,7 +131,12 @@ def verdict(**over: object) -> dict[str, object]:
         "outcome": "consistent",
         "assignment": None,
         "localization": None,
-        "tolerance": {"source": "enclosure", "id": "w"},
+        "tolerance": {
+            "source": "enclosure",
+            "id": "w",
+            "theorem": "RunThePaper.Conform.within_sound",
+            "width": "0",
+        },
         "inputsHash": H,
         "captureHash": H,
         "runHash": H,

@@ -267,7 +267,7 @@ def test_every_artifact_refuses_a_lone_surrogate() -> None:
     docs = {
         "spec": {**spec().model_dump(mode="json"), "title": lone},
         "vectors": {**vectors(), "generator": {"grid": lone, "singular": [], "seed": 1}},
-        "verdict": verdict(tolerance={"source": "enclosure", "id": lone}),
+        "verdict": verdict(tolerance={**TOL, "id": lone}),
         "card": {**CARD, "summary": "a" + lone},
     }
     for name, doc in docs.items():
@@ -280,6 +280,14 @@ def test_extra_fields_are_rejected() -> None:
     bad["mood"] = "fine"
     with pytest.raises(ValidationError):
         contract.Spec.model_validate(bad)
+
+
+TOL = {  # an enclosure as rtp_conform names it, from 1.4.0
+    "source": "enclosure",
+    "id": "w",
+    "theorem": "RunThePaper.Conform.within_sound",
+    "width": "1/4294967296",
+}
 
 
 def verdict(**over: object) -> dict[str, object]:
@@ -298,7 +306,7 @@ def verdict(**over: object) -> dict[str, object]:
         "outcome": "consistent",
         "assignment": None,
         "localization": None,
-        "tolerance": {"source": "enclosure", "id": "w"},
+        "tolerance": dict(TOL),
         "inputsHash": H,
         "captureHash": H,
         "runHash": H,
@@ -344,6 +352,32 @@ def test_a_white_verdict_names_its_run_from_1_3_0_and_a_black_one_none() -> None
         contract.Verdict.model_validate(verdict(mode="black", captureHash=None))
     with pytest.raises(ValidationError, match="runHash"):
         contract.Verdict.model_validate(verdict(runHash="a run"))
+
+
+def test_an_enclosure_names_its_theorem_and_width_from_1_4_0_and_a_proved_bound_neither() -> None:
+    v = contract.Verdict.model_validate(verdict())
+    assert v.model_dump(mode="json")["tolerance"] == TOL
+    exported("verdict").validate(v.model_dump(mode="json"))
+    bare = {"source": "enclosure", "id": "w"}
+    with pytest.raises(ValidationError, match="names the theorem it rests on"):
+        contract.Verdict.model_validate(verdict(tolerance=bare))
+    old = contract.Verdict.model_validate(verdict(schemaVersion="1.3.0", tolerance=bare))
+    assert old.model_dump(mode="json")["tolerance"] == bare  # it hashes as it was written
+    for version in ("1.3.0", contract.SCHEMA_VERSION):
+        for t in ({**bare, "theorem": TOL["theorem"]}, {**bare, "width": TOL["width"]}):
+            with pytest.raises(ValidationError, match="its theorem and its width together"):
+                contract.Verdict.model_validate(verdict(schemaVersion=version, tolerance=t))
+    proved = {"source": "proved_bound", "id": "RunThePaper.Conform.apart_sound"}
+    assert contract.Verdict.model_validate(verdict(tolerance=proved)).tolerance == (
+        contract.Tolerance.model_validate(proved)
+    )
+    for version in ("1.3.0", contract.SCHEMA_VERSION):
+        for t in ({**proved, "theorem": TOL["theorem"]}, {**proved, "width": "0"}):
+            with pytest.raises(ValidationError, match="a proved bound is the theorem its id names"):
+                contract.Verdict.model_validate(verdict(schemaVersion=version, tolerance=t))
+    for bad in ({**TOL, "width": "2/4"}, {**TOL, "width": "0.5"}, {**TOL, "theorem": "a b"}):
+        with pytest.raises(ValidationError):
+            contract.Verdict.model_validate(verdict(tolerance=bad))
 
 
 def test_a_structural_verdict_may_place_no_clause() -> None:

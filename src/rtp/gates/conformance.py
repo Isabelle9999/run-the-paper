@@ -11,9 +11,10 @@ fields: a judged outcome names its suite and was not judged on a record that hol
 output, nor on a run whose target raised on a case its suite judges, a black one is never
 `structural`, an unsupported one names its reason and no tolerance, a variant verdict pins every
 declared variant at an assignment other than the default, a localization is a node of every graph
-of the capture with that node's code, `consistent` is the suite's enclosure, a `structural` the
-one bound the checker proves for its graph evaluation, a variant's enclosure is a committed suite
-of its own assignment, no verdict is `numerical`, for no theorem bounds the IEEE comparison and
+of the capture with that node's code, `consistent` is the suite's enclosure, every enclosure
+under `within_sound` at the width of the suite it names, a `structural` the separation
+`apart_sound` proves, a variant's enclosure is a committed suite of its own assignment, no verdict
+is `numerical`, for no theorem bounds the IEEE comparison and
 `rtp_conform` prints none, and no two verdicts of one record contradict each other. Whether the
 code computes what the verdict says is the checker's answer, which this gate never recomputes: it
 runs no Lean.
@@ -23,10 +24,11 @@ import contextlib
 import hashlib
 import json
 import re
+from fractions import Fraction
 from pathlib import Path
 
 from rtp import migrate
-from rtp.gates import binding, bundle, structure
+from rtp.gates import binding, bundle, structure, vectors
 from rtp.gates.bundle import Finding
 
 HINTS = {
@@ -35,7 +37,8 @@ HINTS = {
     " black one is never structural",
     "conformance/assignment": "a variant verdict pins every variant, and not at the default",
     "conformance/localization": "localize at a node of the capture's graphs, with its code",
-    "conformance/tolerance": "consistent and variant are a suite's enclosure, none is numerical",
+    "conformance/tolerance": "consistent and variant are a suite's enclosure under within_sound"
+    " at its width, structural is apart_sound, none is numerical",
     "conformance/contradiction": "a record has one verdict, or one variant verdict per assignment",
 }
 
@@ -48,7 +51,8 @@ BOUND = {  # the tolerance source of an outcome in a mode
     ("white", "variant"): "enclosure",
     ("black", "variant"): "enclosure",
 }
-PROVED = "RunThePaper.Conform.Ieee.eval_contains"  # the bound of a white structural verdict
+PROVED = "RunThePaper.Conform.apart_sound"  # the bound of a white structural verdict
+WITHIN = "RunThePaper.Conform.within_sound"  # the theorem an enclosure's comparison rests on
 HELD = re.compile(r"(capture|run)\.[0-9a-f]{64}\.json")  # what rtp conform writes to captures/
 
 
@@ -205,13 +209,32 @@ def localization(doc: object, rec: object, path: str) -> list[Finding]:
     return []
 
 
+def width(suite: object) -> str | None:
+    """the widest enclosure a suite writes, zero when it writes none, as `rtp_conform` records it;
+    none when a bound is no rational the contract takes or the bounds do not pair"""
+    w = Fraction(0)
+    for c in bundle.lst(suite, "cases"):
+        for e in bundle.obj(c, "outputs").values():
+            lo, hi = bundle.lst(e, "lo"), bundle.lst(e, "hi")
+            if len(lo) != len(hi):
+                return None
+            for x, y in zip(lo, hi, strict=True):
+                a, b = vectors.rat(x), vectors.rat(y)
+                if a is None or b is None:
+                    return None
+                w = max(w, b - a)
+    return str(w)
+
+
 def tolerance(doc: object, suites: dict[str | None, object], path: str) -> list[Finding]:
     """The tolerance an outcome is judged with: its source, and the suite or the bound it names.
 
-    A variant's enclosure is a suite committed beside the verdict, of the verdict's assignment and
-    not the default suite: `rtp conform` writes the suite of every assignment it reports. A
-    numerical verdict has no tolerance the producer writes, whatever it names or none: no theorem
-    bounds the IEEE comparison, so `rtp_conform` prints no numerical verdict.
+    An enclosure names `within_sound`, the output within twice the suite's width of the spec's
+    value, and that width, the widest enclosure of the committed suite its id names. A variant's
+    enclosure is a suite committed beside the verdict, of the verdict's assignment and not the
+    default suite: `rtp conform` writes the suite of every assignment it reports. A numerical
+    verdict has no tolerance the producer writes, whatever it names or none: no theorem bounds the
+    IEEE comparison, so `rtp_conform` prints no numerical verdict.
     """
     tol = bundle.obj(doc, "tolerance")
     o, src, i = bundle.txt(doc, "outcome"), bundle.txt(tol, "source"), bundle.txt(tol, "id")
@@ -232,6 +255,13 @@ def tolerance(doc: object, suites: dict[str | None, object], path: str) -> list[
     own = i in suites and bundle.obj(suites[i], "assignment") == bundle.obj(doc, "assignment")
     if src == "enclosure" and o == "variant" and (i == vh or not own):
         says = f"the enclosure {i} is no suite of the verdict's assignment"
+        out.append(Finding("conformance/tolerance", path, says))
+    if src == "enclosure" and get(tol, "theorem") != WITHIN:
+        says = f"the enclosure rests on {get(tol, 'theorem')}, not {WITHIN}"
+        out.append(Finding("conformance/tolerance", path, says))
+    w = width(suites[i]) if i in suites else None
+    if src == "enclosure" and (w is None or get(tol, "width") != w):
+        says = f"the width {get(tol, 'width')} is not the widest enclosure of a committed suite {i}"
         out.append(Finding("conformance/tolerance", path, says))
     if src == "proved_bound" and i != PROVED:
         says = f"the bound {i} is not {PROVED}"

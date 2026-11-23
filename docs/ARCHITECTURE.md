@@ -134,17 +134,20 @@ fed in.
   tolerance; `consistent` when on every judged case
   the output's enclosure at both carriers, over the reals and in every
   execution of the format, meets the suite's enclosure and is no wider, the
-  tolerance that suite; `unsupported`, no proved bound for the IEEE execution
+  tolerance that suite under `within_sound` (the output within twice the
+  suite's width of the spec's value), with the width it used, the suite's
+  widest enclosure; `unsupported`, no proved bound for the IEEE execution
   at the format, when it meets only the spec evaluated at the same IEEE
   carrier, since no theorem bounds that comparison (`Ieee.eval_contains`
   bounds the graph's evaluation, not its distance from the spec), so
   `numerical` is not emitted; `variant`, once per other assignment of the
   variants whose suite encloses it as `consistent` requires, with that
-  assignment and that suite; `unsupported`, no proved bound, naming the
+  assignment and that suite under `within_sound` at that suite's width;
+  `unsupported`, no proved bound, naming the
   assignment, when no other suite encloses it and it meets the spec at the
   IEEE carrier at another assignment; `structural` when on some judged case an enclosure
   of the output at either carrier is disjoint from the suite's, the tolerance
-  `Ieee.eval_contains`, for a graph only: a run, with no graph to tell a
+  `apart_sound` (disjoint enclosures hold different values), for a graph only: a run, with no graph to tell a
   numerical difference from a structural one, is `unsupported` there; and
   otherwise `unsupported`, the graph's enclosure too wide to judge at its
   output. An enclosure with no bounds, an overflow, is never disjoint.
@@ -207,8 +210,9 @@ and was not judged on a record that rejects, a black one is never
 reason and no tolerance; a variant pins every variant at an assignment other
 than the default; a localization is a node of every graph of the capture,
 with that node's code; `consistent` is the suite's enclosure, `structural`
-the bound proved in `RunThePaper.Conform`, a `variant` the enclosure of the
-committed suite of its own assignment, and `numerical` is refused: no
+`apart_sound`, a `variant` the enclosure of the committed suite of its own
+assignment, every enclosure under `within_sound` with the width recomputed
+from the suite it names, and `numerical` is refused: no
 theorem bounds the IEEE comparison, and `rtp_conform` prints none. `corpus` is the
 seventh and reads the whole corpus at once: one report per coverage value no
 spec carries yet.

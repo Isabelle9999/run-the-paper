@@ -21,7 +21,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 from rtp import hash
 
-SCHEMA_VERSION = "1.3.0"
+SCHEMA_VERSION = "1.4.0"
 
 
 def lowest_terms(s: str) -> str:
@@ -48,6 +48,7 @@ ClauseId = Annotated[str, Field(pattern=f"^{CLAUSE}$")]
 PropId = Annotated[str, Field(pattern=f"^{PROP}$")]
 VariantId = Annotated[str, Field(pattern=f"^{VARIANT}$")]
 Name = Annotated[str, Field(pattern=r"^[a-z][a-zA-Z0-9]*$")]
+LeanName = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*$")]
 AXIOMS = {"propext", "Classical.choice", "Quot.sound"}  # the kernel's standard three
 Closed = Field(json_schema_extra={"additionalProperties": False})  # the schema refuses other keys
 ByVariant = Annotated[dict[VariantId, str], Closed]
@@ -284,6 +285,9 @@ class Localization(Base):
 class Tolerance(Base):
     source: Literal["proved_bound", "enclosure"]
     id: str
+    # the theorem an enclosure's comparison rests on and the suite's widest enclosure, from 1.4.0
+    theorem: LeanName | None = Field(default=None, exclude_if=lambda s: s is None)
+    width: Rat | None = Field(default=None, exclude_if=lambda s: s is None)
 
 
 class Verdict(Artifact):
@@ -322,9 +326,16 @@ class Verdict(Artifact):
             raise ValueError("only a variant verdict carries an assignment")
         if self.mode == "black" and self.runHash is not None:
             raise ValueError("a black-box verdict is its run's, and names no other")
-        since = tuple(int(x) for x in self.schemaVersion.split(".")) >= (1, 3, 0)
-        if self.mode == "white" and self.runHash is None and since:
+        since = tuple(int(x) for x in self.schemaVersion.split("."))
+        if self.mode == "white" and self.runHash is None and since >= (1, 3, 0):
             raise ValueError("a white-box verdict names the run its capture is judged beside")
+        t = self.tolerance
+        if t is not None and t.source == "proved_bound" and (t.theorem, t.width) != (None, None):
+            raise ValueError("a proved bound is the theorem its id names, with no width")
+        if t is not None and t.source == "enclosure" and (t.theorem is None) != (t.width is None):
+            raise ValueError("an enclosure names its theorem and its width together")
+        if t is not None and t.source == "enclosure" and t.width is None and since >= (1, 4, 0):
+            raise ValueError("an enclosure names the theorem it rests on, and its width")
         return self
 
 
@@ -349,9 +360,6 @@ class Card(Artifact):
                 "human-reviewed prose carries the reviewed hash, unreviewed prose none"
             )
         return self
-
-
-LeanName = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*$")]
 
 
 class SpecEntry(Base):

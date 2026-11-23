@@ -26,12 +26,13 @@ enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in th
   carrier of the format. The capture child runs the target, so a graph is the target's word; it
   is judged only once it gives what the code returns;
 - `consistent`: the graph's output fits the suite's enclosures at both carriers, over the reals
-  and in every execution of the format, the tolerance the suite's enclosures;
+  and in every execution of the format, the tolerance the suite's enclosures under `within_sound`,
+  with the suite's widest enclosure, the width it doubles;
 - `unsupported`, `no proved bound for the IEEE execution at <format>`: it accords with the spec at
   the IEEE carrier of the format, a comparison no theorem bounds, so `numerical` is not emitted;
 - `variant`: every other assignment of the document's variants, in its order, whose suite's
   enclosures the output fits at both carriers, one verdict per such assignment, the tolerance
-  that suite's enclosures;
+  that suite's enclosures under `within_sound`, with that suite's widest enclosure;
 - `unsupported`, `no proved bound for the IEEE execution at <format>, where the output accords
   with <assignment>`: no other assignment's suite encloses it, and it accords with the spec at
   the IEEE carrier at one of them, the first in the document's order, so a reading the paper
@@ -40,8 +41,8 @@ enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in th
 - `unsupported`, `the graph's enclosure is too wide to judge at node <n>`, the output: on no
   judged case is an enclosure of the output, at either carrier, apart from the suite's, so nothing
   shows a separation;
-- `structural`: localized at the default assignment, over the nodes that are the output or one of
-  its ancestors. An entry of the clause map is realized by such a node when its shape, unit axes
+- `structural`: the tolerance `apart_sound`, localized at the default assignment, over the nodes
+  that are the output or one of its ancestors. An entry of the clause map is realized by such a node when its shape, unit axes
   dropped, is the entry's and it accords with the entry at the IEEE carrier on every judged case;
   the clause is the first entry no node realizes. Its candidates are the nodes that have that
   entry's shape, realize no entry, are no input, descend from exactly the ports the entry's
@@ -493,12 +494,18 @@ def verdict (j : Judge) (c : Capture) (h rh : String) (o : String) (fs : List (S
     Json :=
   doc j c.target "white" h (toJson h) o (("runHash", toJson rh) :: fs)
 
-/-- a tolerance: its source and its id -/
-def tol (source id : String) : List (String × Json) :=
-  [("tolerance", Json.mkObj [("source", toJson source), ("id", toJson id)])]
+/-- a tolerance: its source, its id and what more it names -/
+def tol (source id : String) (more : List (String × Json) := []) : List (String × Json) :=
+  [("tolerance", Json.mkObj ([("source", toJson source), ("id", toJson id)] ++ more))]
 
-/-- the tolerance of a comparison at the IEEE carrier -/
-def proved : List (String × Json) := tol "proved_bound" (toString ``Ieee.eval_contains)
+/-- what the enclosure of a suite names beside its id: the theorem its comparison rests on, the
+output within twice the suite's width of the spec's value, and that width, the widest enclosure of
+the cases the suite judges -/
+def reach (s : Suite) : List (String × Json) :=
+  [("theorem", toJson (toString ``within_sound)), ("width", toJson (toString (maxWidth s)))]
+
+/-- the tolerance of a separation: apart enclosures hold different values -/
+def proved : List (String × Json) := tol "proved_bound" (toString ``apart_sound)
 
 /-- the arguments of a target, by port, are the spec's inputs -/
 def bind (j : Judge) (what : String) (ports : List (String × String)) : Except String Unit := do
@@ -521,7 +528,8 @@ def compare (j : Judge) (p : Precision) (vals : List Values) (out : Nat) :
   let d ← defaults j.vars
   let f := floatFormat p
   let fmt := (toJson p).getStr?.toOption.getD ""
-  if enclosed j.base vals out then return [("consistent", tol "enclosure" j.vectorsHash)]
+  if enclosed j.base vals out then
+    return [("consistent", tol "enclosure" j.vectorsHash (reach j.base))]
   if rounded j.inputs f (names d) j.base vals out then
     throw s!"no proved bound for the IEEE execution at {fmt}"
   let key (a : Choice) := a.map fun (v, o) => (v.id, o)
@@ -530,7 +538,8 @@ def compare (j : Judge) (p : Precision) (vals : List Values) (out : Nat) :
   let found := others.filterMap fun (a, s) =>
     let as := [("assignment", Json.mkObj (key a |>.map fun (v, o) => (v, toJson o)))]
     if enclosed s vals out then
-      some ("variant", as ++ tol "enclosure" (Sha256.digest (vectorsDoc j.specHash s).compress))
+      some ("variant", as ++
+        tol "enclosure" (Sha256.digest (vectorsDoc j.specHash s).compress) (reach s))
     else none
   if found.isEmpty then
     if let some (a, _) := others.find? fun (a, s) => rounded j.inputs f (names a) s vals out then

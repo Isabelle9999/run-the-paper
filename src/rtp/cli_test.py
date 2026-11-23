@@ -20,7 +20,7 @@ from rtp import cli, contract, hash
 from rtp.capture import child, graph
 from rtp.capture.child_test import request as child_request
 from rtp.capture.graph_test import op, output, port, ref
-from rtp.contract_test import H, spec, verdict
+from rtp.contract_test import TOL, H, spec, verdict
 from rtp.contract_test import vectors as suite
 from rtp.gates import store
 from rtp.run import child as runner
@@ -226,7 +226,7 @@ def test_vectors_keeps_the_suite_a_stored_verdict_of_the_spec_names(
     (out / "grpo" / store.STORE).mkdir(parents=True)
     for name, h in (("kept", H), ("gone", "1" * 64)):
         (out / "grpo" / f"vectors.{name}.json").write_text("a variant's suite\n", encoding="utf-8")
-        v = verdict(specHash=h, tolerance={"source": "enclosure", "id": name})
+        v = verdict(specHash=h, tolerance={**TOL, "id": name})
         (out / "grpo" / store.STORE / f"verdict.{name}.json").write_text(json.dumps(v))
     (out / "grpo" / store.STORE / "verdict.bad.json").write_text("not json\n", encoding="utf-8")
     monkeypatch.setattr(cli, "lake", lake([], exe=(0, printed(("0", "1/2")), "")))
@@ -1288,12 +1288,17 @@ def test_capture_fails_on_an_adapter_or_a_child_result_that_does_not_read(
     assert not (folder / "captures").exists()
 
 
-PROVED = {"source": "proved_bound", "id": "RunThePaper.Conform.Ieee.eval_contains"}
+PROVED = {"source": "proved_bound", "id": "RunThePaper.Conform.apart_sound"}
 VARIANT = contract.Vectors.model_validate(
     {**suite(), "assignment": {"rtp:grpo:v:lengthNorm": "sequence"}}
 )
 SUITE = (0, hash.canonical(VARIANT.model_dump(mode="json")) + "\n", "")
-OWN = {"source": "enclosure", "id": hash.hash_of(VARIANT)}  # the variant's own suite
+OWN = {  # the variant's own suite
+    "source": "enclosure",
+    "id": hash.hash_of(VARIANT),
+    "theorem": "RunThePaper.Conform.within_sound",
+    "width": str(cli.width(VARIANT)),
+}
 Printed = Callable[[str], tuple[int, str, str]]
 
 

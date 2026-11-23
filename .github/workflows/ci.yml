@@ -22,11 +22,28 @@ env:
 
 jobs:
   check:
-    name: check (${{ matrix.os }})
+    # one check per gate group, each a fresh runner that runs nothing but `uv run check` on its gates
+    name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - { name: lock, os: ubuntu-latest, gates: lock }
+          - { name: lint, os: ubuntu-latest, gates: lint }
+          - { name: types, os: ubuntu-latest, gates: types }
+          - { name: tests, os: ubuntu-latest, gates: tests }
+          - { name: schema, os: ubuntu-latest, gates: schema }
+          - { name: policy, os: ubuntu-latest, gates: policy }
+          - { name: secrets, os: ubuntu-latest, gates: secrets }
+          - { name: licenses, os: ubuntu-latest, gates: licenses }
+          - { name: audit, os: ubuntu-latest, gates: audit }
+          - { name: spelling, os: ubuntu-latest, gates: spelling }
+          - { name: workflows, os: ubuntu-latest, gates: workflows, token: true }
+          - { name: lean-imports, os: ubuntu-latest, gates: lean-imports }
+          - { name: lean, os: ubuntu-latest, gates: lean-build lean-check lean-axioms lean-usage lean-lint export, lean: true }
+          - { name: mutation, os: ubuntu-latest, gates: mutation }
+          - { name: other gates, os: ubuntu-latest, gates: --skip lock lint types tests schema policy secrets licenses audit spelling workflows lean-imports lean-build lean-check lean-axioms lean-usage lean-lint export mutation }
+          - { name: windows, os: windows-latest, gates: --skip lean-build lean-check lean-axioms lean-usage lean-lint export mutation }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     permissions:
@@ -38,7 +55,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
       - name: elan at a pinned release, then the toolchain lean/lean-toolchain names
-        if: runner.os == 'Linux'
+        if: matrix.lean
         run: |
           archive="$RUNNER_TEMP/elan.tar.gz"
           curl -sSfL -o "$archive" https://github.com/leanprover/elan/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz
@@ -49,16 +66,10 @@ jobs:
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: uv sync --locked
       - name: Mathlib from its cache, so the build compiles only this package and what it adds
-        if: runner.os == 'Linux'
+        if: matrix.lean
         run: cd lean && lake exe cache get
-      - name: every gate but workflows
-        if: runner.os == 'Linux'
-        run: uv run check --skip workflows
-      - name: workflows, the one gate given the token, for zizmor's online audits
-        if: runner.os == 'Linux'
+      - name: the gates of this check
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: uv run check workflows
-      - name: every gate but mutation and the six that build Lean, which run on Linux
-        if: runner.os == 'Windows'
-        run: uv run check --skip lean-build lean-check lean-axioms lean-usage lean-lint export mutation
+          GATES: ${{ matrix.gates }}
+          GH_TOKEN: ${{ matrix.token && github.token || '' }}
+        run: read -ra gates <<< "$GATES" && uv run check "${gates[@]}"

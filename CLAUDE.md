@@ -378,3 +378,22 @@ masked softmax families.
   and a design note of at most ten lines (what this commit adds, the one
   decision worth knowing, which file to read first). The human commits,
   pushes, and opens the PR.
+
+## Unattended lanes
+
+Most work runs in unattended lane sessions: a runner outside this
+repository gives a session one task, runs the fast gate on its result and
+commits it. In a lane session these rules take the place of the ones above
+that ask a person to decide or to commit:
+
+- Read this file in full first; the task the runner gives is the whole task.
+- Decide instead of asking or stopping. Where a choice is open, take the
+  option that keeps every check strict and every rule in this file, and
+  write it on its own line starting with `DECIDED:`, with the reason.
+- Answer `BLOCKED:` only when the work needs a file the task does not list or
+  a change to an existing test the task does not allow, or cannot be done
+  here at all (a tool, an access or a file that does not exist).
+- Do not commit, push, reset or switch branches: the runner commits with the
+  task's subject when its own run of the fast gate passes.
+- Never weaken a check to pass it, and never edit the gate scripts or
+  anything outside this repository.

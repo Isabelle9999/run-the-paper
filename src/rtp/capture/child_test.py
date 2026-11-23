@@ -347,3 +347,55 @@ def test_the_child_decomposes_log_softmax_only_when_asked(
     softmax = ("softmax", -1, None)
     assert done == [("decompose", "log_softmax.int", ("log", softmax))] * 2  # log of softmax
     assert len(result["graphs"]) == 2
+
+
+PROBE = """
+def f(a, b):
+    print("the target prints")
+    return b if a.tolist() == [7.0] else a + b
+"""
+
+
+def test_the_child_compares_the_export_with_the_call_on_every_later_case_of_a_shape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """a probe whose own call is wrong only on a later case of a shape, against a program that
+    adds whatever its inputs: that case is named, every case before it agrees"""
+    monkeypatch.setattr(sys, "addaudithook", lambda _: None)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+
+    def case(k: int, x: str, y: str) -> dict[str, Any]:
+        ins = {"x": {"shape": [1], "data": [x]}, "y": {"shape": [1], "data": [y]}}
+        return {"case": k, "inputs": ins}
+
+    wide = {"x": {"shape": [2], "data": ["3", "7"]}, "y": {"shape": [2], "data": ["1", "1"]}}
+    later = [[case(2, "1/4", "1"), case(4, "-2", "1/8")], [{"case": 3, "inputs": wide}]]
+    seen: list[Any] = []
+    torch = standin(tmp_path / "pkg" / "t.py", seen)
+    real = torch.export.export
+
+    def export(model: Module, xs: tuple[Tensor, ...], strict: bool) -> SimpleNamespace:
+        ep: SimpleNamespace = real(model, xs, strict)
+        ep.module = lambda: lambda a, b: a + b  # the program, on any inputs
+        return ep
+
+    torch.export.export = export
+
+    def run(req: dict[str, Any]) -> dict[str, Any]:
+        out = io.StringIO()
+        assert child.main(torch, io.StringIO(json.dumps(req)), out) == 0
+        result: dict[str, Any] = json.loads(out.getvalue())
+        return result
+
+    agreed = run(request(tmp_path, PROBE, later=later))
+    assert [g["shapes"] for g in agreed["graphs"]] == [{"x": [1], "y": [1]}, {"x": [2], "y": [2]}]
+    assert capsys.readouterr().err == "the target prints\n" * 7  # traced, then called per case
+    wrong = [[*later[0], case(5, "7", "1"), case(6, "1", "1")], later[1]]
+    why = "the exported graph does not compute what the function does on the inputs of case 5"
+    assert run(request(tmp_path, PROBE, later=wrong)) == {
+        "rejection": {"operator": "torch.export", "source": "pkg/t.py", "reason": why}
+    }
+    assert capsys.readouterr().err == "the target prints\n" * 5  # case 6 and the wide shape never
+    assert len([s for s in seen if s[0] == "export"]) == 3
+    unpaired = request(tmp_path, PROBE, later=later[:1])  # a shape without its later cases
+    assert run(unpaired)["rejection"]["reason"].startswith("ValueError: zip()")

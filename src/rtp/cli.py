@@ -475,9 +475,11 @@ def captured(
 ) -> tuple[Path, graph.Capture] | int:
     """The capture of one target against a spec's default suite, and the spec's folder.
 
-    The function is exported once per distinct shape of the suite's judged cases, in the sandbox,
+    The function is exported once per distinct shape of the suite's judged cases, at the first,
+    and compared bit for bit with its own call on every judged case of the shape, in the sandbox,
     from a temporary clone at its commit for a repository target; a refused operator, a target
-    that does not load or export, and a child that does not finish are the capture's rejection.
+    that does not load or export or whose export differs from it on a case, and a child that does
+    not finish are the capture's rejection.
     An unknown id or port exits 2; torch missing, a spec without a suite, a failed clone or
     adapter, a sandbox that cannot contain the child, or a child result that does not read
     exits 1.
@@ -487,10 +489,15 @@ def captured(
         return b
     folder, spec, suite, t, ports = b
     shapes: dict[str, dict[str, object]] = {}
-    for c in suite.cases:
+    later: dict[str, list[dict[str, object]]] = {}
+    for k, c in enumerate(suite.cases):
         if c.outputs:  # a judged case
             key = hash.canonical({n: t.shape for n, t in c.inputs.items()})
-            shapes.setdefault(key, {n: t.model_dump(mode="json") for n, t in c.inputs.items()})
+            inputs: dict[str, object] = {n: t.model_dump(mode="json") for n, t in c.inputs.items()}
+            if key in shapes:
+                later[key].append({"case": k, "inputs": inputs})
+            else:
+                shapes[key], later[key] = inputs, []
     with tempfile.TemporaryDirectory() as tmp:
         at = checkout("rtp capture", t, Path(tmp))
         if at is None:
@@ -508,6 +515,7 @@ def captured(
             "ports": ports,
             "format": fmt,
             "graphs": list(shapes.values()),
+            "later": list(later.values()),
             "lower": lowered,
             "adapter": str(Path(tmp) / "adapter.py"),
         }

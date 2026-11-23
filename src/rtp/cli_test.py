@@ -1064,6 +1064,42 @@ def test_one_graph_is_captured_per_shape_of_the_suite(
     assert [g.shapes for g in graphs] == [{"logp": [1]}, {"logp": [2]}]
 
 
+def test_every_later_judged_case_of_a_shape_is_sent_to_be_compared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """the cases after the first of each shape, by their index in the suite, an unjudged one
+    none; the child's refusal on one of them is the capture's rejection, the case named"""
+    cases = [case([1]), case([2]), case([1], datum="3"), case([3], judged=False)]
+    cases += [case([2], datum="5"), case([1], judged=False, datum="6"), case([1], datum="7")]
+    stored(tmp_path, monkeypatch, *cases)
+    seen: list[dict[str, Any]] = []
+    monkeypatch.setattr(cli, "sandbox", sandbox(seen))
+    assert cli.capture("rtp:grpo", "t.py::f", {}, "binary64", []) == 0
+    (req,) = seen
+    assert req["later"] == [
+        [
+            {"case": 2, "inputs": {"logp": {"shape": [1], "data": ["3"]}}},
+            {"case": 6, "inputs": {"logp": {"shape": [1], "data": ["7"]}}},
+        ],
+        [{"case": 4, "inputs": {"logp": {"shape": [2], "data": ["5", "5"]}}}],
+    ]
+    assert len(req["graphs"]) == len(req["later"])  # one list a shape, in the same order
+    why = "the exported graph does not compute what the function does on the inputs of case 6"
+    refusal = {"operator": "torch.export", "source": "t.py", "reason": why}
+    monkeypatch.setattr(cli, "sandbox", sandbox([], (0, json.dumps({"rejection": refusal}), "")))
+    capsys.readouterr()
+    made = cli.captured("rtp:grpo", "t.py::f", {}, "binary64", [])
+    assert not isinstance(made, int)
+    assert made[1].rejection == graph.Rejection(**refusal)
+    assert capsys.readouterr().out == f"rtp capture: rejected torch.export at t.py: {why}\n"
+    (tmp_path / "alone").mkdir()
+    stored(tmp_path / "alone", monkeypatch, case([1]), case([2]))
+    seen.clear()
+    monkeypatch.setattr(cli, "sandbox", sandbox(seen))
+    assert cli.capture("rtp:grpo", "t.py::f", {}, "binary64", []) == 0
+    assert seen[0]["later"] == [[], []]  # no later case, still a list a shape
+
+
 def test_capture_refuses_a_spec_without_a_suite(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

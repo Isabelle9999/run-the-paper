@@ -49,7 +49,7 @@ it ran; code written to deceive its own capture is outside what it claims:
 ```powershell
 uv sync --group capture                         # torch
 uv run rtp capture <id> <target>                # artifacts/<name>/captures/capture.<hash>.json
-uv run rtp conform <id> <target>                # the capture, then verdicts/verdict.<hash>.json
+uv run rtp conform <id> <target>                # the capture and a run, then verdicts/verdict.<hash>.json
 uv run rtp conform <id> <target> --black        # captures/run.<hash>.json, then a black verdict
 ```
 
@@ -72,7 +72,11 @@ at the IEEE carrier, for which no theorem bounds the comparison, so
 on the judged inputs within the tolerance it names, not that the method
 works; a white verdict judges the graph `torch.export` traced, which the
 capture checks bit for bit against the function's own call on one case of
-each shape.
+each shape. The target runs in the capture's process and could write any
+graph there, so `rtp conform` also runs it as a black box, in a sandbox
+process of its own, and passes that run record beside the capture: a white
+verdict names it, and is `unsupported` unless every output the run recorded
+lies in the captured graph's enclosure at the format on every judged case.
 
 The conformance runs of GRPO's benchmark targets, `benchmark/targets/grpo/`,
 are committed under `artifacts/grpo/`. In white mode the reference

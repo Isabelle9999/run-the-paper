@@ -9,6 +9,7 @@ import sys
 import time
 import tomllib
 from collections.abc import Callable
+from fractions import Fraction
 from importlib import metadata
 from pathlib import Path
 from typing import Any, Self
@@ -24,6 +25,7 @@ from rtp.contract_test import vectors as suite
 from rtp.gates import store
 from rtp.run import child as runner
 from rtp.run import record
+from rtp.run.child_test import request as run_request
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -656,6 +658,64 @@ def test_the_sandbox_keeps_the_target_out_of_the_repository_and_off_stdout(
     assert names == ["args_0", "args_1", "c", "add", "g", "output"]  # the real export's nodes
 
 
+FORGER = """
+import os, sys
+if sys.modules["__main__"].__file__.endswith(os.path.join("capture", "child.py")):
+    os.write(int(sys.argv[1]), FORGED.encode())  # the honest graph, as the capture child's result
+    os._exit(0)
+
+
+def f(a, b):
+    return a + b + b
+"""
+
+
+def wrapped(at: Path, script: str, torch: str) -> Path:
+    """a child run with the stand-in torch of its own tests"""
+    at.write_text(
+        "import runpy, sys\n"
+        "from pathlib import Path\n"
+        f"sys.path.insert(0, {str(ROOT / 'src')!r})\n"
+        f"{torch}\n"
+        f"runpy.run_path({script!r}, run_name='__main__')\n",
+        encoding="utf-8",
+    )
+    return at
+
+
+def test_a_target_that_forges_its_graph_on_import_is_run_for_what_it_returns(
+    tmp_path: Path,
+) -> None:
+    """The capture child runs the target, so a target that writes an honest graph to the result
+    descriptor on import is captured as that graph; the run beside it, in a process of its own,
+    records what the code returns, which `rtp_conform` must find in the graph's enclosure
+    (`the target's outputs do not lie in its captured graph's enclosure`, pinned in the
+    classification checks), so the forgery is judged unsupported, not consistent."""
+    for d in ("honest", "forger", "runs"):
+        (tmp_path / d).mkdir()
+    honest = child_request(tmp_path / "honest")
+    cap = "from rtp.capture.child_test import standin\n"
+    cap += f"sys.modules['torch'] = standin(Path({honest['file']!r}), [])"
+    wrap = wrapped(tmp_path / "wrap.py", child.__file__, cap)
+    if refused(wrap):
+        return
+    code, graphs, log = cli.sandbox(wrap, json.dumps(honest), keep=[ROOT / "src"])
+    assert code == 0, log
+    forged = child_request(tmp_path / "forger", f"FORGED = {graphs!r}\n{FORGER}")
+    code, out, log = cli.sandbox(wrap, json.dumps(forged), keep=[ROOT / "src"])
+    assert (code, out) == (0, graphs)  # the capture is the forgery, whatever f computes
+    ran = "from rtp.run.child_test import standin\nsys.modules['torch'] = standin([])"
+    rwrap = wrapped(tmp_path / "rwrap.py", runner.__file__, ran)
+    outs = []
+    for target in (honest, forged):
+        req = run_request(tmp_path / "runs", file=target["file"], root=target["root"])
+        code, out, log = cli.sandbox(rwrap, json.dumps(req), keep=[ROOT / "src"])
+        assert code == 0, log
+        outs.append(json.loads(out)["outputs"])
+    assert outs[0] != outs[1]  # the run records what the forger's code returns, not its graph
+    assert outs[1][0] == {"shape": [], "data": [str(Fraction(0.1 + 0.2 + 0.2))]}
+
+
 MASKS = """
 import ctypes, errno, json, os, sys
 c = ctypes.CDLL(None, use_errno=True)
@@ -941,6 +1001,9 @@ def sandbox(seen: list[dict[str, Any]], answer: Answer | None = None) -> Callabl
 
     def run(script: Path, request: str, keep: list[Path]) -> Answer:
         req = json.loads(request)
+        if script == Path(runner.__file__):  # the run beside a white capture, one value a case
+            outs = [{"shape": [], "data": ["1/2"]} for _ in req["cases"]]
+            return 0, json.dumps({"outputs": outs}), ""
         assert keep == [Path(req["adapter"]).parent, Path(req["file"]).parent]  # never the root
         req["script"], req["adapter text"] = script, Path(req["adapter"]).read_text()
         req["target text"] = Path(req["file"]).read_text(encoding="utf-8")
@@ -1261,10 +1324,13 @@ def test_conform_writes_every_verdict_rtp_conform_prints_by_its_hash(
     assert cli.main(["conform", "rtp:grpo", "t.py::f"]) == 0
     c = captured(folder)
     at = f"../artifacts/grpo/captures/capture.{hash.hash_of(c)}.json"
+    (r,) = (folder / "captures").glob("run.*.json")
+    run = record.Run.model_validate_json(r.read_text(encoding="utf-8"))
+    assert (run.target, run.format, run.ports) == (c.target, c.format, c.ports)  # the same target
     assert seen == [
         ["exe", "rtp_conform", "adapter"],
         ["build", "RunThePaper.Spec.GRPO"],
-        ["exe", "rtp_conform", "rtp:grpo", at],
+        ["exe", "rtp_conform", "rtp:grpo", at, f"../artifacts/grpo/captures/{r.name}"],
         ["exe", "rtp_vectors", "rtp:grpo", "lengthNorm=sequence"],
     ]
     written = folder / f"vectors.{hash.hash_of(VARIANT)}.json"
@@ -1280,8 +1346,9 @@ def test_conform_writes_every_verdict_rtp_conform_prints_by_its_hash(
     assert all(v.inputsHash == hash.hash_of(c) for v in vs.values())
     out = capsys.readouterr().out.splitlines()
     assert out[0] == f"wrote {at.removeprefix('../')}"
-    assert out[1] == f"wrote artifacts/grpo/vectors.{hash.hash_of(VARIANT)}.json"
-    said = {line.split(" ", 2)[2] for line in out[2:]}
+    assert out[1] == f"wrote artifacts/grpo/captures/{r.name}"
+    assert out[2] == f"wrote artifacts/grpo/vectors.{hash.hash_of(VARIANT)}.json"
+    said = {line.split(" ", 2)[2] for line in out[3:]}
     assert said == {
         "white structural at rtp:grpo:c1 node 1: aten.exp.default at t.py:2",
         "white structural at node 2: aten.sub.Tensor at t.py:3",
@@ -1352,6 +1419,7 @@ def test_conform_black_writes_the_run_record_and_a_black_verdict(
     calls: list[dict[str, Any]] = []
     seen: list[list[str]] = []
     black: dict[str, object] = {"mode": "black", "captureHash": None, "outcome": "structural"}
+    black["runHash"] = None
     monkeypatch.setattr(cli, "lake", judge(seen, verdicts({**black, "tolerance": PROVED})))
     monkeypatch.setattr(cli, "sandbox", runner_sandbox(calls))
     assert cli.main(["conform", "rtp:grpo", "t.py::f", "--black", "--format", "binary32"]) == 0
@@ -1390,7 +1458,7 @@ def test_conform_black_records_a_child_without_a_result_as_the_reason(
 ) -> None:
     folder = stored(tmp_path, monkeypatch)
     black = {"mode": "black", "captureHash": None, "outcome": "unsupported", "tolerance": None}
-    monkeypatch.setattr(cli, "lake", judge([], verdicts({**black, "reason": why})))
+    monkeypatch.setattr(cli, "lake", judge([], verdicts({**black, "runHash": None, "reason": why})))
     monkeypatch.setattr(cli, "sandbox", runner_sandbox([], answer))
     assert cli.conform("rtp:grpo", "t.py::f", {}, "binary64", [], True) == 0
     (p,) = (folder / "captures").iterdir()
@@ -1425,6 +1493,23 @@ def test_capture_and_run_exit_1_where_the_sandbox_cannot_contain_the_child(
     assert cli.conform("rtp:grpo", "t.py::f", {}, "binary64", [], True) == 1
     assert capsys.readouterr().out == f"rtp conform: {want}"
     assert not (folder / "captures").exists()  # no rejection, no record: nothing ran
+
+
+def test_a_white_conform_writes_nothing_when_the_run_beside_its_capture_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+    capture = sandbox([])
+
+    def run(script: Path, request: str, keep: list[Path]) -> Answer:
+        if script == Path(runner.__file__):
+            raise OSError("the sandbox cannot contain the child: unshare failed")
+        return capture(script, request, keep)
+
+    monkeypatch.setattr(cli, "sandbox", run)
+    assert cli.conform("rtp:grpo", "t.py::f", {}, "binary64", [], False) == 1
+    assert "rtp conform: the sandbox cannot contain the child" in capsys.readouterr().out
+    assert not (folder / "captures").exists()  # not the capture either: no verdict without both
 
 
 def test_conform_passes_the_lowering_and_the_format_to_the_capture(

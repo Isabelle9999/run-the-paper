@@ -35,7 +35,10 @@ naming the reason, for a rejection, a port the capture lacks, a kind the evaluat
 evaluate, graphs that differ in a constant across the shapes, an output reshaped to `[1]`, the
 same values at a shape not the suite's, a variant of 1025 options beside the spec's, and the
 inverted ratio judged with no clause map entry, a separation no clause covers. A check
-graph records its wire kind as its operator.
+graph records its wire kind as its operator. Each capture is judged beside the run of its own
+graph, on every case the lower bound of its output's enclosure at the IEEE carrier; the GRPO
+objective beside a run of the suite's midpoints shifted by one, or of a target that did not load,
+is unsupported, the target's outputs outside the graph's enclosure at the first case.
 
 Run records of the same cases are judged in black mode: the suite's own midpoints are consistent; the upper bound of the paper's reading at
 the binary32 carrier, judged at binary32, unsupported for want of a proved bound, and Dr. GRPO's
@@ -134,43 +137,65 @@ def checkJudge (s : Suite) : Judge :=
     map := GRPO.clauses, vars := grpoVars, ports := ["logp", "logpOld", "logpRef", "reward", "mask"],
     base := s }
 
-/-- the verdict lines of a capture, judged by `k` of the check judge -/
-def lines (cap : Json) (k : Judge → Judge := id) : String :=
-  match defaults grpoVars >>= suite few, Capture.read cap with
-  | .ok s, .ok c => "\n".intercalate ((classify (k (checkJudge s)) c "capture").map (·.compress))
-  | .error e, _ | _, .error e => e
+/-- a run record in a format, one output per case, none where no finite value came back -/
+def runOf (format : String) (outs : List (Option (Dense ℚ))) : Json :=
+  Json.mkObj [("specHash", toJson "spec"), ("vectorsHash", toJson "suite"),
+    ("target", Json.mkObj [("repository", toJson "grpo.py"), ("entry", toJson "grpo")]),
+    ("format", toJson format),
+    ("ports", Json.mkObj (["logp", "logpOld", "logpRef", "reward", "mask"].map fun p => (p, toJson p))),
+    ("outputs", toJson (outs.map fun
+      | some d => Json.mkObj [("value", d.json)]
+      | none => Json.mkObj [("notFinite", toJson "entry 0 is nan")])),
+    ("reason", .null)]
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"consistent","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"suite","source":"enclosure"},"vectorsHash":"suite"} -/
+/-- the run of a capture's own graph: on every case the lower bound of the output's enclosure at
+the IEEE carrier, zero where it has none, no value where the graph does not evaluate -/
+def own (cap : Json) : Json :=
+  match defaults grpoVars >>= suite few, Capture.read cap with
+  | .ok s, .ok c => runOf ((toJson c.format).getStr?.toOption.getD "") (s.cases.map fun r =>
+      (graphOf c r.inputs).bind fun g => (values (floatFormat c.format) g r.inputs).toOption.map
+        fun v => let e := v.ieee.getD g.output none'; ⟨e.shape, e.data.map (·.elim 0 (·.lo))⟩)
+  | _, _ => .null
+
+/-- the verdict lines of a capture, judged by `k` of the check judge beside a run, by default the
+run of its own graph -/
+def lines (cap : Json) (k : Judge → Judge := id) (run : Json := own cap) : String :=
+  match defaults grpoVars >>= suite few, Capture.read cap, Run.read run with
+  | .ok s, .ok c, .ok r =>
+    "\n".intercalate ((classify (k (checkJudge s)) c "capture" r "run").map (·.compress))
+  | .error e, _, _ | _, .error e, _ | _, _, .error e => e
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"consistent","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"suite","source":"enclosure"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" (grpoNodes [0, 1] "6/5")))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary32","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary32","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary32" (grpoNodes [0, 1] "5033165/4194304")))
 
 /--
-info: {"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:lengthNorm":"false","rtp:grpo:v:stdNorm":"false","rtp:grpo:v:stdSample":"false"},"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"variant","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"d4db017c0ca3442e636680c3b953e81d10d0941bef47eca8d077eefdc675239e","source":"enclosure"},"vectorsHash":"suite"}
-{"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:lengthNorm":"false","rtp:grpo:v:stdNorm":"false","rtp:grpo:v:stdSample":"true"},"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"variant","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"0550b616eef0cebcafe538e29dc97a93163c397f24139d951705c7183ec4c22a","source":"enclosure"},"vectorsHash":"suite"}
+info: {"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:lengthNorm":"false","rtp:grpo:v:stdNorm":"false","rtp:grpo:v:stdSample":"false"},"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"variant","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"028d3abe715069de7549dc255b32a87001b6b3b9cb7856e75bae3fcfbbf15001","source":"enclosure"},"vectorsHash":"suite"}
+{"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:lengthNorm":"false","rtp:grpo:v:stdNorm":"false","rtp:grpo:v:stdSample":"true"},"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"variant","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"34dc8a5551d6c1a7755bf69ae66248c607b8b276d77aebb17764e385512615b9","source":"enclosure"},"vectorsHash":"suite"}
 -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" drNodes))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary32, where the output accords with clip=1/5,kl=none,lengthNorm=false,stdNorm=false,stdSample=false","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary32, where the output accords with clip=1/5,kl=none,lengthNorm=false,stdNorm=false,stdSample=false","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary32" drNodes))
 
 /-- the GRPO objective with the variance a sum over the group, at two outputs the sample variance -/
 def sampleStd : List Spec := (grpoNodes [0, 1] "6/5").set 11 (red "reduce_sum" 10 0 [])
 
-/-- info: {"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"1/25","rtp:grpo:v:lengthNorm":"true","rtp:grpo:v:stdNorm":"true","rtp:grpo:v:stdSample":"true"},"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"variant","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"04dcb2e7f60ed831d2d7f722d39c1c0c17ed0a9edccadf354e5d473a16497d54","source":"enclosure"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"1/25","rtp:grpo:v:lengthNorm":"true","rtp:grpo:v:stdNorm":"true","rtp:grpo:v:stdSample":"true"},"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"variant","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"e053be48f2fdd7cbac60de4aa3f82b39d36a47878c9f8c7c2ba9e11bb87e66a2","source":"enclosure"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" sampleStd))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary32, where the output accords with clip=1/5,kl=1/25,lengthNorm=true,stdNorm=true,stdSample=true","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary32, where the output accords with clip=1/5,kl=1/25,lengthNorm=true,stdNorm=true,stdSample=true","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary32" sampleStd))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c4","code":"sub at grpo.py:5","node":5},"mode":"white","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c4","code":"sub at grpo.py:5","node":5},"mode":"white","outcome":"structural","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" (grpoNodes [1, 0] "6/5")))
 
@@ -180,19 +205,19 @@ def klOld : List Spec := (grpoNodes [0, 1] "6/5").set 27 (op "sub" [1, 0] gt)
 /-- the GRPO objective with the KL estimate's constant zero, not one -/
 def klZero : List Spec := (grpoNodes [0, 1] "6/5").set 30 (cst "0")
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c4","code":"sub at grpo.py:5","node":5},"mode":"white","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c4","code":"sub at grpo.py:5","node":5},"mode":"white","outcome":"structural","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" (grpoNodes [0, 2] "6/5")))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c7","code":"sub at grpo.py:27","node":27},"mode":"white","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c7","code":"sub at grpo.py:27","node":27},"mode":"white","outcome":"structural","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" klOld))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c6","code":"min_elem at grpo.py:23","node":23},"mode":"white","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c6","code":"min_elem at grpo.py:23","node":23},"mode":"white","outcome":"structural","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" (grpoNodes [0, 1] "13/10")))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c7","code":"sub at grpo.py:32","node":32},"mode":"white","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c7","code":"sub at grpo.py:32","node":32},"mode":"white","outcome":"structural","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" klZero))
 
@@ -211,11 +236,11 @@ def ratioOverflow : List Spec :=
 def outputOverflow : List Spec :=
   grpoNodes [0, 1] "6/5" ++ (overflow 43 []).take 3 ++ [op "add" [42, 45] []]
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the graph's enclosure is too wide to judge at node 47","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the graph's enclosure is too wide to judge at node 47","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary32" ratioOverflow))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the graph's enclosure is too wide to judge at node 46","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the graph's enclosure is too wide to judge at node 46","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary32" outputOverflow))
 
@@ -232,19 +257,19 @@ def sumOffByOne : List Spec :=
     red "reduce_sum" 48 0 [], op "sub" [49, 49] [], cst "1", op "add" [51, 50] [],
     op "add" [42, 52] []]
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the graph's enclosure is too wide to judge at node 48","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the graph's enclosure is too wide to judge at node 48","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" expOffByOne))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c11","code":"add at grpo.py:53","node":53},"mode":"white","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c11","code":"add at grpo.py:53","node":53},"mode":"white","outcome":"structural","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" sumOffByOne))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c11","code":"add at grpo.py:53","node":53},"mode":"white","outcome":"structural","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":{"clause":"rtp:grpo:c11","code":"add at grpo.py:53","node":53},"mode":"white","outcome":"structural","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"RunThePaper.Conform.Ieee.eval_contains","source":"proved_bound"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary32" sumOffByOne))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"consistent","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"suite","source":"enclosure"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"consistent","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"suite","source":"enclosure"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" outputOverflow))
 
@@ -255,11 +280,11 @@ def floatOffByOne : List Spec :=
     op "add" [44, 45] [], cst "1", op "add" [46, 47] [], op "sub" [48, 45] [],
     op "sub" [49, 47] [], op "add" [42, 50] []]
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary64","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary64","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" floatOffByOne))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary32","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary32","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary32" floatOffByOne))
 
@@ -267,7 +292,7 @@ def floatOffByOne : List Spec :=
 times as wide and still within the suite's -/
 def selfSub : List Spec := grpoNodes [0, 1] "6/5" ++ [op "sub" [42, 42] [], op "add" [42, 43] []]
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"consistent","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"suite","source":"enclosure"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"consistent","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"suite","source":"enclosure"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" selfSub))
 
@@ -276,23 +301,23 @@ wider than the suite's -/
 def wideSub : List Spec := grpoNodes [0, 1] "6/5" ++
   [op "sub" [42, 42] [], cst "4294967296", op "mul_elem" [44, 43] [], op "add" [42, 45] []]
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary64","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary64","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" wideSub))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the capture rejects aten.gather.default at grpo.py:3: NotImplementedError: unsupported PyTorch op: aten.gather.default","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the capture rejects aten.gather.default at grpo.py:3: NotImplementedError: unsupported PyTorch op: aten.gather.default","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines ((capture "binary64" drNodes).mergeObj (Json.mkObj [("graphs", .null),
   ("rejection", Json.mkObj [("operator", toJson "aten.gather.default"),
     ("source", toJson "grpo.py:3"),
     ("reason", toJson "NotImplementedError: unsupported PyTorch op: aten.gather.default")])])))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the capture gives the spec's input mask no argument","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the capture gives the spec's input mask no argument","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines ((capture "binary64" drNodes).mergeObj (Json.mkObj [("ports",
   Json.mkObj (["logp", "logpOld", "logpRef", "reward"].map fun p => (p, toJson p)))])))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"node 6 (relu): the kind is not evaluated","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"node 6 (relu): the kind is not evaluated","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" (drNodes.set 6 (op "relu" [5] gt))))
 
@@ -303,17 +328,17 @@ def drOffByOne : List Spec :=
     op "add" [25, 26] [], cst "1", op "add" [27, 28] [], op "sub" [29, 26] [],
     op "sub" [30, 28] [], op "add" [23, 31] []]
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary64, where the output accords with clip=1/5,kl=none,lengthNorm=false,stdNorm=false,stdSample=false","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary64, where the output accords with clip=1/5,kl=none,lengthNorm=false,stdNorm=false,stdSample=false","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" drOffByOne))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the capture's graphs differ across the suite's shapes","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the capture's graphs differ across the suite's shapes","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines ((capture "binary64" (grpoNodes [0, 1] "6/5")).mergeObj (Json.mkObj
   [("graphs", Json.arr #[graph (grpoNodes [0, 1] "6/5") 2 1,
     graph (grpoNodes [0, 1] "13/10") 2 2])])))
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the graph's output has shape [1], the signature's is []","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the graph's output has shape [1], the signature's is []","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" (grpoNodes [0, 1] "6/5" ++ [op "reshape" [42] ["1"]])))
 
@@ -323,14 +348,14 @@ def pad (j : Judge) : Judge :=
                    dflt := some "0" }
   { j with vars := j.vars ++ [v] }
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the spec's variants give 32800 assignments, more than 1024","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the spec's variants give 32800 assignments, more than 1024","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" (grpoNodes [0, 1] "6/5")) pad)
 
 /-- the judge with no clause map entry -/
 def unmapped (j : Judge) : Judge := { j with map := ⟨[]⟩ }
 
-/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the graph separates at node 42, which no clause covers","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the graph separates at node 42, which no clause covers","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (lines (capture "binary64" (grpoNodes [1, 0] "6/5")) unmapped)
 
@@ -355,60 +380,60 @@ def binary32Hi (a : List (String × String) := []) : List (Option (Dense ℚ)) :
     | .error _ => none
   | .error _ => []
 
-/-- a run record in a format, one output per case, none where no finite value came back -/
-def runOf (format : String) (outs : List (Option (Dense ℚ))) : Json :=
-  Json.mkObj [("specHash", toJson "spec"), ("vectorsHash", toJson "suite"),
-    ("target", Json.mkObj [("repository", toJson "grpo.py"), ("entry", toJson "grpo")]),
-    ("format", toJson format),
-    ("ports", Json.mkObj (["logp", "logpOld", "logpRef", "reward", "mask"].map fun p => (p, toJson p))),
-    ("outputs", toJson (outs.map fun
-      | some d => Json.mkObj [("value", d.json)]
-      | none => Json.mkObj [("notFinite", toJson "entry 0 is nan")])),
-    ("reason", .null)]
-
 /-- the black verdict lines of a run record -/
 def blackLines (run : Json) : String :=
   match defaults grpoVars >>= suite few, Run.read run with
   | .ok s, .ok r => "\n".intercalate ((classifyRun (checkJudge s) r "run").map (·.compress))
   | .error e, _ | _, .error e => e
 
-/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"consistent","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"suite","source":"enclosure"},"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"consistent","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"suite","source":"enclosure"},"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (blackLines (runOf "binary64" (outputsAt [] mid)))
 
-/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary32","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary32","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (blackLines (runOf "binary32" binary32Hi))
 
-/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary32, where the output accords with clip=1/5,kl=none,lengthNorm=false,stdNorm=false,stdSample=false","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"unsupported","reason":"no proved bound for the IEEE execution at binary32, where the output accords with clip=1/5,kl=none,lengthNorm=false,stdNorm=false,stdSample=false","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (blackLines (runOf "binary32"
   (binary32Hi [("lengthNorm", "false"), ("stdNorm", "false"), ("kl", "none")])))
 
 /--
-info: {"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:lengthNorm":"false","rtp:grpo:v:stdNorm":"false","rtp:grpo:v:stdSample":"false"},"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"variant","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"d4db017c0ca3442e636680c3b953e81d10d0941bef47eca8d077eefdc675239e","source":"enclosure"},"vectorsHash":"suite"}
-{"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:lengthNorm":"false","rtp:grpo:v:stdNorm":"false","rtp:grpo:v:stdSample":"true"},"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"variant","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"0550b616eef0cebcafe538e29dc97a93163c397f24139d951705c7183ec4c22a","source":"enclosure"},"vectorsHash":"suite"}
+info: {"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:lengthNorm":"false","rtp:grpo:v:stdNorm":"false","rtp:grpo:v:stdSample":"false"},"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"variant","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"028d3abe715069de7549dc255b32a87001b6b3b9cb7856e75bae3fcfbbf15001","source":"enclosure"},"vectorsHash":"suite"}
+{"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:lengthNorm":"false","rtp:grpo:v:stdNorm":"false","rtp:grpo:v:stdSample":"true"},"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"variant","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":{"id":"34dc8a5551d6c1a7755bf69ae66248c607b8b276d77aebb17764e385512615b9","source":"enclosure"},"vectorsHash":"suite"}
 -/
 #guard_msgs in
 #eval IO.println (blackLines (runOf "binary64"
   (outputsAt [("lengthNorm", "false"), ("stdNorm", "false"), ("kl", "none")] mid)))
 
-/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"unsupported","reason":"the run's value lies outside the suite and the spec's IEEE enclosure at binary64; without a graph a numerical and a structural difference look alike","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"unsupported","reason":"the run's value lies outside the suite and the spec's IEEE enclosure at binary64; without a graph a numerical and a structural difference look alike","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (blackLines (runOf "binary64"
   (outputsAt [] fun d => ⟨d.shape, (mid d).data.map (· + 1)⟩)))
 
-/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"unsupported","reason":"the run's value lies outside the suite and the spec's IEEE enclosure at binary64; without a graph a numerical and a structural difference look alike","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"unsupported","reason":"the run's value lies outside the suite and the spec's IEEE enclosure at binary64; without a graph a numerical and a structural difference look alike","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (blackLines (runOf "binary64" ((outputsAt [] mid).set 0 none)))
 
-/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"unsupported","reason":"the run has no outputs: ModuleNotFoundError: No module named 'grpo'","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"unsupported","reason":"the run has no outputs: ModuleNotFoundError: No module named 'grpo'","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (blackLines ((runOf "binary64" []).mergeObj (Json.mkObj [("outputs", .null),
   ("reason", toJson "ModuleNotFoundError: No module named 'grpo'")])))
 
-/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"unsupported","reason":"the target raised on case 1: PermissionError: write refused","schemaVersion":"1.2.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+/-- info: {"assignment":null,"captureHash":null,"inputsHash":"run","localization":null,"mode":"black","outcome":"unsupported","reason":"the target raised on case 1: PermissionError: write refused","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
 #guard_msgs in
 #eval IO.println (blackLines ((runOf "binary64" []).mergeObj (Json.mkObj [("outputs",
   toJson ((outputsAt [] mid).map fun _ =>
     Json.mkObj [("reason", toJson "PermissionError: write refused")]))])))
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the target's outputs do not lie in its captured graph's enclosure at case 1","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary64" (grpoNodes [0, 1] "6/5"))
+  (run := runOf "binary64" (outputsAt [] fun d => ⟨d.shape, (mid d).data.map (· + 1)⟩)))
+
+/-- info: {"assignment":null,"captureHash":"capture","inputsHash":"capture","localization":null,"mode":"white","outcome":"unsupported","reason":"the target's outputs do not lie in its captured graph's enclosure at case 1","runHash":"run","schemaVersion":"1.3.0","specHash":"spec","target":{"entry":"grpo","repository":"grpo.py"},"tolerance":null,"vectorsHash":"suite"} -/
+#guard_msgs in
+#eval IO.println (lines (capture "binary64" (grpoNodes [0, 1] "6/5"))
+  (run := (runOf "binary64" []).mergeObj (Json.mkObj [("outputs", .null),
+    ("reason", toJson "ModuleNotFoundError: No module named 'grpo'")])))

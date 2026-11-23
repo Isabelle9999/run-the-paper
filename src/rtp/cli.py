@@ -616,36 +616,48 @@ def conform(
 ) -> int:
     """Judge one target against a spec and write each verdict to `artifacts/<name>/verdicts/`.
 
-    The target is captured, or with `black` run on every case of the default suite; the spec's
-    module is built and `rtp_conform` judges the capture or the run record. Every line it prints
+    The target is captured and, in a sandbox process of its own, run on every case of the default
+    suite as a black box, or with `black` only run; the spec's module is built and `rtp_conform`
+    judges the capture beside the run record, or the run record alone. The capture child runs the
+    target, so its graph is the target's word: a white verdict holds only where the run's outputs
+    lie in the graph's enclosure. Every line it prints
     is loaded as a `Verdict` and written canonically as `verdict.<hash>.json`, with its outcome and
-    where it separates or the assignment it matches. Nothing is written when a step fails: the
+    where it separates or the assignment it matches. Nothing is written when a step fails: each
     record is removed again unless an earlier run wrote it. Exits as the capture or run does, and
     1 when the build or `rtp_conform` fails or prints no verdict.
     """
-    made = ran(id, text, ports, fmt) if black else captured(id, text, ports, fmt, lowered)
-    if isinstance(made, int):
-        return made
-    folder, doc = made
-    kind = "run" if isinstance(doc, record.Run) else "capture"
-    path = folder / bundle.CAPTURES / f"{kind}.{hash.hash_of(doc)}.json"
-    earlier = path.exists()
-    if isinstance(doc, record.Run):
-        record.write(folder, doc)
-    else:
-        graph.write(folder, doc)
+    first = ran(id, text, ports, fmt) if black else captured(id, text, ports, fmt, lowered)
+    if isinstance(first, int):
+        return first
+    folder, made = first[0], [first[1]]
+    if not black:  # the same target, its outputs as a black box
+        second = ran(id, text, ports, fmt)
+        if isinstance(second, int):
+            return second
+        made.append(second[1])
+    paths, earlier = [], []
+    for doc in made:
+        kind = "run" if isinstance(doc, record.Run) else "capture"
+        paths.append(folder / bundle.CAPTURES / f"{kind}.{hash.hash_of(doc)}.json")
+        earlier.append(paths[-1].exists())
+        if isinstance(doc, record.Run):
+            record.write(folder, doc)
+        else:
+            graph.write(folder, doc)
     entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
-    found = judged(id, next(e.module for e in entries if e.id == id), path)
+    found = judged(id, next(e.module for e in entries if e.id == id), *paths)
     verdicts = [] if isinstance(found, str) else found
     asked = [assigned(id, v) for v in verdicts if variant(v)]
     suites = [s for s in asked if isinstance(s, contract.Vectors)]
     why = [found] if isinstance(found, str) else [s for s in asked if isinstance(s, str)]
     if why:
-        if not earlier:
-            path.unlink()
+        for p, was in zip(paths, earlier, strict=True):
+            if not was:
+                p.unlink()
         print(f"rtp conform: {why[0]}")
         return 1
-    print(f"wrote {path.relative_to(ROOT).as_posix()}")
+    for p in paths:
+        print(f"wrote {p.relative_to(ROOT).as_posix()}")
     for s in suites:
         p = folder / f"vectors.{hash.hash_of(s)}.json"
         text = hash.canonical(s.model_dump(mode="json")) + "\n"
@@ -682,13 +694,16 @@ def assigned(id: str, v: contract.Verdict) -> contract.Vectors | str:
     return s
 
 
-def judged(id: str, module: str, path: Path) -> list[contract.Verdict] | str:
-    """the verdicts `rtp_conform` prints for a capture or a run record, or why there are none"""
+def judged(
+    id: str, module: str, path: Path, run: Path | None = None
+) -> list[contract.Verdict] | str:
+    """the verdicts `rtp_conform` prints for a capture beside the run record of its target, or for
+    a run record alone, or why there are none"""
     code, out, err = lake(["build", module])
     if code != 0:
         return f"lake build {module} failed\n{out}{err}"
-    at = Path(os.path.relpath(path, ROOT / "lean")).as_posix()
-    code, out, err = lake(["exe", "rtp_conform", id, at])
+    at = [Path(os.path.relpath(p, ROOT / "lean")).as_posix() for p in (path, run) if p]
+    code, out, err = lake(["exe", "rtp_conform", id, *at])
     if code != 0:
         return f"rtp_conform {id} failed\n{err}"
     try:

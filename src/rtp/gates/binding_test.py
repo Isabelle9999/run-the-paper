@@ -90,6 +90,7 @@ def verdict(h: str, **over: object) -> dict[str, object]:
         "tolerance": {"source": "enclosure", "id": "w"},
         "inputsHash": H,
         "captureHash": H,
+        "runHash": H,
     }
     doc.update(over)
     return doc

@@ -20,6 +20,11 @@ enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in th
   have or lacks, a kind the evaluator does not evaluate, graphs that differ across shapes, more
   than 1024 assignments, a case with no graph or a graph that does not evaluate, an output whose
   shape on a judged case is not the suite's;
+- `unsupported`, `the target's outputs do not lie in its captured graph's enclosure at case <n>`:
+  the run of the same target beside the capture, its outputs as a black box, has on judged case
+  `n` no finite value of the output's shape, or one outside the output's enclosure at the IEEE
+  carrier of the format. The capture child runs the target, so a graph is the target's word; it
+  is judged only once it gives what the code returns;
 - `consistent`: the graph's output fits the suite's enclosures at both carriers, over the reals
   and in every execution of the format, the tolerance the suite's enclosures;
 - `unsupported`, `no proved bound for the IEEE execution at <format>`: it accords with the spec at
@@ -407,6 +412,71 @@ def localize (j : Judge) (f : FloatFormat) (gs : List Graph) (g : Graph) (vals :
   | some n => return (some e.clause, n)
   | none => return (none, g.output)
 
+/-- a run record: what a target gave on every case of the default suite, or why it gave nothing -/
+structure Run where
+  /-- the hash of the spec -/
+  specHash : String
+  /-- the hash of the suite -/
+  vectorsHash : String
+  /-- the target, as the record writes it -/
+  target : Json
+  /-- the binary format the target computed in -/
+  format : Precision
+  /-- the spec's port each argument of the target receives -/
+  ports : List (String × String)
+  /-- one output per case of the suite, none where no finite value came back -/
+  outputs : List (Option (Dense ℚ))
+  /-- per case, why the call raised, none where it returned -/
+  raised : List (Option String)
+  /-- why the target gave nothing -/
+  reason : Option String
+
+/-- read a run record -/
+def Run.read (j : Json) : Except String Run := do
+  let format ← j.getObjValAs? Precision "format"
+  if format == .exact then throw "a run is in a binary format"
+  let value (o : Json) : Except String (Option (Dense ℚ)) := match o.getObjVal? "value" with
+    | .error _ => pure none
+    | .ok v => do
+      let data ← (← v.getObjValAs? (Array String) "data").mapM fun d =>
+        (rat? d).elim (throw s!"{d} is not a rational") pure
+      return some ⟨← v.getObjValAs? (List Nat) "shape", data⟩
+  let raised (o : Json) : Except String (Option String) := match o.getObjValD "reason" with
+    | .null => pure none
+    | r => some <$> r.getStr?
+  let os ← match j.getObjValD "outputs" with
+    | .null => pure []
+    | os => do pure (← os.getArr?).toList
+  return { format, reason := ← raised j
+           outputs := ← os.mapM value
+           raised := ← os.mapM raised
+           specHash := ← j.getObjValAs? String "specHash"
+           vectorsHash := ← j.getObjValAs? String "vectorsHash"
+           target := ← j.getObjVal? "target"
+           ports := ← entries (← j.getObjVal? "ports") fromJson? }
+
+/-- a recorded value lies in an enclosure: between its bounds, anywhere in one with none, which
+claims nothing (`Encl.Encloses`) -/
+def holds (q : ℚ) : Encl → Bool
+  | some I => decide (I.lo ≤ q ∧ q ≤ I.hi)
+  | none => true
+
+/-- the target's own outputs, run as a black box, lie in the enclosure of the graph's output at
+the IEEE carrier on every judged case: a finite value of its shape, every entry between its
+bounds. The capture child runs the target, so what it writes is the target's to forge; a graph
+judged white must at least give what the code returns -/
+def ran (j : Judge) (r : Run) (vals : List Values) (out : Nat) : Except String Unit := do
+  for ((c, v), k) in (j.base.cases.zip vals).zipIdx do
+    let e := v.ieee.getD out none'
+    let inside := match r.outputs[k]? with
+      | some (some d) => d.shape == e.shape && d.data.size == e.data.size &&
+          (d.data.zip e.data).all fun (q, x) => holds q x
+      | _ => false
+    if c.out.isSome && !inside then
+      throw s!"the target's outputs do not lie in its captured graph's enclosure at case {k + 1}"
+  unless r.outputs.length == j.base.cases.length do
+    throw s!"the run records {r.outputs.length} outputs for the suite's {j.base.cases.length} cases"
+
 /-- a verdict over inputs of digest `h`: the target, the mode, the capture, an outcome with its
 fields -/
 def doc (j : Judge) (target : Json) (mode h : String) (capture : Json) (outcome : String)
@@ -417,9 +487,11 @@ def doc (j : Judge) (target : Json) (mode h : String) (capture : Json) (outcome 
     ("tolerance", .null), ("inputsHash", toJson h), ("captureHash", capture)]).mergeObj
     (Json.mkObj fields)
 
-/-- a verdict of a capture of digest `h`: an outcome with its fields -/
-def verdict (j : Judge) (c : Capture) (h : String) : String → List (String × Json) → Json :=
-  doc j c.target "white" h (toJson h)
+/-- a verdict of a capture of digest `h` beside the run of digest `rh`: an outcome with its
+fields -/
+def verdict (j : Judge) (c : Capture) (h rh : String) (o : String) (fs : List (String × Json)) :
+    Json :=
+  doc j c.target "white" h (toJson h) o (("runHash", toJson rh) :: fs)
 
 /-- a tolerance: its source and its id -/
 def tol (source id : String) : List (String × Json) :=
@@ -467,8 +539,10 @@ def compare (j : Judge) (p : Precision) (vals : List Values) (out : Nat) :
         {",".intercalate said}"
   return found
 
-/-- the verdicts of a capture, or why it cannot be judged -/
-def judge (j : Judge) (c : Capture) (h : String) : Except String (List Json) := do
+/-- the verdicts of a capture of digest `h`, judged beside the run `r` of digest `rh` of its
+target, or why it cannot be judged -/
+def judge (j : Judge) (c : Capture) (h : String) (r : Run) (rh : String) :
+    Except String (List Json) := do
   if let some r := c.rejection then throw s!"the capture rejects {r.operator} at {r.source}: {r.reason}"
   bind j "capture" c.ports
   for g in c.graphs do
@@ -491,65 +565,24 @@ def judge (j : Judge) (c : Capture) (h : String) : Except String (List Json) := 
     if let some d := r.out then
       let s := (v.encl.getD g.output none').shape
       unless s == d.shape do throw s!"the graph's output has shape {s}, the signature's is {d.shape}"
+  ran j r vals g.output
   let found ← compare j c.format vals g.output
-  unless found.isEmpty do return found.map fun (o, fs) => verdict j c h o fs
+  unless found.isEmpty do return found.map fun (o, fs) => verdict j c h rh o fs
   unless separates j.base vals g.output do
     throw s!"the graph's enclosure is too wide to judge at node {g.output}"
   let (k, n) := localize j f (gvs.map (·.1)) g vals (names (← defaults j.vars))
   let some k := k | throw s!"the graph separates at node {n}, which no clause covers"
   let some node := g.nodes[n]? | throw s!"node {n} is no node of the graph"
-  return [verdict j c h "structural" (proved ++ [("localization", Json.mkObj
+  return [verdict j c h rh "structural" (proved ++ [("localization", Json.mkObj
     [("node", toJson n), ("clause", toJson s!"{j.id}:c{k}"),
       ("code", toJson s!"{node.aten} at {node.source}")])])]
 
-/-- the verdicts of a capture of digest `h`: one per line, an unsupported one naming its reason -/
-def classify (j : Judge) (c : Capture) (h : String) : List Json :=
-  match judge j c h with
+/-- the verdicts of a capture of digest `h` beside the run of digest `rh` of its target: one per
+line, an unsupported one naming its reason -/
+def classify (j : Judge) (c : Capture) (h : String) (r : Run) (rh : String) : List Json :=
+  match judge j c h r rh with
   | .ok vs => vs
-  | .error r => [verdict j c h "unsupported" [("reason", toJson r)]]
-
-/-- a run record: what a target gave on every case of the default suite, or why it gave nothing -/
-structure Run where
-  /-- the hash of the spec -/
-  specHash : String
-  /-- the hash of the suite -/
-  vectorsHash : String
-  /-- the target, as the record writes it -/
-  target : Json
-  /-- the binary format the target computed in -/
-  format : Precision
-  /-- the spec's port each argument of the target receives -/
-  ports : List (String × String)
-  /-- one output per case of the suite, none where no finite value came back -/
-  outputs : List (Option (Dense ℚ))
-  /-- per case, why the call raised, none where it returned -/
-  raised : List (Option String)
-  /-- why the target gave nothing -/
-  reason : Option String
-
-/-- read a run record -/
-def Run.read (j : Json) : Except String Run := do
-  let format ← j.getObjValAs? Precision "format"
-  if format == .exact then throw "a run is in a binary format"
-  let value (o : Json) : Except String (Option (Dense ℚ)) := match o.getObjVal? "value" with
-    | .error _ => pure none
-    | .ok v => do
-      let data ← (← v.getObjValAs? (Array String) "data").mapM fun d =>
-        (rat? d).elim (throw s!"{d} is not a rational") pure
-      return some ⟨← v.getObjValAs? (List Nat) "shape", data⟩
-  let raised (o : Json) : Except String (Option String) := match o.getObjValD "reason" with
-    | .null => pure none
-    | r => some <$> r.getStr?
-  let os ← match j.getObjValD "outputs" with
-    | .null => pure []
-    | os => do pure (← os.getArr?).toList
-  return { format, reason := ← raised j
-           outputs := ← os.mapM value
-           raised := ← os.mapM raised
-           specHash := ← j.getObjValAs? String "specHash"
-           vectorsHash := ← j.getObjValAs? String "vectorsHash"
-           target := ← j.getObjVal? "target"
-           ports := ← entries (← j.getObjVal? "ports") fromJson? }
+  | .error e => [verdict j c h rh "unsupported" [("reason", toJson e)]]
 
 /-- a recorded output as the values of a graph whose node 0 is the output: the point at both
 carriers, no value where none came back -/

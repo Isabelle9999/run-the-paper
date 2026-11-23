@@ -76,8 +76,19 @@ instead of graphs, the one rejection that stopped it.
   the text of its exception, is a rejection's reason and is committed with
   the capture and the verdict: it can carry only what the target can read.
   A verdict is about the code as it ran. The target runs in the process
-  that records its capture and can reach the result pipe, so code written
-  to deceive its own capture is outside what any verdict claims.
+  that records its capture and can reach the result pipe, so it can write
+  any graph there, another target's among them, and exit. A forged graph
+  is refused unless it matches what the code returns on every judged case:
+  `rtp conform` runs the same target again through the black-box runner,
+  in a sandbox process of its own, on the same suite, format and ports,
+  and the white verdict names that run record beside its capture. A white
+  verdict is printed only when every output of that run lies in the
+  captured graph's enclosure at the format on every judged case; otherwise
+  it is `unsupported`, `the target's outputs do not lie in its captured
+  graph's enclosure at case <n>`. What a forgery can still pass is a graph
+  that gives what the code returns on the judged cases and is another
+  computation elsewhere, which no verdict claims either: a verdict is about
+  the judged inputs.
 - The adapter is the script `lake exe rtp_conform adapter` prints, the one the
   tensor library generates. Its entry point takes one user input, and a spec
   has several, so the child offers every exported node to the adapter on its

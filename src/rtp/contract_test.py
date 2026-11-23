@@ -301,6 +301,7 @@ def verdict(**over: object) -> dict[str, object]:
         "tolerance": {"source": "enclosure", "id": "w"},
         "inputsHash": H,
         "captureHash": H,
+        "runHash": H,
     }
     d.update(over)
     return d
@@ -322,13 +323,27 @@ def test_verdict_outcome_rules() -> None:
         contract.Verdict.model_validate(verdict(assignment={"rtp:grpo:v:lengthNorm": "none"}))
     with pytest.raises(ValidationError, match="no capture"):
         contract.Verdict.model_validate(verdict(mode="black"))
-    contract.Verdict.model_validate(verdict(mode="black", captureHash=None))
+    contract.Verdict.model_validate(verdict(mode="black", captureHash=None, runHash=None))
     with pytest.raises(ValidationError, match="names its capture"):
         contract.Verdict.model_validate(verdict(captureHash=None))
     where = {"node": 3, "clause": "rtp:grpo:c1", "code": "f.py:10"}
     for outcome, over in [("consistent", {}), ("variant", {"assignment": {"rtp:grpo:v:a": "x"}})]:
         with pytest.raises(ValidationError, match="only a structural verdict is localized"):
             contract.Verdict.model_validate(verdict(outcome=outcome, localization=where, **over))
+
+
+def test_a_white_verdict_names_its_run_from_1_3_0_and_a_black_one_none() -> None:
+    v = contract.Verdict.model_validate(verdict())
+    assert v.model_dump(mode="json")["runHash"] == H
+    exported("verdict").validate(v.model_dump(mode="json"))
+    with pytest.raises(ValidationError, match="names the run its capture is judged beside"):
+        contract.Verdict.model_validate(verdict(runHash=None))
+    old = contract.Verdict.model_validate(verdict(schemaVersion="1.2.0", runHash=None))
+    assert "runHash" not in old.model_dump(mode="json")  # it hashes as it was written
+    with pytest.raises(ValidationError, match="names no other"):
+        contract.Verdict.model_validate(verdict(mode="black", captureHash=None))
+    with pytest.raises(ValidationError, match="runHash"):
+        contract.Verdict.model_validate(verdict(runHash="a run"))
 
 
 def test_a_structural_verdict_may_place_no_clause() -> None:

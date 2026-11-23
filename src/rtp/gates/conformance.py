@@ -3,7 +3,9 @@
 `rtp conform` writes a verdict beside the capture or the run record it judged, so the evidence is
 here to read again: a white verdict names a capture of `captures/` and a black one a run record,
 each by the digest of its text, and the record is of the spec, the suite and the target the
-verdict names; every file of `captures/` is such a record, and one a verdict names. The rest
+verdict names; a white verdict names too the run record of the same target, format and ports
+its capture was judged beside, whose outputs its graph must enclose; every file of `captures/`
+is such a record, and one a verdict names. The rest
 re-expresses over the raw documents what the conformance checker decides about an outcome's
 fields: a judged outcome names its suite and was not judged on a record that holds no graph or no
 output, nor on a run whose target raised on a case its suite judges, a black one is never
@@ -93,7 +95,37 @@ def evidence(
         for key in ("specHash", "vectorsHash", "target")
         if get(rec, key) != get(doc, key)
     ]
-    return out, rec
+    return out + beside(doc, rec, held, path), rec
+
+
+def beside(
+    doc: object, rec: object, held: dict[str, tuple[str, object]], path: str
+) -> list[Finding]:
+    """A white verdict names the run record its capture was judged beside: committed under the
+    digest of its text, of the verdict's spec, suite and target, and of the capture's format and
+    ports, the same target run as a black box."""
+    if bundle.txt(doc, "mode") != "white":
+        return []
+    h = bundle.txt(doc, "runHash")
+    name = f"run.{h}.json"
+    if h is None or name not in held:
+        says = f"captures/ holds no run of the run hash {h}"
+        return [Finding("conformance/evidence", path, says)]
+    digest, run = held[name]
+    out = []
+    if digest != h:
+        out.append(Finding("conformance/evidence", path, f"captures/{name} hashes to {digest}"))
+    out += [
+        Finding("conformance/evidence", path, f"captures/{name} names another {key}")
+        for key in ("specHash", "vectorsHash", "target")
+        if get(run, key) != get(doc, key)
+    ]
+    out += [
+        Finding("conformance/evidence", path, f"captures/{name} has another {key} than the capture")
+        for key in ("format", "ports")
+        if get(run, key) != get(rec, key)
+    ]
+    return out
 
 
 def raised(rec: object, suites: dict[str | None, object]) -> int | None:
@@ -229,13 +261,18 @@ def contradiction(
 
 def unjudged(b: bundle.Bundle, held: dict[str, tuple[str, object]]) -> list[Finding]:
     """Every file of `captures/` is a capture or a run record by its name, an object, and named
-    by a verdict of its mode: nothing else sits there ungated."""
+    by a verdict of its mode, or a run record by the white verdict judged beside it: nothing else
+    sits there ungated."""
+    verdicts = [d for n, d in b.docs.items() if bundle.kind(n) == "verdict"]
     named = {
         f"{RECORD[m]}.{h}.json"
-        for n, d in b.docs.items()
-        if bundle.kind(n) == "verdict"
-        and (m := bundle.txt(d, "mode")) in RECORD
-        and (h := bundle.txt(d, "inputsHash"))
+        for d in verdicts
+        if (m := bundle.txt(d, "mode")) in RECORD and (h := bundle.txt(d, "inputsHash"))
+    }
+    named |= {
+        f"run.{h}.json"
+        for d in verdicts
+        if bundle.txt(d, "mode") == "white" and (h := bundle.txt(d, "runHash"))
     }
     out = []
     for name, (_, doc) in held.items():

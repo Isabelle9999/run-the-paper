@@ -21,7 +21,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 from rtp import hash
 
-SCHEMA_VERSION = "1.2.0"
+SCHEMA_VERSION = "1.3.0"
 
 
 def lowest_terms(s: str) -> str:
@@ -299,6 +299,8 @@ class Verdict(Artifact):
     captureHash: Hex64 | None
     # why nothing is judged, from 1.1.0
     reason: str | None = Field(default=None, exclude_if=lambda s: s is None)
+    # the run of the target a white capture is judged beside, from 1.3.0
+    runHash: Hex64 | None = Field(default=None, exclude_if=lambda s: s is None)
 
     @model_validator(mode="after")
     def outcome_matches_fields(self) -> Self:
@@ -318,6 +320,11 @@ class Verdict(Artifact):
             raise ValueError("a variant verdict names the assignment the code matches")
         if self.outcome != "variant" and self.assignment is not None:
             raise ValueError("only a variant verdict carries an assignment")
+        if self.mode == "black" and self.runHash is not None:
+            raise ValueError("a black-box verdict is its run's, and names no other")
+        since = tuple(int(x) for x in self.schemaVersion.split(".")) >= (1, 3, 0)
+        if self.mode == "white" and self.runHash is None and since:
+            raise ValueError("a white-box verdict names the run its capture is judged beside")
         return self
 
 

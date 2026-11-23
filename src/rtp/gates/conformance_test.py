@@ -216,6 +216,21 @@ def orphan(d: dict[str, Any], f: Path) -> None:
     )
 
 
+def rerun(how: Callable[[dict[str, Any]], object]) -> Change:
+    """the run a white verdict names, changed by `how` and written under its own hash, named"""
+
+    def apply(d: dict[str, Any], f: Path) -> None:
+        doc = doc_of(f / bundle.CAPTURES / f"run.{d['runHash']}.json")
+        how(doc)
+        h = hash.sha256(hash.canonical(doc))
+        (f / bundle.CAPTURES / f"run.{h}.json").write_text(
+            hash.canonical(doc) + "\n", encoding="utf-8"
+        )
+        d.update(runHash=h)
+
+    return apply
+
+
 def stated(_d: dict[str, Any], f: Path) -> None:
     """the property the verdict names, stated and not proved"""
     (p,) = f.glob("spec.*.json")
@@ -229,6 +244,20 @@ TAMPERS: list[tuple[str, str, str, str, Change]] = [
     ("conformance/evidence", "numerical", "black", "naming a capture as its run", as_run),
     ("conformance/evidence", "variant", "white", "beside a file under captures/", junk),
     ("conformance/evidence", "consistent", "black", "beside a run no verdict names", orphan),
+    (
+        "conformance/evidence",
+        "consistent",
+        "white",
+        "naming no run here",
+        lambda d, _f: d.update(runHash=HEX),
+    ),
+    (
+        "conformance/evidence",
+        "structural",
+        "white",
+        "beside a run in another format",
+        rerun(lambda r: r.update(format="binary32")),
+    ),
     (
         "conformance/outcome",
         "consistent",
@@ -603,6 +632,30 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
             raising,
             "a consistent verdict on a run whose target raised on case 1",
         ),
+        (
+            "white",
+            "consistent",
+            lambda d, _f: d.pop("runHash"),
+            "captures/ holds no run of the run hash None",
+        ),
+        (
+            "white",
+            "variant",
+            rerun(lambda r: r["target"].update(entry="another")),
+            "names another target",
+        ),
+        (
+            "white",
+            "structural",
+            rerun(lambda r: r["ports"].update(mask="weights")),
+            "has another ports than the capture",
+        ),
+        (
+            "white",
+            "unsupported",
+            rerun(lambda r: r.update(specHash=HEX)),
+            "names another specHash",
+        ),
     ],
     ids=[
         "a capture hash that is not the inputs hash",
@@ -623,6 +676,10 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
         "a black bound about a graph no run evaluates",
         "a black structural verdict",
         "a judged black verdict on a run that raised",
+        "a white verdict naming no run",
+        "a white verdict beside a run of another target",
+        "a white verdict beside a run of other ports",
+        "a white verdict beside a run of another spec",
     ],
 )
 def test_a_rule_the_tamper_table_does_not_reach_raises_its_finding(
@@ -726,8 +783,7 @@ def test_a_raise_on_a_case_the_suite_does_not_judge_is_no_finding(tmp_path: Path
     (folder / bundle.CAPTURES / f"run.{h}.json").write_text(
         hash.canonical(doc) + "\n", encoding="utf-8"
     )
-    p.unlink()
-    run.unlink()  # no verdict names it now
+    p.unlink()  # its run stays: the white verdict of its target names it
     write(folder, dict(d, inputsHash=h))
     assert gated(tmp_path) == []
 
@@ -778,7 +834,7 @@ def test_log_softmax_is_unsupported_by_name_and_consistent_once_lowered() -> Non
 
 
 def test_every_committed_verdict_names_a_committed_capture() -> None:
-    """and every committed capture is named by a verdict"""
+    """and every committed capture is named by a verdict, every white verdict its run too"""
     for e in contract.specs((ROOT / "specs.json").read_text(encoding="utf-8")):
         folder = ROOT / "artifacts" / e.id.removeprefix("rtp:")
         held = {p.name for p in (folder / bundle.CAPTURES).glob("*.json")}
@@ -786,4 +842,20 @@ def test_every_committed_verdict_names_a_committed_capture() -> None:
         for p in (folder / store.STORE).glob("verdict.*.json"):
             v = contract.Verdict.model_validate(doc_of(p))
             named.add(f"{conformance.RECORD[v.mode]}.{v.inputsHash}.json")
+            if v.mode == "white":
+                assert v.runHash is not None
+                named.add(f"run.{v.runHash}.json")
         assert named == held
+
+
+def test_each_white_verdict_is_judged_beside_a_run_of_its_own_target() -> None:
+    """of its capture's target, format and ports, so the graph gave what the code returns"""
+    for p in sorted((GRPO / store.STORE).glob("verdict.*.json")):
+        v = contract.Verdict.model_validate(doc_of(p))
+        if v.mode == "white":
+            cap = doc_of(GRPO / bundle.CAPTURES / f"capture.{v.inputsHash}.json")
+            run = doc_of(GRPO / bundle.CAPTURES / f"run.{v.runHash}.json")
+            assert {
+                k: run[k] for k in ("target", "format", "ports", "specHash", "vectorsHash")
+            } == {k: cap[k] for k in ("target", "format", "ports", "specHash", "vectorsHash")}
+            assert run["outputs"] is not None

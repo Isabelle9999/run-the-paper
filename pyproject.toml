@@ -41,7 +41,7 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [build-system]
-requires = ["uv_build>=0.8.17,<1.0"]
+requires = ["uv_build>=0.13.9,<1.0"]
 build-backend = "uv_build"
 
 [tool.uv]

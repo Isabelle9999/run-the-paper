@@ -1000,7 +1000,10 @@ def test_sandbox_starts_the_child_under_unshare_on_every_platform(
     ]
     kept, links, hidden, pivot = json.loads(cmd[13])
     assert os.path.realpath(tmp_path) in kept
-    assert os.path.realpath(sysconfig.get_paths()["stdlib"]) in kept
+    paths = sysconfig.get_paths()
+    ps = [Path(sys.executable), *(Path(paths[k]) for k in ("stdlib", "purelib", "platlib"))]
+    need = [os.path.realpath(p) for p in ps if p.exists()]  # as view binds
+    assert all(any(Path(p).is_relative_to(k) for k in kept) for p in need)  # kept or under one
     assert os.path.realpath(cli.ROOT) not in kept  # its fixtures, checks and history hold answers
     assert os.path.realpath(sys.base_prefix) not in kept  # its standard library, not all of it
     assert all(not Path(p).is_relative_to(Path(q)) for p in kept for q in kept if p != q)

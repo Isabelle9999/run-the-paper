@@ -84,6 +84,12 @@ never `structural`: a point outside the suite's enclosure and outside the spec's
 at the format says the values differ, and without a graph a structural difference and a numerical
 one, the reference computed at a lower precision, look alike. A case with no finite value lies
 outside when the suite judges it.
+
+Before either is judged, each record is bound to the documents `latest.json` names
+(`bindRecord`): its file name says the digest of its text, its spec hash is the spec document's
+and its suite hash the default suite's; the engine must write that suite again (`reproduces`);
+and a capture is judged beside a run of its own target, format and ports, a run alone
+(`verdicts`).
 -/
 
 open Lean NN.IR RunThePaper.Vectors RunThePaper.Artifact
@@ -629,5 +635,39 @@ def classifyRun (j : Judge) (r : Run) (h : String) : List Json :=
   match judgeRun j r h with
   | .ok vs => vs
   | .error e => [black j r h "unsupported" [("reason", toJson e)]]
+
+/-- a capture or a run record of text `text` in a file named `name`, bound to the spec of digest
+`sh` and the suite of digest `vh`: the name says the digest of the text, which it gives with the
+record -/
+def bindRecord (sh vh name text : String) : Except String ((Capture ⊕ Run) × String) := do
+  let h := Sha256.digest (text.dropSuffix "\n").toString
+  let d : Capture ⊕ Run ← if name == s!"capture.{h}.json" then
+      .inl <$> (Json.parse text >>= Capture.read)
+    else if name == s!"run.{h}.json" then .inr <$> (Json.parse text >>= Run.read)
+    else throw s!"{name} holds the capture or run of {h}"
+  let (what, s, sv) := match d with
+    | .inl c => ("capture", c.specHash, c.vectorsHash)
+    | .inr r => ("run", r.specHash, r.vectorsHash)
+  unless s == sh do throw s!"the {what} is of the spec {s}, latest.json names {sh}"
+  unless sv == vh do throw s!"the {what} is of the suite {sv}, latest.json names {vh}"
+  return (d, h)
+
+/-- the engine writes the committed default suite `vh` of the spec of digest `sh` again, so the
+cases judged are the ones it states -/
+def reproduces (sh vh : String) (s : Suite) : Except String Unit := do
+  let again := Sha256.digest (vectorsDoc sh s).compress
+  unless again == vh do throw s!"the engine writes the default suite {again}, not the committed {vh}"
+
+/-- the verdicts of bound records: a capture beside the run of its own target, format and ports,
+or a run alone -/
+def verdicts (j : Judge) : (Capture ⊕ Run) × String → Option ((Capture ⊕ Run) × String) →
+    Except String (List Json)
+  | (.inl c, h), some (.inr r, rh) => do
+    unless r.target == c.target && r.format == c.format && r.ports == c.ports do
+      throw "the run is of another target, format or ports than the capture"
+    return classify j c h r rh
+  | (.inr r, h), none => return classifyRun j r h
+  | (.inl _, _), _ => throw "a capture is judged beside a run record of its target"
+  | (.inr _, _), some _ => throw "a run record is judged alone"
 
 end RunThePaper.Conform

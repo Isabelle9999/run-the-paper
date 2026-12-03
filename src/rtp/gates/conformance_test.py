@@ -242,6 +242,24 @@ def rerun(how: Callable[[dict[str, Any]], object]) -> Change:
     return apply
 
 
+def repoint(d: dict[str, Any], f: Path) -> None:
+    """the verdict, its record and the run beside it pointed at another suite, each re-hashed"""
+    vh = suite(f, False)
+    for key, of in (("inputsHash", conformance.RECORD[d["mode"]]), ("runHash", "run")):
+        if d.get(key) is None:
+            continue
+        doc = doc_of(f / bundle.CAPTURES / f"{of}.{d[key]}.json")
+        doc["vectorsHash"] = vh
+        h = hash.sha256(hash.canonical(doc))
+        (f / bundle.CAPTURES / f"{of}.{h}.json").write_text(
+            hash.canonical(doc) + "\n", encoding="utf-8"
+        )
+        d[key] = h
+    d.update(vectorsHash=vh, tolerance=fits(f, vh))
+    if d["mode"] == "white":
+        d.update(captureHash=d["inputsHash"])
+
+
 def stated(_d: dict[str, Any], f: Path) -> None:
     """the property the verdict names, stated and not proved"""
     (p,) = f.glob("spec.*.json")
@@ -284,6 +302,7 @@ TAMPERS: list[tuple[str, str, str, str, Change]] = [
         lambda d, _f: d.pop("reason"),
     ),
     ("conformance/outcome", "unsupported", "black", "with a tolerance", enclosure),
+    ("conformance/outcome", "consistent", "white", "judging another suite", repoint),
     ("conformance/outcome", "variant", "black", "on a run that raised on a case", raising),
     ("conformance/outcome", "structural", "black", "as no producer writes", lambda _d, _f: None),
     ("conformance/assignment", "variant", "white", "pinning one variant only", one_pinned),
@@ -747,6 +766,43 @@ def test_a_rule_the_tamper_table_does_not_reach_raises_its_finding(
     tmp_path: Path, mode: str, outcome: str, change: Change, message: str
 ) -> None:
     assert any(message in m for m in said(tmp_path, mode, outcome, change))
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_verdict_re_pointed_at_another_suite_is_refused_by_the_default_suite_alone(
+    tmp_path: Path, mode: str
+) -> None:
+    """its records and tolerance re-pointed with it, so no other rule sees it"""
+    folder = tree(tmp_path)
+    d, vh = suite(folder, True), suite(folder, False)
+    verdict(mode, "consistent", repoint)(folder)
+    (p,) = (
+        q for q in (folder / store.STORE).glob("verdict.*.json") if doc_of(q)["vectorsHash"] == vh
+    )
+    path = f"artifacts/{folder.name}/{store.STORE}/{p.name}"
+    says = f"the verdict judges the suite {vh}, not the default suite {d} latest.json names"
+    assert {(f.code, f.message) for f in gated(tmp_path) if f.path == path} == {
+        ("conformance/outcome", says)
+    }
+
+
+def test_every_verdict_is_refused_once_latest_json_names_another_suite(tmp_path: Path) -> None:
+    """as when an engine change writes a new default suite under the same spec hash"""
+    folder = tree(tmp_path)
+    d, vh = suite(folder, True), suite(folder, False)
+    latest = doc_of(folder / bundle.LATEST)
+    latest["vectors"] = f"vectors.{vh}.json"
+    (folder / bundle.LATEST).write_text(hash.canonical(latest) + "\n", encoding="utf-8")
+    verdicts = sorted((folder / store.STORE).glob("verdict.*.json"))
+    found = [f for f in gated(tmp_path) if f.message.startswith("the verdict judges")]
+    says = f"the verdict judges the suite {d}, not the default suite {vh} latest.json names"
+    assert sorted(f.path for f in found) == [
+        f"artifacts/{folder.name}/{store.STORE}/{p.name}" for p in verdicts
+    ]
+    assert {(f.code, f.message) for f in found} == {("conformance/outcome", says)}
+    (folder / bundle.LATEST).write_text('{"spec": "a"}\n', encoding="utf-8")
+    says = f"the verdict judges the suite {d}, not the default suite None latest.json names"
+    assert {f.message for f in gated(tmp_path) if f.message.startswith("the verdict")} == {says}
 
 
 def test_a_suite_whose_bounds_do_not_pair_as_rationals_has_no_width() -> None:

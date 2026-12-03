@@ -18,22 +18,10 @@ the capture offers each exported node to.
 open Lean RunThePaper RunThePaper.Vectors RunThePaper.Conform RunThePaper.Artifact
 
 /-- a capture or a run record at a path, bound to the spec of digest `sh` and the suite of digest
-`vh`: its file name says the digest of its text, which it gives with the record -/
+`vh` (`bindRecord`) -/
 def record (sh vh path : String) : IO ((Capture ⊕ Run) × String) := do
-  let text ← IO.FS.readFile path
-  let h := Sha256.digest (text.dropSuffix "\n").toString
   let name := (System.FilePath.mk path).fileName.getD ""
-  let lift {α : Type} (x : Except String α) : IO α := IO.ofExcept (x.mapError IO.userError)
-  let d : Capture ⊕ Run ← if name == s!"capture.{h}.json" then
-      .inl <$> lift (Json.parse text >>= Capture.read)
-    else if name == s!"run.{h}.json" then .inr <$> lift (Json.parse text >>= Run.read)
-    else throw (IO.userError s!"{name} holds the capture or run of {h}")
-  let (what, s, sv) := match d with
-    | .inl c => ("capture", c.specHash, c.vectorsHash)
-    | .inr r => ("run", r.specHash, r.vectorsHash)
-  unless s == sh do throw (IO.userError s!"the {what} is of the spec {s}, latest.json names {sh}")
-  unless sv == vh do throw (IO.userError s!"the {what} is of the suite {sv}, latest.json names {vh}")
-  return (d, h)
+  IO.ofExcept ((bindRecord sh vh name (← IO.FS.readFile path)).mapError IO.userError)
 
 /-- the verdicts of a capture beside the run of its target, or of a run alone, or the reason on
 standard error -/
@@ -42,24 +30,14 @@ def conform (id path : String) (run : Option String) : IO UInt32 := do
     let some l := registry.lookup id | throw (IO.userError s!"rtp_conform links no spec {id}")
     let b ← bound "rtp_conform" id l
     let vh ← committed id
-    let (d, h) ← record b.hash vh path
+    let d ← record b.hash vh path
     let r? ← run.mapM (record b.hash vh)
     let lift {α : Type} (x : Except String α) : IO α := IO.ofExcept (x.mapError IO.userError)
     let s ← lift (defaults b.vars >>= suite l.inputs >>= checked b.ports)
-    let again := Sha256.digest (vectorsDoc b.hash s).compress
-    unless again == vh do
-      throw (IO.userError s!"the engine writes the default suite {again}, not the committed {vh}")
+    lift (reproduces b.hash vh s)
     let j : Judge := { id, specHash := b.hash, vectorsHash := vh, inputs := l.inputs, map := l.map
                        vars := b.vars, ports := b.ports, base := s }
-    let vs ← match d, r? with
-      | .inl c, some (.inr r, rh) =>
-        unless r.target == c.target && r.format == c.format && r.ports == c.ports do
-          throw (IO.userError "the run is of another target, format or ports than the capture")
-        pure (classify j c h r rh)
-      | .inr r, none => pure (classifyRun j r h)
-      | .inl _, _ => throw (IO.userError "a capture is judged beside a run record of its target")
-      | .inr _, some _ => throw (IO.userError "a run record is judged alone")
-    for v in vs do
+    for v in ← lift (verdicts j d r?) do
       IO.println v.compress
     return 0
   catch e =>

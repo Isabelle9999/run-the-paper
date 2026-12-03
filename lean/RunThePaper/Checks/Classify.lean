@@ -47,9 +47,15 @@ once per reading of the standard deviation; the midpoints shifted by one, and th
 the first case not finite, unsupported, never structural, a value outside both enclosures saying
 nothing of the structure; and a target that did not load, or that raised on every case,
 unsupported, naming the reason.
+
+The binding `rtp_conform` makes before it judges: a capture and a run in files named by their
+digests bind, and are refused in a file of another name, of another spec or of another suite; the
+engine writes the default suite again, and one of another digest is refused; a capture beside the
+run of its own graph and a run alone are judged, and a capture beside a run of another format,
+target or ports, a capture alone or beside a capture, and a run beside a second run are refused.
 -/
 
-open Lean RunThePaper RunThePaper.Vectors RunThePaper.Conform
+open Lean RunThePaper RunThePaper.Vectors RunThePaper.Conform RunThePaper.Artifact
 
 /-- a node of a check graph: its kind, its parents, its symbolic shape and its attributes -/
 abbrev Spec := String × List Nat × List String × List (String × Json)
@@ -437,3 +443,111 @@ info: {"assignment":{"rtp:grpo:v:clip":"1/5","rtp:grpo:v:kl":"none","rtp:grpo:v:
 #eval IO.println (lines (capture "binary64" (grpoNodes [0, 1] "6/5"))
   (run := (runOf "binary64" []).mergeObj (Json.mkObj [("outputs", .null),
     ("reason", toJson "ModuleNotFoundError: No module named 'grpo'")])))
+
+/-- how a record of text `doc` binds in a file named by `name` of its digest, the spec `sh` and
+the suite `vh` named, the digest written `h` -/
+def binds (name : String → String) (doc : Json) (sh : String := "spec") (vh : String := "suite") :
+    String :=
+  let h := Sha256.digest doc.compress
+  match bindRecord sh vh (name h) doc.compress with
+  | .ok (.inl _, g) => s!"a capture of {if g == h then "h" else g}"
+  | .ok (.inr _, g) => s!"a run of {if g == h then "h" else g}"
+  | .error e => e.replace h "h"
+
+/-- the Dr. GRPO objective in binary64 as a check capture writes it -/
+def drCap : Json := capture "binary64" drNodes
+
+/-- info: a capture of h -/
+#guard_msgs in
+#eval IO.println (binds (s!"capture.{·}.json") drCap)
+
+/-- info: a run of h -/
+#guard_msgs in
+#eval IO.println (binds (s!"run.{·}.json") (own drCap))
+
+/-- info: capture.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json holds the capture or run of h -/
+#guard_msgs in
+#eval IO.println (binds (fun _ => s!"capture.{"".pushn 'a' 64}.json") drCap)
+
+/-- info: run.h.json.txt holds the capture or run of h -/
+#guard_msgs in
+#eval IO.println (binds (s!"run.{·}.json.txt") (own drCap))
+
+/-- info: the capture is of the spec spec, latest.json names another -/
+#guard_msgs in
+#eval IO.println (binds (s!"capture.{·}.json") drCap (sh := "another"))
+
+/-- info: the run is of the suite suite, latest.json names stale -/
+#guard_msgs in
+#eval IO.println (binds (s!"run.{·}.json") (own drCap) (vh := "stale"))
+
+/-- the outcomes of a capture or a run, each a kind and a document, judged by the check judge
+beside a record or none, or why they are not judged -/
+def paired (d : String × Json) (r? : Option (String × Json)) : String :=
+  let held (k : String) (x : Json) :=
+    bindRecord "spec" "suite" s!"{k}.{Sha256.digest x.compress}.json" x.compress
+  let out := do
+    let s ← defaults grpoVars >>= suite few
+    verdicts (checkJudge s) (← held d.1 d.2) (← r?.mapM fun (k, x) => held k x)
+  match out with
+  | .ok vs => ",".intercalate (vs.map fun v => (v.getObjValAs? String "outcome").toOption.getD "")
+  | .error e => e
+
+/-- the GRPO objective in binary64 as a check capture writes it -/
+def grpoCap : Json := capture "binary64" (grpoNodes [0, 1] "6/5")
+
+/-- info: consistent -/
+#guard_msgs in
+#eval IO.println (paired ("capture", grpoCap) (some ("run", own grpoCap)))
+
+/-- info: consistent -/
+#guard_msgs in
+#eval IO.println (paired ("run", runOf "binary64" (outputsAt [] mid)) none)
+
+/-- info: the run is of another target, format or ports than the capture -/
+#guard_msgs in
+#eval IO.println (paired ("capture", grpoCap) (some ("run", (own grpoCap).mergeObj
+  (Json.mkObj [("format", toJson "binary32")]))))
+
+/-- info: the run is of another target, format or ports than the capture -/
+#guard_msgs in
+#eval IO.println (paired ("capture", grpoCap) (some ("run", (own grpoCap).mergeObj
+  (Json.mkObj [("target", Json.mkObj [("repository", toJson "other.py"),
+    ("entry", toJson "grpo")])]))))
+
+/-- info: the run is of another target, format or ports than the capture -/
+#guard_msgs in
+#eval IO.println (paired ("capture", grpoCap) (some ("run", (own grpoCap).mergeObj
+  (Json.mkObj [("ports", Json.mkObj (["logp", "logpOld", "logpRef", "reward", "weights"].map
+    fun p => (p, toJson p)))]))))
+
+/-- info: a capture is judged beside a run record of its target -/
+#guard_msgs in
+#eval IO.println (paired ("capture", grpoCap) none)
+
+/-- info: a capture is judged beside a run record of its target -/
+#guard_msgs in
+#eval IO.println (paired ("capture", grpoCap) (some ("capture", grpoCap)))
+
+/-- info: a run record is judged alone -/
+#guard_msgs in
+#eval IO.println (paired ("run", own grpoCap) (some ("run", own grpoCap)))
+
+/-- whether the engine writes the default suite of the two cases again, as the suite of digest
+`vh`, its own digest written `h` -/
+def again (vh : String → String) : String :=
+  match defaults grpoVars >>= suite few with
+  | .ok s =>
+    let h := Sha256.digest (vectorsDoc "spec" s).compress
+    match reproduces "spec" (vh h) s with
+    | .ok () => "reproduced"
+    | .error e => e.replace h "h"
+  | .error e => e
+
+/-- info: reproduced -/
+#guard_msgs in
+#eval IO.println (again id)
+
+/-- info: the engine writes the default suite h, not the committed suite -/
+#guard_msgs in
+#eval IO.println (again fun _ => "suite")

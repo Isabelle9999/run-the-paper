@@ -5,7 +5,9 @@ here to read again: a white verdict names a capture of `captures/` and a black o
 each by the digest of its text, and the record is of the spec, the suite and the target the
 verdict names; a white verdict names too the run record of the same target, format and ports
 its capture was judged beside, whose outputs its graph must enclose; every file of `captures/`
-is such a record, and one a verdict names. The rest
+is such a record, and one a verdict names. Every verdict judges the default suite `latest.json`
+names, the one `rtp_conform` binds a record to, so a verdict left on a suite an engine change
+superseded, or pointed at another assignment's suite, is refused. The rest
 re-expresses over the raw documents what the conformance checker decides about an outcome's
 fields: a judged outcome names its suite and was not judged on a record that holds no graph or no
 output, nor on a run whose target raised on a case its suite judges, a black one is never
@@ -33,8 +35,8 @@ from rtp.gates.bundle import Finding
 
 HINTS = {
     "conformance/evidence": "run rtp conform again: a verdict sits beside the record it judged",
-    "conformance/outcome": "a judged outcome names its suite and every judged case returned, a"
-    " black one is never structural",
+    "conformance/outcome": "a verdict judges the default suite latest.json names, a judged outcome"
+    " names it and every judged case returned, a black one is never structural",
     "conformance/assignment": "a variant verdict pins every variant, and not at the default",
     "conformance/localization": "localize at a node of the capture's graphs, with its code",
     "conformance/tolerance": "consistent and variant are a suite's enclosure under within_sound"
@@ -142,11 +144,23 @@ def raised(rec: object, suites: dict[str | None, object]) -> int | None:
     return None
 
 
-def outcome(doc: object, rec: object, suites: dict[str | None, object], path: str) -> list[Finding]:
-    """A judged outcome names its suite and had something to judge, an unsupported one a reason."""
-    o = bundle.txt(doc, "outcome")
+def default(b: bundle.Bundle) -> str | None:
+    """the hash of the suite `latest.json` names, none when it names no suite"""
+    name = bundle.txt(b.docs.get(bundle.LATEST), "vectors")
+    return name.split(".")[1] if name is not None and bundle.kind(name) == "vectors" else None
+
+
+def outcome(
+    doc: object, rec: object, suites: dict[str | None, object], d: str | None, path: str
+) -> list[Finding]:
+    """Every verdict judges the default suite `d`; a judged outcome names its suite and had
+    something to judge, an unsupported one a reason."""
+    o, vh = bundle.txt(doc, "outcome"), bundle.txt(doc, "vectorsHash")
     out = []
-    if o in JUDGED and bundle.txt(doc, "vectorsHash") is None:
+    if vh != d:
+        says = f"the verdict judges the suite {vh}, not the default suite {d} latest.json names"
+        out.append(Finding("conformance/outcome", path, says))
+    if o in JUDGED and vh is None:
         out.append(Finding("conformance/outcome", path, f"a {o} verdict names no suite"))
     if o == "unsupported" and bundle.txt(doc, "reason") is None:
         out.append(Finding("conformance/outcome", path, "an unsupported verdict names no reason"))
@@ -320,7 +334,7 @@ def gate(b: bundle.Bundle) -> list[Finding]:
     specs = [name for name in sorted(b.docs) if bundle.kind(name) == "spec"]
     spec = b.docs[specs[0]] if len(specs) == 1 else None  # the schema gate reports the count
     suites = {binding.content(d): d for n, d in b.docs.items() if bundle.kind(n) == "vectors"}
-    held = records(b.folder)
+    held, d = records(b.folder), default(b)
     seen: dict[tuple[str, str], list[tuple[str, object, str]]] = {}
     out: list[Finding] = []
     for name in sorted(b.docs):
@@ -328,7 +342,7 @@ def gate(b: bundle.Bundle) -> list[Finding]:
             continue
         doc, path = b.docs[name], bundle.at(b, name)
         found, rec = evidence(doc, held, path)
-        out += found + outcome(doc, rec, suites, path) + assignment(doc, spec, path)
+        out += found + outcome(doc, rec, suites, d, path) + assignment(doc, spec, path)
         out += localization(doc, rec, path) + tolerance(doc, suites, path)
         out += contradiction(doc, seen, name, path)
     return out + unjudged(b, held)

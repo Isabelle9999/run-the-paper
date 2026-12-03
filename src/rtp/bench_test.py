@@ -18,11 +18,11 @@ AT = {"rtp:grpo:v:lengthNorm": "false", "rtp:grpo:v:clip": "1/5"}
 
 
 def case(**over: object) -> dict[str, object]:
-    """a white consistent case of `t.py::f` with these fields changed"""
+    """a white consistent case of `pkg/t.py::f` with these fields changed"""
     return {
         "schemaVersion": contract.SCHEMA_VERSION,
         "spec": "rtp:grpo",
-        "target": "t.py::f",
+        "target": "pkg/t.py::f",
         "commit": "c",
         "mode": "white",
         "format": "binary64",
@@ -38,10 +38,10 @@ def case(**over: object) -> dict[str, object]:
 
 def put(root: Path, **cases: dict[str, object]) -> None:
     """case files of these changes to `case`, each canonical, and the manifest pinning them; the
-    commit is that of `t.py` where the project holds the file"""
+    commit is that of `pkg/t.py` where the project holds the file"""
     folder = root / bench.CASES
     folder.mkdir(parents=True, exist_ok=True)
-    t = root / "t.py"
+    t = root / "pkg" / "t.py"
     at = {"commit": "sha256:" + hashlib.sha256(t.read_bytes()).hexdigest()} if t.is_file() else {}
     for name, over in cases.items():
         text = bench.text(bench.Case.model_validate(case(**{**at, **over})))

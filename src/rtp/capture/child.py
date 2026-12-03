@@ -6,9 +6,10 @@ target is loaded it installs an audit hook that refuses sockets, new processes, 
 libraries where Python raises an audit event for them; the sandbox's namespaces contain the rest,
 such as `_posixsubprocess.fork_exec`, which raises none. It exports the target
 function once per shape of the request with `torch.export` in strict mode, whose trace keeps the
-target's own frames, refuses an export whose program gives on the shape's inputs a result that
-differs in a bit from the function's own call, offers every node to the tensor library's
-adapter on its own, and
+target's own frames, refuses an export whose program gives on the shape's inputs, or on the inputs
+of any later case of the shape, a result that differs in a bit from the function's own call, naming
+the case, the later cases a list per shape the request must carry, offers every node to the tensor
+library's adapter on its own, and
 writes per graph every node with its arguments, shape, dtype, source line in the target and the
 adapter's answer, and every lifted constant with its values as exact rationals. A target that does
 not load, does not take the ports, or does not export is written as the reason.
@@ -170,20 +171,29 @@ def run(torch: Any, req: dict[str, Any]) -> dict[str, Any]:
 
     model = type("Target", (torch.nn.Module,), {"forward": forward})()
     dtype, graphs = getattr(torch, DTYPES[req["format"]]), []
-    try:
-        for g in req["graphs"]:
-            xs = tuple(
-                torch.tensor(
-                    [float(Fraction(v)) for v in g[names[q]]["data"]], dtype=dtype
-                ).reshape(g[names[q]]["shape"])
-                for q in order
+
+    def tensors(g: dict[str, Any]) -> tuple[Any, ...]:
+        return tuple(
+            torch.tensor([float(Fraction(v)) for v in g[names[q]]["data"]], dtype=dtype).reshape(
+                g[names[q]]["shape"]
             )
+            for q in order
+        )
+
+    why = "the exported graph does not compute what the function does"
+    later = req["later"]  # required, so no comparison is skipped
+    try:
+        for g, rest in zip(req["graphs"], later, strict=True):
+            xs = tensors(g)
             ep = torch.export.export(model, xs, strict=True)
             if any(s.kind.name != "USER_OUTPUT" for s in ep.graph_signature.output_specs):
                 return reject("torch.export", "the export mutates an input or state")
             if bits(ep.module()(*xs)) != bits(model(*xs)):  # before lowering, which may round
-                why = "the exported graph does not compute what the function does"
                 return reject("torch.export", f"{why} on the case's inputs")
+            for c in rest:  # every later judged case of the shape
+                ys = tensors(c["inputs"])
+                if bits(ep.module()(*ys)) != bits(model(*ys)):
+                    return reject("torch.export", f"{why} on the inputs of case {c['case']}")
             if "log_softmax" in req["lower"]:
                 ep = ep.run_decompositions({torch.ops.aten.log_softmax.int: naive})
             shapes = {names[q]: g[names[q]]["shape"] for q in order}

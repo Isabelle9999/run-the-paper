@@ -3,9 +3,11 @@
 import contextlib
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import threading
 from fractions import Fraction
@@ -262,55 +264,47 @@ UNSHARE = [
     "--kill-child",
     "--mount-proc",  # the new pid namespace's proc alone
 ]
-MASKED = tuple(  # empty in the jail
-    f"/{p}"
-    for p in (
-        "run",
-        "var/run",
-        "tmp",
-        "var/tmp",
-        "dev/shm",
-        "dev/pts",
-        "mnt",
-        "media",
-        "home",
-        "root",
-    )
-)
+SYSTEM = ("/usr/lib", "/lib", "/lib64", "/dev/null", "/dev/urandom", "/proc")  # loader, libraries
+HIDDEN = ("private", "artifacts", "schema", "lean", ".git")  # of a repository, masked
+PIVOT = {"x86_64": 155, "aarch64": 41}  # pivot_root, which libc does not wrap
 JAIL = """\
 import ctypes, json, os, runpy, sys
-c = ctypes.CDLL(None, use_errno=True)
-c.syscall.argtypes = [ctypes.c_long] * 2 + [ctypes.c_char_p, ctypes.c_long] * 2
+c, n = ctypes.CDLL(None, use_errno=True), ctypes.c_long
 c.mount.argtypes = [ctypes.c_char_p] * 3 + [ctypes.c_ulong, ctypes.c_char_p]
 here, ro = os.getcwd(), (1).to_bytes(8, sys.byteorder) + bytes(24)  # mount_attr, rdonly set
-masked, kept, links, hidden = json.loads(sys.argv.pop(1))
+kept, links, hidden, pivot = json.loads(sys.argv.pop(1))
 
 
-def mount(src, at, kind, flags, data):
-    if c.mount(src, at.encode(), kind, flags, data):
+def done(r, at):
+    if r:
         raise OSError(ctypes.get_errno(), f"{os.strerror(ctypes.get_errno())}: {at}")
 
 
-def mask(ps):
-    for p in ps:
-        if os.path.isdir(p):
-            mount(b"tmpfs", p, b"tmpfs", 6, b"mode=755")  # nosuid, nodev
+def mount(src, at, kind, flags, data):
+    done(c.mount(src, at.encode(), kind, flags, data), at)
 
 
-fds = [os.open(p, os.O_PATH) for p in kept]  # held before the masks hide them
-mask(masked)
-for fd, p in zip(fds, kept):
-    os.makedirs(p, exist_ok=True)
-    mount(f"/proc/self/fd/{fd}".encode(), p, None, 4096 | 16384, None)  # bind, recursive
+fds = [(os.open(p, os.O_PATH), os.path.isdir(p)) for p in kept]  # held before the root goes
+mount(b"tmpfs", here, b"tmpfs", 6, b"mode=755")  # the new root, empty; nosuid, nodev
+for (fd, folder), p in zip(fds, kept):
+    os.makedirs(here + p if folder else os.path.dirname(here + p), exist_ok=True)
+    if not folder:
+        open(here + p, "x").close()
+    mount(f"/proc/self/fd/{fd}".encode(), here + p, None, 4096 | 16384, None)  # bind, recursive
     os.close(fd)
-for at, to in links:  # the interpreter's links the masks hid
+for p in hidden:
+    if os.path.isdir(here + p):
+        mount(b"tmpfs", here + p, b"tmpfs", 6, b"mode=755")
+os.makedirs(here + here)
+os.chdir(here)
+done(c.syscall(n(pivot), b".", b"."), "pivot_root")  # the old root stacked on the new
+done(c.umount2(b".", 2), "the old root")  # detached
+os.chdir("/")
+for at, to in links:  # the links on the way to what is bound back
     if not os.path.lexists(at):
         os.makedirs(os.path.dirname(at), exist_ok=True)
         os.symlink(to, at)
-mask(hidden)
-os.makedirs(here, exist_ok=True)
-if c.syscall(442, -100, b"/", 0x8000, ro, 32):  # mount_setattr, recursive
-    raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()))
+done(c.syscall(n(442), n(-100), b"/", n(0x8000), ro, n(32)), "/")  # mount_setattr, recursive
 mount(b"tmpfs", here, b"tmpfs", 6, b"mode=700")
 os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNS)  # a new owner, the mounts locked
 os.chdir(here)
@@ -330,21 +324,30 @@ def chain(p: Path) -> list[list[str]]:
     return out
 
 
-def view(script: Path, keep: list[Path]) -> str:
-    """What the jail mounts: the folders it masks with an empty file system; the ones it binds
-    back, the interpreter, the script's folder and `keep`, never the repository itself; the links
-    to the interpreter it makes again; and the folders of the repository it masks where one of
-    those holds them, `private/` and every one that holds a copy of the expected outputs."""
-    ps = {Path(os.path.realpath(p)) for p in (sys.prefix, sys.base_prefix, script.parent)}
-    ps |= {Path(os.path.realpath(p)) for p in keep}
-    kept = sorted(str(p) for p in ps if not any(q != p and p.is_relative_to(q) for q in ps))
-    links = chain(Path(sys.executable).absolute())
-    hidden = [str(ROOT / p) for p in ("private", "artifacts", "schema", "lean", ".git")]
-    return json.dumps([[*MASKED, str(Path.home())], kept, links, hidden])
+def view(script: Path, keep: list[Path], root: Path = ROOT) -> str:
+    """What the jail shows on its empty root: the paths it binds back, the interpreter's file, its
+    standard library and shared library, the site-packages it imports from, `SYSTEM`, the
+    script's folder and `keep`, never a repository itself; the links on the way to them it makes
+    again; the folders of `HIDDEN` it masks, of this repository and of the target's, where a
+    folder bound back holds them; and this machine's number of `pivot_root`."""
+    paths = sysconfig.get_paths()
+    ps = [Path(sys.executable), *(Path(paths[k]) for k in ("stdlib", "purelib", "platlib"))]
+    if sysconfig.get_config_var("Py_ENABLE_SHARED"):
+        ps.append(Path(sysconfig.get_config_var("LIBDIR"), sysconfig.get_config_var("INSTSONAME")))
+    ps = [p.absolute() for p in (*ps, *map(Path, SYSTEM), script.parent, *keep) if p.exists()]
+    real = {Path(os.path.realpath(p)) for p in ps}
+    kept = sorted(str(p) for p in real if not any(q != p and p.is_relative_to(q) for q in real))
+    links = list(dict.fromkeys(tuple(x) for p in ps for x in chain(p)))
+    hidden = list(dict.fromkeys(str(r / p) for r in (ROOT, root) for p in HIDDEN))
+    return json.dumps([kept, links, hidden, PIVOT.get(platform.machine(), -1)])
 
 
 def sandbox(
-    script: Path, request: str, timeout: float = TIMEOUT, keep: list[Path] | None = None
+    script: Path,
+    request: str,
+    timeout: float = TIMEOUT,
+    keep: list[Path] | None = None,
+    root: Path = ROOT,
 ) -> tuple[int | None, str, str]:
     """Run a child script contained: its exit code, its result and its log.
 
@@ -352,13 +355,14 @@ def sandbox(
     descriptor, whose number is its argument: the result is what it writes there, and standard
     output and standard error are its log, never read as a result. `unshare` starts it in a
     session of its own, with no controlling terminal, and in new user, mount, network and process
-    namespaces with a proc of its own; there, before the script runs, an empty file system is
-    mounted on every folder of `MASKED` and on the user's home, so no socket of the host, such as
-    a session bus, no terminal of the user and no file of the user is reached; the interpreter,
-    the script's folder and the folders of `keep` are bound back, not the repository, whose
-    suites, fixtures, checks and history hold the expected outputs, and where a folder bound back
-    holds the repository's `private/`, `artifacts/`, `schema/`, `lean/` or `.git/` they are
-    masked in turn; every mount is made read-only, a fresh empty file
+    namespaces with a proc of its own; there, before the script runs, its root is an empty file
+    system onto which only what `view` names is bound back, read-only: the interpreter, the
+    libraries it loads, two devices, its proc, the script's folder and the folders of `keep`, so
+    no socket of the host, such as a session bus, no terminal and no file of the user or of the
+    system is reached, nor a repository, whose suites, fixtures, checks and history hold the
+    expected outputs; where a folder bound back holds the `HIDDEN` folders of this repository or
+    of `root`, the target's, they are masked in turn; the old root is detached, every mount is
+    made read-only, a fresh empty file
     system is mounted on its folder, the one writable path, its home and its temporary folder,
     and a user namespace nested in the first locks the mounts read-only. It and every process it
     starts have no network but a loopback that is down, and all of them die with `unshare`, which
@@ -369,7 +373,7 @@ def sandbox(
     jail = shutil.which("unshare") if sys.platform == "linux" else None
     if jail is None:
         raise OSError(f"the sandbox needs Linux namespaces and unshare, which {sys.platform} lacks")
-    cmd = [jail, *UNSHARE, sys.executable, "-I", "-c", JAIL, view(script, keep or [])]
+    cmd = [jail, *UNSHARE, sys.executable, "-I", "-c", JAIL, view(script, keep or [], root)]
     r, w = os.pipe()
     got: list[bytes] = []
     with os.fdopen(r, "rb") as res, tempfile.TemporaryDirectory() as tmp:
@@ -472,37 +476,57 @@ def checkout(cmd: str, t: contract.Target, tmp: Path) -> tuple[Path, Path] | Non
     return root, root / (module.replace(".", "/") + ".py")
 
 
+def inside(cmd: str, root: Path, file: Path) -> bool:
+    """whether a target's folder lies inside its repository, so binding it back binds no root;
+    printed when not"""
+    if Path(os.path.realpath(root)).is_relative_to(os.path.realpath(file.parent)):
+        print(f"{cmd}: a target must sit in a folder of its own inside the repository")
+        return False
+    return True
+
+
 def captured(
     id: str, text: str, ports: dict[str, str], fmt: str, lowered: list[str]
 ) -> tuple[Path, graph.Capture] | int:
     """The capture of one target against a spec's default suite, and the spec's folder.
 
-    The function is exported once per distinct shape of the suite's judged cases, in the sandbox,
+    The function is exported once per distinct shape of the suite's judged cases, at the first,
+    and compared bit for bit with its own call on every judged case of the shape, in the sandbox,
     from a temporary clone at its commit for a repository target; a refused operator, a target
-    that does not load or export, and a child that does not finish are the capture's rejection.
+    that does not load or export or whose export differs from it on a case, named by its number
+    from 1, and a child that does not finish are the capture's rejection.
     An unknown id or port exits 2; torch missing, a spec without a suite, a failed clone or
-    adapter, a sandbox that cannot contain the child, or a child result that does not read
-    exits 1.
+    adapter, a target at its repository's top folder, a sandbox that cannot contain the child, or
+    a child result that does not read exits 1.
     """
     b = bound("rtp capture", id, text, ports)
     if isinstance(b, int):
         return b
     folder, spec, suite, t, ports = b
     shapes: dict[str, dict[str, object]] = {}
-    for c in suite.cases:
+    later: dict[str, list[dict[str, object]]] = {}
+    for k, c in enumerate(suite.cases, 1):  # counted as rtp_conform counts
         if c.outputs:  # a judged case
             key = hash.canonical({n: t.shape for n, t in c.inputs.items()})
-            shapes.setdefault(key, {n: t.model_dump(mode="json") for n, t in c.inputs.items()})
+            inputs: dict[str, object] = {n: t.model_dump(mode="json") for n, t in c.inputs.items()}
+            if key in shapes:
+                later[key].append({"case": k, "inputs": inputs})
+            else:
+                shapes[key], later[key] = inputs, []
     with tempfile.TemporaryDirectory() as tmp:
         at = checkout("rtp capture", t, Path(tmp))
         if at is None:
             return 1
         root, file = at
+        if not inside("rtp capture", root, file):
+            return 1
         code, out, err = lake(["exe", "rtp_conform", "adapter"])
         if code != 0:
             print(f"rtp capture: rtp_conform adapter failed\n{err}")
             return 1
-        (Path(tmp) / "adapter.py").write_text(out, encoding="utf-8")
+        adapter = Path(tmp) / "adapter" / "adapter.py"  # a folder of its own, not the clone's
+        adapter.parent.mkdir()
+        adapter.write_text(out, encoding="utf-8")
         request = {
             "file": str(file),
             "function": t.entry.rpartition(":")[2],
@@ -510,12 +534,15 @@ def captured(
             "ports": ports,
             "format": fmt,
             "graphs": list(shapes.values()),
+            "later": list(later.values()),
             "lower": lowered,
-            "adapter": str(Path(tmp) / "adapter.py"),
+            "adapter": str(adapter),
         }
         try:
-            keep = [Path(tmp), file.parent]  # the adapter and a clone, the target's folder
-            done, out, err = sandbox(Path(child.__file__), json.dumps(request), keep=keep)
+            keep = [adapter.parent, file.parent]  # the target's folder, never its root
+            done, out, err = sandbox(
+                Path(child.__file__), json.dumps(request), keep=keep, root=root
+            )
         except OSError as x:
             print(f"rtp capture: {x}")
             return 1
@@ -562,8 +589,8 @@ def ran(id: str, text: str, ports: dict[str, str], fmt: str) -> tuple[Path, reco
 
     The target is called in the sandbox, from a temporary clone at its commit for a repository
     target; a target that does not load and a child that does not finish are the run's reason.
-    Exits as `bound` does, and 1 on a failed clone, a sandbox that cannot contain the child, or a
-    child result that does not read.
+    Exits as `bound` does, and 1 on a failed clone, a target at its repository's top folder, a
+    sandbox that cannot contain the child, or a child result that does not read.
     """
     b = bound("rtp conform", id, text, ports)
     if isinstance(b, int):
@@ -571,7 +598,7 @@ def ran(id: str, text: str, ports: dict[str, str], fmt: str) -> tuple[Path, reco
     folder, spec, suite, t, ports = b
     with tempfile.TemporaryDirectory() as tmp:
         at = checkout("rtp conform", t, Path(tmp))
-        if at is None:
+        if at is None or not inside("rtp conform", *at):
             return 1
         request = {
             "file": str(at[1]),
@@ -584,8 +611,10 @@ def ran(id: str, text: str, ports: dict[str, str], fmt: str) -> tuple[Path, reco
             ],
         }
         try:
-            keep = [Path(tmp), at[1].parent]  # a clone, the target's folder
-            done, out, err = sandbox(Path(runner.__file__), json.dumps(request), keep=keep)
+            keep = [at[1].parent]  # the target's folder, never its root
+            done, out, err = sandbox(
+                Path(runner.__file__), json.dumps(request), keep=keep, root=at[0]
+            )
         except OSError as x:
             print(f"rtp conform: {x}")
             return 1
@@ -618,36 +647,49 @@ def conform(
 ) -> int:
     """Judge one target against a spec and write each verdict to `artifacts/<name>/verdicts/`.
 
-    The target is captured, or with `black` run on every case of the default suite; the spec's
-    module is built and `rtp_conform` judges the capture or the run record. Every line it prints
+    The target is captured and, in a sandbox process of its own, run on every case of the default
+    suite as a black box, or with `black` only run; the spec's module is built and `rtp_conform`
+    judges the capture beside the run record, or the run record alone. A white verdict holds only
+    where the run's outputs lie in the graph's enclosure, a check of the graph against the code's
+    own outputs, not of good faith: the target runs in the process that writes each record and can
+    write any values there. Every line it prints
     is loaded as a `Verdict` and written canonically as `verdict.<hash>.json`, with its outcome and
-    where it separates or the assignment it matches. Nothing is written when a step fails: the
+    where it separates or the assignment it matches. Nothing is written when a step fails: each
     record is removed again unless an earlier run wrote it. Exits as the capture or run does, and
     1 when the build or `rtp_conform` fails or prints no verdict.
     """
-    made = ran(id, text, ports, fmt) if black else captured(id, text, ports, fmt, lowered)
-    if isinstance(made, int):
-        return made
-    folder, doc = made
-    kind = "run" if isinstance(doc, record.Run) else "capture"
-    path = folder / bundle.CAPTURES / f"{kind}.{hash.hash_of(doc)}.json"
-    earlier = path.exists()
-    if isinstance(doc, record.Run):
-        record.write(folder, doc)
-    else:
-        graph.write(folder, doc)
+    first = ran(id, text, ports, fmt) if black else captured(id, text, ports, fmt, lowered)
+    if isinstance(first, int):
+        return first
+    folder, made = first[0], [first[1]]
+    if not black:  # the same target, its outputs as a black box
+        second = ran(id, text, ports, fmt)
+        if isinstance(second, int):
+            return second
+        made.append(second[1])
+    paths, earlier = [], []
+    for doc in made:
+        kind = "run" if isinstance(doc, record.Run) else "capture"
+        paths.append(folder / bundle.CAPTURES / f"{kind}.{hash.hash_of(doc)}.json")
+        earlier.append(paths[-1].exists())
+        if isinstance(doc, record.Run):
+            record.write(folder, doc)
+        else:
+            graph.write(folder, doc)
     entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
-    found = judged(id, next(e.module for e in entries if e.id == id), path)
+    found = judged(id, next(e.module for e in entries if e.id == id), *paths)
     verdicts = [] if isinstance(found, str) else found
     asked = [assigned(id, v) for v in verdicts if variant(v)]
     suites = [s for s in asked if isinstance(s, contract.Vectors)]
     why = [found] if isinstance(found, str) else [s for s in asked if isinstance(s, str)]
     if why:
-        if not earlier:
-            path.unlink()
+        for p, was in zip(paths, earlier, strict=True):
+            if not was:
+                p.unlink()
         print(f"rtp conform: {why[0]}")
         return 1
-    print(f"wrote {path.relative_to(ROOT).as_posix()}")
+    for p in paths:
+        print(f"wrote {p.relative_to(ROOT).as_posix()}")
     for s in suites:
         p = folder / f"vectors.{hash.hash_of(s)}.json"
         text = hash.canonical(s.model_dump(mode="json")) + "\n"
@@ -684,13 +726,16 @@ def assigned(id: str, v: contract.Verdict) -> contract.Vectors | str:
     return s
 
 
-def judged(id: str, module: str, path: Path) -> list[contract.Verdict] | str:
-    """the verdicts `rtp_conform` prints for a capture or a run record, or why there are none"""
+def judged(
+    id: str, module: str, path: Path, run: Path | None = None
+) -> list[contract.Verdict] | str:
+    """the verdicts `rtp_conform` prints for a capture beside the run record of its target, or for
+    a run record alone, or why there are none"""
     code, out, err = lake(["build", module])
     if code != 0:
         return f"lake build {module} failed\n{out}{err}"
-    at = Path(os.path.relpath(path, ROOT / "lean")).as_posix()
-    code, out, err = lake(["exe", "rtp_conform", id, at])
+    at = [Path(os.path.relpath(p, ROOT / "lean")).as_posix() for p in (path, run) if p]
+    code, out, err = lake(["exe", "rtp_conform", id, *at])
     if code != 0:
         return f"rtp_conform {id} failed\n{err}"
     try:
@@ -700,15 +745,18 @@ def judged(id: str, module: str, path: Path) -> list[contract.Verdict] | str:
     return verdicts or f"rtp_conform {id} printed no verdict"
 
 
-Judged = tuple[graph.Capture | record.Run, list[contract.Verdict], list[contract.Vectors]]
+Judged = tuple[
+    graph.Capture | record.Run, list[record.Run], list[contract.Verdict], list[contract.Vectors]
+]
 
 
 def committed(c: benchmark.Case, b: Bound) -> Judged | str | None:
-    """The committed record a fresh run of a case is made on, the committed verdicts that name it
-    and the committed suite each variant's tolerance names; none when no record is committed, or
-    why the record, its verdicts or a suite is refused. A record is the case's when it is of its
-    mode and names the spec, the default suite, the target, the format, the ports and the
-    lowering a fresh run names; the `export` check makes each such record again."""
+    """The committed record a fresh run of a case is made on, the committed run each white
+    verdict names beside it, the committed verdicts that name it and the committed suite each
+    variant's tolerance names; none when no record is committed, or why the record, its verdicts,
+    a run or a suite is refused. A record is the case's when it is of its mode and names the spec,
+    the default suite, the target, the format, the ports and the lowering a fresh run names; the
+    `export` check makes each such record again."""
     folder, spec, suite, t, ports = b
     black = c.mode == "black"
     model: type[graph.Capture | record.Run] = record.Run if black else graph.Capture
@@ -737,6 +785,13 @@ def committed(c: benchmark.Case, b: Bound) -> Judged | str | None:
         found += [v] if v.inputsHash == h else []
     if not found:
         return f"no committed verdict names {p.name}"
+    beside: list[record.Run] = []
+    for r in sorted({v.runHash for v in found if v.runHash}):
+        q = folder / bundle.CAPTURES / f"run.{r}.json"
+        try:
+            beside.append(named(q, record.Run))
+        except (OSError, ValueError, TypeError):
+            return f"{q.name}, the run {p.name} is judged beside, is not committed"
     own: list[contract.Vectors] = []
     for v in filter(variant, found):
         q = folder / f"vectors.{v.tolerance.id if v.tolerance else ''}.json"
@@ -744,13 +799,14 @@ def committed(c: benchmark.Case, b: Bound) -> Judged | str | None:
             own.append(named(q, contract.Vectors))
         except (OSError, ValueError, TypeError):
             return f"{q.name}, the suite a variant of {p.name} names, is not committed"
-    return doc, found, own
+    return doc, beside, found, own
 
 
 def fresh(c: benchmark.Case, module: str) -> Judged | str:
-    """the record of one case made as `rtp conform` makes it, in a temporary folder rather than
-    under `artifacts/`, the verdicts `rtp_conform` prints for it and each variant's suite, checked
-    but not written; or the step that failed"""
+    """the record of one case made as `rtp conform` makes it, a white capture beside a black run
+    of its target, in a temporary folder rather than under `artifacts/`, the verdicts
+    `rtp_conform` prints for it and each variant's suite, checked but not written; or the step
+    that failed"""
     made = (
         ran(c.spec, c.target, c.ports, c.format)
         if c.mode == "black"
@@ -758,27 +814,33 @@ def fresh(c: benchmark.Case, module: str) -> Judged | str:
     )
     if isinstance(made, int):
         return f"exit {made}"
-    doc = made[1]
+    docs: list[graph.Capture | record.Run] = [made[1]]
+    if c.mode == "white":  # the same target, its outputs as a black box
+        second = ran(c.spec, c.target, c.ports, c.format)
+        if isinstance(second, int):
+            return f"exit {second}"
+        docs.append(second[1])
     with tempfile.TemporaryDirectory() as tmp:
-        if isinstance(doc, record.Run):
-            path = record.write(Path(tmp), doc)
-        else:
-            path = graph.write(Path(tmp), doc)
-        found = judged(c.spec, module, path)
+        paths = [
+            record.write(Path(tmp), d) if isinstance(d, record.Run) else graph.write(Path(tmp), d)
+            for d in docs
+        ]
+        found = judged(c.spec, module, *paths)
     if isinstance(found, str):
         return found
     asked = [assigned(c.spec, v) for v in found if variant(v)]
     why = next((s for s in asked if isinstance(s, str)), None)
     if why is not None:
         return why
-    return doc, found, [s for s in asked if isinstance(s, contract.Vectors)]
+    beside = [d for d in docs[1:] if isinstance(d, record.Run)]
+    return docs[0], beside, found, [s for s in asked if isinstance(s, contract.Vectors)]
 
 
 def rerun(c: benchmark.Case, modules: dict[str, str]) -> list[contract.Verdict] | str:
     """the verdicts of one case: those committed beside the record a fresh run is made on, where
     that record is committed, and else those of a fresh run (`fresh`); each verdict held to every
-    rule the conformance gate applies to a verdict over its record, the spec, the default suite
-    and the variants' suites; or the step or the first rule that failed"""
+    rule the conformance gate applies to a verdict over its record, the run beside a capture, the
+    spec, the default suite and the variants' suites; or the step or the first rule that failed"""
     if c.spec not in modules:
         return f"specs.json lists no spec {c.spec}"
     b = bound("rtp conform" if c.mode == "black" else "rtp capture", c.spec, c.target, c.ports)
@@ -788,19 +850,24 @@ def rerun(c: benchmark.Case, modules: dict[str, str]) -> list[contract.Verdict] 
     made = fresh(c, modules[c.spec]) if kept is None else kept
     if isinstance(made, str):
         return made
-    doc, found, own = made
+    doc, beside, found, own = made
     suites: dict[str | None, object] = {
         hash.hash_of(s): s.model_dump(mode="json") for s in [b[2], *own]
     }
     rec = doc.model_dump(mode="json")
-    name = f"{'run' if c.mode == 'black' else 'capture'}.{hash.hash_of(doc)}.json"
-    held: dict[str, tuple[str, object]] = {name: (hash.hash_of(doc), rec)}
+    held: dict[str, tuple[str, object]] = {
+        f"{'run' if isinstance(r, record.Run) else 'capture'}.{hash.hash_of(r)}.json": (
+            hash.hash_of(r),
+            r.model_dump(mode="json"),
+        )
+        for r in [doc, *beside]
+    }
     spec = b[1].model_dump(mode="json")
     seen: dict[tuple[str, str], list[tuple[str, object, str]]] = {}
     for v in found:
         d = v.model_dump(mode="json")
         says = conformance.evidence(d, held, c.target)[0]
-        says += conformance.outcome(d, rec, suites, c.target)
+        says += conformance.outcome(d, rec, suites, hash.hash_of(b[2]), c.target)
         says += conformance.assignment(d, spec, c.target)
         says += conformance.localization(d, rec, c.target)
         says += conformance.tolerance(d, suites, c.target)

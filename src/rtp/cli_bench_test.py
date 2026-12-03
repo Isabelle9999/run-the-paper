@@ -13,6 +13,7 @@ from rtp.cli_test import (
     PROVED,
     STRUCTURAL,
     VARIANT,
+    Answer,
     benched,
     judge,
     runner_sandbox,
@@ -20,6 +21,7 @@ from rtp.cli_test import (
     stored,
 )
 from rtp.gates import store
+from rtp.run import child as runner
 
 VARIED: dict[str, object] = {
     "outcome": "variant",
@@ -37,10 +39,10 @@ def unreachable(monkeypatch: pytest.MonkeyPatch) -> list[object]:
 
 
 def conformed(folder: Path, monkeypatch: pytest.MonkeyPatch, over: dict[str, object]) -> Path:
-    """the capture `rtp conform` commits for `t.py::f` with this verdict, and its path"""
+    """the capture `rtp conform` commits for `pkg/t.py::f` with this verdict, and its path"""
     monkeypatch.setattr(cli, "lake", judge([], benched(folder, over)))
     monkeypatch.setattr(cli, "sandbox", sandbox([]))
-    assert cli.main(["conform", "rtp:grpo", "t.py::f"]) == 0
+    assert cli.main(["conform", "rtp:grpo", "pkg/t.py::f"]) == 0
     (p,) = (folder / "captures").glob("capture.*.json")
     return p
 
@@ -70,7 +72,7 @@ def test_bench_reads_a_committed_run_record_for_a_black_case(
     black: dict[str, object] = {"mode": "black", "captureHash": None}
     monkeypatch.setattr(cli, "lake", judge([], benched(folder, black)))
     monkeypatch.setattr(cli, "sandbox", runner_sandbox([]))
-    assert cli.conform("rtp:grpo", "t.py::f", {"logp": "x"}, "binary32", [], True) == 0
+    assert cli.conform("rtp:grpo", "pkg/t.py::f", {"logp": "x"}, "binary32", [], True) == 0
     put(tmp_path, black={"mode": "black", "format": "binary32", "ports": {"logp": "x"}})
     ran = unreachable(monkeypatch)
     capsys.readouterr()
@@ -112,6 +114,12 @@ def suiteless(folder: Path, rec: Path) -> str:
     return f"vectors.{hash.hash_of(VARIANT)}.json, the suite a variant of {rec.name} names,"
 
 
+def runless(folder: Path, rec: Path) -> str:
+    (p,) = (folder / "captures").glob("run.*.json")
+    p.unlink()
+    return f"{p.name}, the run {rec.name} is judged beside, is not committed"
+
+
 def stray_verdict(folder: Path, _rec: Path) -> str:
     (folder / store.STORE / f"verdict.{'0' * 64}.json").write_text("{}\n", encoding="utf-8")
     return f"verdict.{'0' * 64}.json is no verdict: "
@@ -128,7 +136,7 @@ def twice(folder: Path, rec: Path) -> str:
         update={"graphs": None, "rejection": graph.Rejection(operator="o", source="", reason="r")}
     )
     graph.write(folder, other)
-    return "2 committed capture records are made on t.py::f"
+    return "2 committed capture records are made on pkg/t.py::f"
 
 
 def foreign(key: str, value: str, why: Callable[[Path], str]) -> Callable[[Path, Path], str]:
@@ -150,6 +158,7 @@ def foreign(key: str, value: str, why: Callable[[Path], str]) -> Callable[[Path,
     [
         gone,
         suiteless,
+        runless,
         stray_verdict,
         stray_record,
         twice,
@@ -163,6 +172,7 @@ def foreign(key: str, value: str, why: Callable[[Path], str]) -> Callable[[Path,
     ids=[
         "no verdict",
         "no suite",
+        "no run",
         "stray verdict",
         "stray record",
         "two records",
@@ -232,6 +242,27 @@ def test_bench_counts_a_case_whose_fresh_run_cannot_start_as_a_mismatch(
     assert capsys.readouterr().out.splitlines()[1:] == [
         "rtp capture: rtp_conform adapter failed",
         "no native compiler",
+        "ok   consistent != failed: exit 1",
+        "1 cases, 1 differ",
+    ]
+
+
+def test_bench_counts_a_white_case_whose_run_beside_its_capture_fails_as_a_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stored(tmp_path, monkeypatch)
+    put(tmp_path, ok={})
+    capture = sandbox([])
+
+    def run(script: Path, request: str, keep: list[Path], root: Path) -> Answer:
+        if script == Path(runner.__file__):
+            raise OSError("the sandbox cannot contain the child: unshare failed")
+        return capture(script, request, keep, root)
+
+    monkeypatch.setattr(cli, "sandbox", run)
+    assert cli.bench([]) == 1
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        "rtp conform: the sandbox cannot contain the child: unshare failed",
         "ok   consistent != failed: exit 1",
         "1 cases, 1 differ",
     ]

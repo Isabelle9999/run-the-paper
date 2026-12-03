@@ -3,15 +3,20 @@
 `rtp conform` writes a verdict beside the capture or the run record it judged, so the evidence is
 here to read again: a white verdict names a capture of `captures/` and a black one a run record,
 each by the digest of its text, and the record is of the spec, the suite and the target the
-verdict names; every file of `captures/` is such a record, and one a verdict names. The rest
+verdict names; a white verdict names too the run record of the same target, format and ports
+its capture was judged beside, whose outputs its graph must enclose; every file of `captures/`
+is such a record, and one a verdict names. Every verdict judges the default suite `latest.json`
+names, the one `rtp_conform` binds a record to, so a verdict left on a suite an engine change
+superseded, or pointed at another assignment's suite, is refused. The rest
 re-expresses over the raw documents what the conformance checker decides about an outcome's
 fields: a judged outcome names its suite and was not judged on a record that holds no graph or no
 output, nor on a run whose target raised on a case its suite judges, a black one is never
 `structural`, an unsupported one names its reason and no tolerance, a variant verdict pins every
 declared variant at an assignment other than the default, a localization is a node of every graph
-of the capture with that node's code, `consistent` is the suite's enclosure, a `structural` the
-one bound the checker proves for its graph evaluation, a variant's enclosure is a committed suite
-of its own assignment, no verdict is `numerical`, for no theorem bounds the IEEE comparison and
+of the capture with that node's code, `consistent` is the suite's enclosure, every enclosure
+under `within_sound` at the width of the suite it names, a `structural` the separation
+`apart_sound` proves, a variant's enclosure is a committed suite of its own assignment, no verdict
+is `numerical`, for no theorem bounds the IEEE comparison and
 `rtp_conform` prints none, and no two verdicts of one record contradict each other. Whether the
 code computes what the verdict says is the checker's answer, which this gate never recomputes: it
 runs no Lean.
@@ -21,19 +26,21 @@ import contextlib
 import hashlib
 import json
 import re
+from fractions import Fraction
 from pathlib import Path
 
 from rtp import migrate
-from rtp.gates import binding, bundle, structure
+from rtp.gates import binding, bundle, structure, vectors
 from rtp.gates.bundle import Finding
 
 HINTS = {
     "conformance/evidence": "run rtp conform again: a verdict sits beside the record it judged",
-    "conformance/outcome": "a judged outcome names its suite and every judged case returned, a"
-    " black one is never structural",
+    "conformance/outcome": "a verdict judges the default suite latest.json names, a judged outcome"
+    " names it and every judged case returned, a black one is never structural",
     "conformance/assignment": "a variant verdict pins every variant, and not at the default",
     "conformance/localization": "localize at a node of the capture's graphs, with its code",
-    "conformance/tolerance": "consistent and variant are a suite's enclosure, none is numerical",
+    "conformance/tolerance": "consistent and variant are a suite's enclosure under within_sound"
+    " at its width, structural is apart_sound, none is numerical",
     "conformance/contradiction": "a record has one verdict, or one variant verdict per assignment",
 }
 
@@ -46,7 +53,8 @@ BOUND = {  # the tolerance source of an outcome in a mode
     ("white", "variant"): "enclosure",
     ("black", "variant"): "enclosure",
 }
-PROVED = "RunThePaper.Conform.Ieee.eval_contains"  # the bound of a white structural verdict
+PROVED = "RunThePaper.Conform.apart_sound"  # the bound of a white structural verdict
+WITHIN = "RunThePaper.Conform.within_sound"  # the theorem an enclosure's comparison rests on
 HELD = re.compile(r"(capture|run)\.[0-9a-f]{64}\.json")  # what rtp conform writes to captures/
 
 
@@ -93,7 +101,37 @@ def evidence(
         for key in ("specHash", "vectorsHash", "target")
         if get(rec, key) != get(doc, key)
     ]
-    return out, rec
+    return out + beside(doc, rec, held, path), rec
+
+
+def beside(
+    doc: object, rec: object, held: dict[str, tuple[str, object]], path: str
+) -> list[Finding]:
+    """A white verdict names the run record its capture was judged beside: committed under the
+    digest of its text, of the verdict's spec, suite and target, and of the capture's format and
+    ports, the same target run as a black box."""
+    if bundle.txt(doc, "mode") != "white":
+        return []
+    h = bundle.txt(doc, "runHash")
+    name = f"run.{h}.json"
+    if h is None or name not in held:
+        says = f"captures/ holds no run of the run hash {h}"
+        return [Finding("conformance/evidence", path, says)]
+    digest, run = held[name]
+    out = []
+    if digest != h:
+        out.append(Finding("conformance/evidence", path, f"captures/{name} hashes to {digest}"))
+    out += [
+        Finding("conformance/evidence", path, f"captures/{name} names another {key}")
+        for key in ("specHash", "vectorsHash", "target")
+        if get(run, key) != get(doc, key)
+    ]
+    out += [
+        Finding("conformance/evidence", path, f"captures/{name} has another {key} than the capture")
+        for key in ("format", "ports")
+        if get(run, key) != get(rec, key)
+    ]
+    return out
 
 
 def raised(rec: object, suites: dict[str | None, object]) -> int | None:
@@ -106,11 +144,23 @@ def raised(rec: object, suites: dict[str | None, object]) -> int | None:
     return None
 
 
-def outcome(doc: object, rec: object, suites: dict[str | None, object], path: str) -> list[Finding]:
-    """A judged outcome names its suite and had something to judge, an unsupported one a reason."""
-    o = bundle.txt(doc, "outcome")
+def default(b: bundle.Bundle) -> str | None:
+    """the hash of the suite `latest.json` names, none when it names no suite"""
+    name = bundle.txt(b.docs.get(bundle.LATEST), "vectors")
+    return name.split(".")[1] if name is not None and bundle.kind(name) == "vectors" else None
+
+
+def outcome(
+    doc: object, rec: object, suites: dict[str | None, object], d: str | None, path: str
+) -> list[Finding]:
+    """Every verdict judges the default suite `d`; a judged outcome names its suite and had
+    something to judge, an unsupported one a reason."""
+    o, vh = bundle.txt(doc, "outcome"), bundle.txt(doc, "vectorsHash")
     out = []
-    if o in JUDGED and bundle.txt(doc, "vectorsHash") is None:
+    if vh != d:
+        says = f"the verdict judges the suite {vh}, not the default suite {d} latest.json names"
+        out.append(Finding("conformance/outcome", path, says))
+    if o in JUDGED and vh is None:
         out.append(Finding("conformance/outcome", path, f"a {o} verdict names no suite"))
     if o == "unsupported" and bundle.txt(doc, "reason") is None:
         out.append(Finding("conformance/outcome", path, "an unsupported verdict names no reason"))
@@ -173,13 +223,32 @@ def localization(doc: object, rec: object, path: str) -> list[Finding]:
     return []
 
 
+def width(suite: object) -> str | None:
+    """the widest enclosure a suite writes, zero when it writes none, as `rtp_conform` records it;
+    none when a bound is no rational the contract takes or the bounds do not pair"""
+    w = Fraction(0)
+    for c in bundle.lst(suite, "cases"):
+        for e in bundle.obj(c, "outputs").values():
+            lo, hi = bundle.lst(e, "lo"), bundle.lst(e, "hi")
+            if len(lo) != len(hi):
+                return None
+            for x, y in zip(lo, hi, strict=True):
+                a, b = vectors.rat(x), vectors.rat(y)
+                if a is None or b is None:
+                    return None
+                w = max(w, b - a)
+    return str(w)
+
+
 def tolerance(doc: object, suites: dict[str | None, object], path: str) -> list[Finding]:
     """The tolerance an outcome is judged with: its source, and the suite or the bound it names.
 
-    A variant's enclosure is a suite committed beside the verdict, of the verdict's assignment and
-    not the default suite: `rtp conform` writes the suite of every assignment it reports. A
-    numerical verdict has no tolerance the producer writes, whatever it names or none: no theorem
-    bounds the IEEE comparison, so `rtp_conform` prints no numerical verdict.
+    An enclosure names `within_sound`, the output within twice the suite's width of the spec's
+    value, and that width, the widest enclosure of the committed suite its id names. A variant's
+    enclosure is a suite committed beside the verdict, of the verdict's assignment and not the
+    default suite: `rtp conform` writes the suite of every assignment it reports. A numerical
+    verdict has no tolerance the producer writes, whatever it names or none: no theorem bounds the
+    IEEE comparison, so `rtp_conform` prints no numerical verdict.
     """
     tol = bundle.obj(doc, "tolerance")
     o, src, i = bundle.txt(doc, "outcome"), bundle.txt(tol, "source"), bundle.txt(tol, "id")
@@ -200,6 +269,13 @@ def tolerance(doc: object, suites: dict[str | None, object], path: str) -> list[
     own = i in suites and bundle.obj(suites[i], "assignment") == bundle.obj(doc, "assignment")
     if src == "enclosure" and o == "variant" and (i == vh or not own):
         says = f"the enclosure {i} is no suite of the verdict's assignment"
+        out.append(Finding("conformance/tolerance", path, says))
+    if src == "enclosure" and get(tol, "theorem") != WITHIN:
+        says = f"the enclosure rests on {get(tol, 'theorem')}, not {WITHIN}"
+        out.append(Finding("conformance/tolerance", path, says))
+    w = width(suites[i]) if i in suites else None
+    if src == "enclosure" and (w is None or get(tol, "width") != w):
+        says = f"the width {get(tol, 'width')} is not the widest enclosure of a committed suite {i}"
         out.append(Finding("conformance/tolerance", path, says))
     if src == "proved_bound" and i != PROVED:
         says = f"the bound {i} is not {PROVED}"
@@ -229,13 +305,18 @@ def contradiction(
 
 def unjudged(b: bundle.Bundle, held: dict[str, tuple[str, object]]) -> list[Finding]:
     """Every file of `captures/` is a capture or a run record by its name, an object, and named
-    by a verdict of its mode: nothing else sits there ungated."""
+    by a verdict of its mode, or a run record by the white verdict judged beside it: nothing else
+    sits there ungated."""
+    verdicts = [d for n, d in b.docs.items() if bundle.kind(n) == "verdict"]
     named = {
         f"{RECORD[m]}.{h}.json"
-        for n, d in b.docs.items()
-        if bundle.kind(n) == "verdict"
-        and (m := bundle.txt(d, "mode")) in RECORD
-        and (h := bundle.txt(d, "inputsHash"))
+        for d in verdicts
+        if (m := bundle.txt(d, "mode")) in RECORD and (h := bundle.txt(d, "inputsHash"))
+    }
+    named |= {
+        f"run.{h}.json"
+        for d in verdicts
+        if bundle.txt(d, "mode") == "white" and (h := bundle.txt(d, "runHash"))
     }
     out = []
     for name, (_, doc) in held.items():
@@ -253,7 +334,7 @@ def gate(b: bundle.Bundle) -> list[Finding]:
     specs = [name for name in sorted(b.docs) if bundle.kind(name) == "spec"]
     spec = b.docs[specs[0]] if len(specs) == 1 else None  # the schema gate reports the count
     suites = {binding.content(d): d for n, d in b.docs.items() if bundle.kind(n) == "vectors"}
-    held = records(b.folder)
+    held, d = records(b.folder), default(b)
     seen: dict[tuple[str, str], list[tuple[str, object, str]]] = {}
     out: list[Finding] = []
     for name in sorted(b.docs):
@@ -261,7 +342,7 @@ def gate(b: bundle.Bundle) -> list[Finding]:
             continue
         doc, path = b.docs[name], bundle.at(b, name)
         found, rec = evidence(doc, held, path)
-        out += found + outcome(doc, rec, suites, path) + assignment(doc, spec, path)
+        out += found + outcome(doc, rec, suites, d, path) + assignment(doc, spec, path)
         out += localization(doc, rec, path) + tolerance(doc, suites, path)
         out += contradiction(doc, seen, name, path)
     return out + unjudged(b, held)

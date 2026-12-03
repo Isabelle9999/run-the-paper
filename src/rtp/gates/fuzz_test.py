@@ -52,8 +52,8 @@ OUTCOMES = ("consistent", "numerical", "structural", "variant", "unsupported")
 
 class Folder(NamedTuple):
     """One drawn spec: the entry a runner reads it through, its documents by kind, the capture
-    or run record its verdict judged, by its kind, and the suite of a variant verdict's
-    assignment beside the default one."""
+    or run record its verdict judged and the run a white verdict's capture is judged beside, by
+    their kind, and the suite of a variant verdict's assignment beside the default one."""
 
     entry: contract.SpecEntry
     docs: dict[str, dict[str, Any]]
@@ -267,6 +267,12 @@ def verdict(
     cases = len(of_suite[1]["cases"])
     of, rec = held(draw, mode, outcome != "unsupported", base, ports, cases)
     h = hash.sha256(hash.canonical(rec))
+    records = {of: rec}
+    if mode == "white":  # the run of the same target its capture is judged beside
+        run = {k: rec[k] for k in ("schemaVersion", "specHash", "vectorsHash", "target")}
+        run |= {"format": rec["format"], "ports": rec["ports"], "reason": None}
+        run["outputs"] = [{"value": {"shape": [], "data": ["0"]}} for _ in range(cases)]
+        records["run"] = run
     where = None
     if outcome == "structural" and mode == "white":
         nodes = rec["graphs"][0]["nodes"]
@@ -276,9 +282,10 @@ def verdict(
             "clause": draw(st.sampled_from([c["id"] for c in cs])),
             "code": f"{n['aten']} at {n['source']}",
         }
-    tolerance = {"source": "proved_bound", "id": conformance.PROVED}
+    tolerance: dict[str, Any] = {"source": "proved_bound", "id": conformance.PROVED}
     if outcome == "consistent":
-        tolerance = {"source": "enclosure", "id": of_suite[0]}
+        tolerance = {"source": "enclosure", "id": of_suite[0], "theorem": conformance.WITHIN}
+        tolerance["width"] = conformance.width(of_suite[1])
     assigned, suites = None, []
     if outcome == "variant":  # every variant pinned, one of them off its default
         first = vs[0]
@@ -287,7 +294,8 @@ def verdict(
         suites = [suite(draw, of_spec, assigned, spec["signature"], full)]
         own = hash.sha256(hash.canonical(suites[0]))
         assume(own != of_suite[0])  # the default suite is no variant's enclosure
-        tolerance = {"source": "enclosure", "id": own}
+        tolerance = {"source": "enclosure", "id": own, "theorem": conformance.WITHIN}
+        tolerance["width"] = conformance.width(suites[0])
     why = {"tolerance": None, "reason": draw(WORDS)} if outcome == "unsupported" else {}
     doc = {
         **base,
@@ -300,7 +308,9 @@ def verdict(
         "captureHash": h if mode == "white" else None,
         **why,
     }
-    return doc, {of: rec}, suites
+    if mode == "white":
+        doc["runHash"] = hash.sha256(hash.canonical(records["run"]))
+    return doc, records, suites
 
 
 def prose(draw: st.DrawFn, parts: list[str]) -> str:
@@ -458,9 +468,9 @@ def drop(folder: Path) -> None:
 
 
 def unrecord(folder: Path) -> None:
-    """The capture or run record the verdict judged, removed."""
-    (p,) = (folder / bundle.CAPTURES).iterdir()
-    p.unlink()
+    """The capture or run record the verdict judged, the one its inputs hash names, removed."""
+    d = doc_at(folder, "verdict")[1]
+    (folder / bundle.CAPTURES / f"{conformance.RECORD[d['mode']]}.{d['inputsHash']}.json").unlink()
 
 
 def resource(d: dict[str, Any]) -> None:

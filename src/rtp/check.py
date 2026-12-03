@@ -560,10 +560,11 @@ def lean_lint() -> bool:
     return lean_build() and run(["lake", "lint"], LEAN)[0] == 0
 
 
-def inputs(data: bytes) -> str | None:
-    """the inputs hash a stored verdict names, none when it is no JSON or names none"""
+def inputs(data: bytes, key: str = "inputsHash") -> str | None:
+    """the inputs hash a stored verdict names, or the hash at `key`, none when it is no JSON or
+    names none"""
     try:
-        return bundle.txt(json.loads(data), "inputsHash")
+        return bundle.txt(json.loads(data), key)
     except ValueError:
         return None
 
@@ -591,6 +592,9 @@ def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path
     `rtp_conform` judges it as `rtp conform` did: the verdicts it prints are exactly the committed
     verdicts whose inputs
     hash names the record, byte for byte, and a record no committed verdict names is a finding.
+    A capture is judged beside the one run record its verdicts name, which must be committed and
+    is made again as a black run of the same target; such a run is no record of its own unless a
+    verdict's inputs hash names it.
     The suite of each variant it prints is the one `rtp_vectors` writes for its assignment. A file
     of `captures/` that reads as neither a capture nor a run record is no record. Gives what is
     wrong, and the committed verdicts and suites judged here.
@@ -612,15 +616,23 @@ def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path
     specs = {e.id.removeprefix("rtp:"): e for e in entries}
     bad: list[str] = []
     judged: set[Path] = set()
+    docs = dict(held)
+    verdicts = [
+        (q, data.replace(b"\r\n", b"\n"))  # git stores lf
+        for q, data in before.items()
+        if q.parent.name == store.STORE and q.name.startswith("verdict.")
+    ]
+    beside = {(q.parent.parent, inputs(data, "runHash")) for q, data in verdicts}
+    own = {(q.parent.parent, inputs(data)) for q, data in verdicts}
     for p, doc in held:
         folder, rel = p.parent.parent, p.relative_to(ROOT).as_posix()
         named = {
-            q: data.replace(b"\r\n", b"\n")  # git stores lf
-            for q, data in before.items()
-            if q.parent == folder / store.STORE
-            and q.name.startswith("verdict.")
-            and inputs(data) == p.name.split(".")[1]
+            q: data
+            for q, data in verdicts
+            if q.parent == folder / store.STORE and inputs(data) == p.name.split(".")[1]
         }
+        if not named and (folder, p.name.split(".")[1]) in beside:
+            continue  # judged with the capture it is beside
         judged |= named.keys()
         if not named:
             bad.append(f"{rel}: no committed verdict names it")
@@ -628,18 +640,35 @@ def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path
         if e is None:
             bad.append(f"{rel}: specs.json lists no spec of {folder.name}")
             continue
-        what = "run" if isinstance(doc, record.Run) else "capture"
-        if doc.target.commit.startswith("sha256:"):
-            again = recaptured(e.id, doc)
-            if f"wrote {rel}" not in again.splitlines():
-                bad.append(f"{rel}: a fresh {what} of its target does not write it\n{again}")
-        elif named:  # one no verdict names is refused above
-            bad.append(
-                f"{rel}: a {what} of a repository target is not made again here,"
-                " so it cannot be committed"
-            )
-        p.write_bytes(before[p])
-        out = cli.judged(e.id, e.module, p)
+        runs = sorted({inputs(data, "runHash") or "" for data in named.values()})
+        pair = [p]
+        if isinstance(doc, graph.Capture):
+            if not named:
+                continue  # no run to judge it beside, and refused above
+            q = folder / bundle.CAPTURES / f"run.{runs[0]}.json"
+            if len(runs) != 1 or q not in docs:
+                says = f"{len(runs)} run records, not one" if len(runs) != 1 else ""
+                says = says or f"the run record {q.name}, which is not committed"
+                bad.append(f"{rel}: its verdicts name {says}")
+                continue
+            pair.append(q)
+        for r in pair:
+            if r != p and (folder, r.name.split(".")[1]) in own:
+                continue  # made again as a record of its own
+            at, it = r.relative_to(ROOT).as_posix(), docs[r]
+            what = "run" if isinstance(it, record.Run) else "capture"
+            if it.target.commit.startswith("sha256:"):
+                again = recaptured(e.id, it)
+                if f"wrote {at}" not in again.splitlines():
+                    bad.append(f"{at}: a fresh {what} of its target does not write it\n{again}")
+            elif named:  # one no verdict names is refused above
+                bad.append(
+                    f"{at}: a {what} of a repository target is not made again here,"
+                    " so it cannot be committed"
+                )
+        for r in pair:
+            r.write_bytes(before[r])
+        out = cli.judged(e.id, e.module, *pair)
         if isinstance(out, str):
             bad.append(f"{rel}: rtp_conform did not judge it\n{out}")
             continue

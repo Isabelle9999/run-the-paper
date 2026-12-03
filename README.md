@@ -41,15 +41,17 @@ is left to conformance, which reads the graph. Cards come next.
 Conformance judges an implementation against a spec. A target is a file of
 this repository, `<file.py>::<function>`, or a repository at a full commit,
 `<path-or-url>@<commit>::<module>:<function>`. The target runs in Linux
-namespaces with every mount read-only but its own temporary folder, no
-network, and its result on a pipe of its own; where the kernel cannot make
+namespaces on an empty root onto which only the interpreter, its packages,
+the system's libraries and the target's own folder are bound back, every
+mount read-only but its own temporary folder, no network, and its result on
+a pipe of its own; where the kernel cannot make
 them, nothing runs and the command exits 1. A verdict is about the code as
 it ran; code written to deceive its own capture is outside what it claims:
 
 ```powershell
 uv sync --group capture                         # torch
 uv run rtp capture <id> <target>                # artifacts/<name>/captures/capture.<hash>.json
-uv run rtp conform <id> <target>                # the capture, then verdicts/verdict.<hash>.json
+uv run rtp conform <id> <target>                # the capture and a run, then verdicts/verdict.<hash>.json
 uv run rtp conform <id> <target> --black        # captures/run.<hash>.json, then a black verdict
 ```
 
@@ -71,8 +73,21 @@ at the IEEE carrier, for which no theorem bounds the comparison, so
 `numerical` is not emitted. A verdict says the code agrees with the spec
 on the judged inputs within the tolerance it names, not that the method
 works; a white verdict judges the graph `torch.export` traced, which the
-capture checks bit for bit against the function's own call on one case of
-each shape.
+capture checks bit for bit against the function's own call on every judged
+case of each shape. `rtp conform` also runs the function as a black box, in
+a sandbox process of its own, and passes that run record beside the
+capture: a white verdict names it, and is `unsupported` unless every output
+the run recorded lies in the captured graph's enclosure at the format on
+every judged case. Both check the captured graph against the code's own
+outputs, which catches real divergence, such as a lowering that differs
+from the eager kernel; neither checks good faith. The sandbox protects the
+repository, the checker, the artifacts, the user's files, terminal and
+network from the target, but the target runs in the processes that write
+its capture and its run record, so code that detects it is judged can
+return any values, and no check in its own process can prevent that. A
+verdict is about the code as it runs and assumes the code does not act
+against the judge. A target sits in a folder of its own inside its
+repository; one at the top folder is refused.
 
 The conformance runs of GRPO's benchmark targets, `benchmark/targets/grpo/`,
 are committed under `artifacts/grpo/`. In white mode the reference
@@ -105,14 +120,15 @@ uv run rtp bench --freeze   # benchmark/manifest.json from the case files; runs 
 `rtp bench` reads a case whose record is committed under `captures/` (the
 record of its mode that names the spec, the default suite, the target, the
 format, the ports and the lowering a fresh run names) from that record, the
-committed verdicts that name it and the committed suite each variant names,
+committed verdicts that name it, the committed run a white verdict is judged
+beside and the committed suite each variant names,
 with neither Lean nor the sandbox; the `export` check makes each such record
 and its verdicts again. A case with no committed record is captured or run
 as `rtp conform` would, judged by `rtp_conform` in a temporary folder, and
 a variant is refused whose tolerance does not name the suite `rtp_vectors`
 writes for its assignment. Either way every verdict is held to the
 conformance gate's evidence, outcome, assignment, localization, tolerance and
-contradiction rules over the record it names, nothing is
+contradiction rules over the records it names, nothing is
 written under `artifacts/`, and one row per case is printed:
 its name, the verdicts it
 expects (the outcome, the clause a white structural verdict is localized at,
@@ -181,7 +197,7 @@ stops at the first failure:
 | `lean-usage` | an executable that does not print its usage and exit 2 |
 | `lean-lint` | a finding of Batteries' environment linters (`lake lint`) |
 | `export` | a committed spec document, vector suite or `latest.json` that differs from what a fresh `rtp export` and `rtp vectors` of `specs.json` write, one they write that is not committed, or a committed file neither writes, but for the gate's reports and what `rtp conform` captured under `captures/` |
-| `gates` | a finding of any gate on a committed artifact: a document its model refuses, a part that does not belong or resolve, an axiom a record claims beyond the kernel's three or a pin this repository does not hold, a name or a hash that does not bind, a suite case whose enclosure is empty or misses its shape, whose ports are not the signature's at one size per dimension, or an exact suite that widens or is not at format exact, a verdict whose capture or run record is not under `captures/` for its mode, does not hash to its name or names another spec, suite or target, a file of `captures/` that is no capture or run record a verdict names, a judged outcome with no suite, on a record that rejects or on a run whose target raised on a judged case, a black `structural` one, an unsupported one without a reason or with a tolerance, a variant that leaves a variant open or sits at the default assignment, a localization at a node the capture's graphs lack or with another node's code, a `consistent` tolerance that is not the suite's enclosure, a `structural` one that is not the bound proved in `RunThePaper.Conform` or a `numerical` one that is not the theorem of a property the spec proves, or a committed gate report that is not the one a fresh run writes; the corpus report names the coverage values no spec carries yet and fails nothing |
+| `gates` | a finding of any gate on a committed artifact: a document its model refuses, a part that does not belong or resolve, an axiom a record claims beyond the kernel's three or a pin this repository does not hold, a name or a hash that does not bind, a suite case whose enclosure is empty or misses its shape, whose ports are not the signature's at one size per dimension, or an exact suite that widens or is not at format exact, a verdict whose capture or run record is not under `captures/` for its mode, does not hash to its name or names another spec, suite or target, a file of `captures/` that is no capture or run record a verdict names, a judged outcome with no suite, on a record that rejects or on a run whose target raised on a judged case, a black `structural` one, an unsupported one without a reason or with a tolerance, a variant that leaves a variant open or sits at the default assignment, a localization at a node the capture's graphs lack or with another node's code, a `consistent` tolerance that is not the suite's enclosure, a `consistent` or `variant` enclosure that does not rest on `within_sound` or whose width is not the widest enclosure of the suite it names, a `structural` one that is not `apart_sound` or a `numerical` one that is not the theorem of a property the spec proves, or a committed gate report that is not the one a fresh run writes; the corpus report names the coverage values no spec carries yet and fails nothing |
 | `bench` | a frozen benchmark case whose `rtp bench` verdicts differ from what it expects, a case file that is not its canonical case, or a manifest that does not pin exactly the case files by their digests; it runs `rtp bench` with the `capture` group synced, so it needs torch, and a Lean build only for a case whose record is not committed |
 | `mutation` | more than 20% of the substrate's mutants surviving its tests |
 

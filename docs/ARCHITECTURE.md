@@ -123,7 +123,11 @@ fed in.
 - Run (black mode, `--black`). The function is called in the same sandbox
   on every case of the default suite, and the run record,
   `captures/run.<hash>.json`, holds each output as the exact rationals of its
-  floats, or the reason there is none.
+  floats, or the reason there is none. In white mode the function is run so
+  too, and the white verdict is `unsupported` unless that run's outputs lie
+  in the graph's enclosure: a check of the graph against the code's own
+  outputs, not of good faith, since the target runs in the process that
+  writes each record (ADR 0006).
 - Judgment. The spec's module is built and `lake exe rtp_conform <id>
   <record>` evaluates the graph node by node under the two carriers of
   ADR 0007: the enclosure engine, and IEEE arithmetic in the capture's format
@@ -134,17 +138,20 @@ fed in.
   tolerance; `consistent` when on every judged case
   the output's enclosure at both carriers, over the reals and in every
   execution of the format, meets the suite's enclosure and is no wider, the
-  tolerance that suite; `unsupported`, no proved bound for the IEEE execution
+  tolerance that suite under `within_sound` (the output within twice the
+  suite's width of the spec's value), with the width it used, the suite's
+  widest enclosure; `unsupported`, no proved bound for the IEEE execution
   at the format, when it meets only the spec evaluated at the same IEEE
   carrier, since no theorem bounds that comparison (`Ieee.eval_contains`
   bounds the graph's evaluation, not its distance from the spec), so
   `numerical` is not emitted; `variant`, once per other assignment of the
   variants whose suite encloses it as `consistent` requires, with that
-  assignment and that suite; `unsupported`, no proved bound, naming the
+  assignment and that suite under `within_sound` at that suite's width;
+  `unsupported`, no proved bound, naming the
   assignment, when no other suite encloses it and it meets the spec at the
   IEEE carrier at another assignment; `structural` when on some judged case an enclosure
   of the output at either carrier is disjoint from the suite's, the tolerance
-  `Ieee.eval_contains`, for a graph only: a run, with no graph to tell a
+  `apart_sound` (disjoint enclosures hold different values), for a graph only: a run, with no graph to tell a
   numerical difference from a structural one, is `unsupported` there; and
   otherwise `unsupported`, the graph's enclosure too wide to judge at its
   output. An enclosure with no bounds, an overflow, is never disjoint.
@@ -204,14 +211,16 @@ digest that differs, a file that is not its canonical case. Then each case,
 in file name order, is judged. Where the record a fresh run of it is made on
 is committed, a file of `captures/` of its mode naming the spec, the default
 suite, the target, the format, the ports and the lowering, its verdicts are
-the committed verdicts whose inputs hash names that record and each
+the committed verdicts whose inputs hash names that record, a white
+verdict's run is the committed run record its run hash names, and each
 variant's suite is the committed suite its tolerance names; a second such
 record, a file of `captures/` or `verdicts/` that does not read, no verdict
-naming the record or a variant suite not committed fails the case. Lean and
+naming the record, a run or a variant suite not committed fails the case. Lean and
 the sandbox are not needed there, so the check runs on Windows, and the
 `export` check, which makes every committed record and its verdicts again,
 is what holds them to a fresh run. Where no record is committed the case is
-captured or run through the same steps as `rtp conform`, the record written
+captured or run through the same steps as `rtp conform`, a capture beside a
+black run of its target, the records written
 into a temporary folder and judged there by `rtp_conform`, so a run leaves
 `artifacts/` as it was; the suite of each variant verdict is asked of
 `rtp_vectors` and refused, as `rtp conform` refuses it, unless it is the
@@ -247,8 +256,9 @@ and was not judged on a record that rejects, a black one is never
 reason and no tolerance; a variant pins every variant at an assignment other
 than the default; a localization is a node of every graph of the capture,
 with that node's code; `consistent` is the suite's enclosure, `structural`
-the bound proved in `RunThePaper.Conform`, a `variant` the enclosure of the
-committed suite of its own assignment, and `numerical` is refused: no
+`apart_sound`, a `variant` the enclosure of the committed suite of its own
+assignment, every enclosure under `within_sound` with the width recomputed
+from the suite it names, and `numerical` is refused: no
 theorem bounds the IEEE comparison, and `rtp_conform` prints none. `corpus` is the
 seventh and reads the whole corpus at once: one report per coverage value no
 spec carries yet.

@@ -1,4 +1,5 @@
-"""The run record: what a target gave on every case of a suite, the document black mode judges.
+"""The run record: what a target gave on every case of a suite, the document black mode judges
+and the one a white capture of the same target is judged beside.
 
 The child writes per case the entries that came back, each the exact rational of its float, an
 entry that is not finite as such, or the reason the call raised, and once the reason when the

@@ -20,13 +20,24 @@ enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in th
   have or lacks, a kind the evaluator does not evaluate, graphs that differ across shapes, more
   than 1024 assignments, a case with no graph or a graph that does not evaluate, an output whose
   shape on a judged case is not the suite's;
+- `unsupported`, `the target's outputs do not lie in its captured graph's enclosure at case <n>`:
+  the run of the same target beside the capture, its outputs as a black box, has on judged case
+  `n`, counted from 1, no finite value of the output's shape, or one outside the output's
+  enclosure at the IEEE carrier of the format. This checks the captured graph against the code's
+  own outputs, which catches a real divergence, such as a lowering that differs from the eager
+  kernel; it is no check of good faith. The sandbox protects the repository, the checker, the
+  artifacts, the user's files, terminal and network from the target; a verdict is about the code
+  as it runs and assumes the code does not act against the judge: the target runs in the process
+  that writes each record, so code that detects it is judged can return any values, and no check
+  in its own process can prevent that;
 - `consistent`: the graph's output fits the suite's enclosures at both carriers, over the reals
-  and in every execution of the format, the tolerance the suite's enclosures;
+  and in every execution of the format, the tolerance the suite's enclosures under `within_sound`,
+  with the suite's widest enclosure, the width it doubles;
 - `unsupported`, `no proved bound for the IEEE execution at <format>`: it accords with the spec at
   the IEEE carrier of the format, a comparison no theorem bounds, so `numerical` is not emitted;
 - `variant`: every other assignment of the document's variants, in its order, whose suite's
   enclosures the output fits at both carriers, one verdict per such assignment, the tolerance
-  that suite's enclosures;
+  that suite's enclosures under `within_sound`, with that suite's widest enclosure;
 - `unsupported`, `no proved bound for the IEEE execution at <format>, where the output accords
   with <assignment>`: no other assignment's suite encloses it, and it accords with the spec at
   the IEEE carrier at one of them, the first in the document's order, so a reading the paper
@@ -35,8 +46,8 @@ enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in th
 - `unsupported`, `the graph's enclosure is too wide to judge at node <n>`, the output: on no
   judged case is an enclosure of the output, at either carrier, apart from the suite's, so nothing
   shows a separation;
-- `structural`: localized at the default assignment, over the nodes that are the output or one of
-  its ancestors. An entry of the clause map is realized by such a node when its shape, unit axes
+- `structural`: the tolerance `apart_sound`, localized at the default assignment, over the nodes
+  that are the output or one of its ancestors. An entry of the clause map is realized by such a node when its shape, unit axes
   dropped, is the entry's and it accords with the entry at the IEEE carrier on every judged case;
   the clause is the first entry no node realizes. Its candidates are the nodes that have that
   entry's shape, realize no entry, are no input, descend from exactly the ports the entry's
@@ -73,6 +84,12 @@ never `structural`: a point outside the suite's enclosure and outside the spec's
 at the format says the values differ, and without a graph a structural difference and a numerical
 one, the reference computed at a lower precision, look alike. A case with no finite value lies
 outside when the suite judges it.
+
+Before either is judged, each record is bound to the documents `latest.json` names
+(`bindRecord`): its file name says the digest of its text, its spec hash is the spec document's
+and its suite hash the default suite's; the engine must write that suite again (`reproduces`);
+and a capture is judged beside a run of its own target, format and ports, a run alone
+(`verdicts`).
 -/
 
 open Lean NN.IR RunThePaper.Vectors RunThePaper.Artifact
@@ -407,107 +424,6 @@ def localize (j : Judge) (f : FloatFormat) (gs : List Graph) (g : Graph) (vals :
   | some n => return (some e.clause, n)
   | none => return (none, g.output)
 
-/-- a verdict over inputs of digest `h`: the target, the mode, the capture, an outcome with its
-fields -/
-def doc (j : Judge) (target : Json) (mode h : String) (capture : Json) (outcome : String)
-    (fields : List (String × Json)) : Json :=
-  (Json.mkObj [("schemaVersion", toJson schemaVersion), ("specHash", toJson j.specHash),
-    ("vectorsHash", toJson j.vectorsHash), ("target", target), ("mode", toJson mode),
-    ("outcome", toJson outcome), ("assignment", .null), ("localization", .null),
-    ("tolerance", .null), ("inputsHash", toJson h), ("captureHash", capture)]).mergeObj
-    (Json.mkObj fields)
-
-/-- a verdict of a capture of digest `h`: an outcome with its fields -/
-def verdict (j : Judge) (c : Capture) (h : String) : String → List (String × Json) → Json :=
-  doc j c.target "white" h (toJson h)
-
-/-- a tolerance: its source and its id -/
-def tol (source id : String) : List (String × Json) :=
-  [("tolerance", Json.mkObj [("source", toJson source), ("id", toJson id)])]
-
-/-- the tolerance of a comparison at the IEEE carrier -/
-def proved : List (String × Json) := tol "proved_bound" (toString ``Ieee.eval_contains)
-
-/-- the arguments of a target, by port, are the spec's inputs -/
-def bind (j : Judge) (what : String) (ports : List (String × String)) : Except String Unit := do
-  for (p, _) in ports do
-    unless j.ports.contains p do throw s!"the spec's signature has no input {p}"
-  for p in j.ports do
-    unless ports.any (·.1 == p) do throw s!"the {what} gives the spec's input {p} no argument"
-
-/-- the variants give at most 1024 assignments -/
-def bounded (j : Judge) : Except String Unit := do
-  let count := (j.vars.map (·.options.length)).foldl (· * ·) 1
-  if count > 1024 then throw s!"the spec's variants give {count} assignments, more than 1024"
-
-/-- the outcomes the output `out` of every case decides, each with its fields: `consistent`, or
-`variant` once per other assignment whose suite encloses it; none when no suite does; an error
-when only the spec at the IEEE carrier of format `p` meets it, at the default assignment or, when
-no suite encloses it, at another, no theorem bounding that -/
-def compare (j : Judge) (p : Precision) (vals : List Values) (out : Nat) :
-    Except String (List (String × List (String × Json))) := do
-  let d ← defaults j.vars
-  let f := floatFormat p
-  let fmt := (toJson p).getStr?.toOption.getD ""
-  if enclosed j.base vals out then return [("consistent", tol "enclosure" j.vectorsHash)]
-  if rounded j.inputs f (names d) j.base vals out then
-    throw s!"no proved bound for the IEEE execution at {fmt}"
-  let key (a : Choice) := a.map fun (v, o) => (v.id, o)
-  let others := ((product j.vars).filter (key · != key d)).filterMap fun a =>
-    (suite j.inputs a).toOption.map (a, ·)
-  let found := others.filterMap fun (a, s) =>
-    let as := [("assignment", Json.mkObj (key a |>.map fun (v, o) => (v, toJson o)))]
-    if enclosed s vals out then
-      some ("variant", as ++ tol "enclosure" (Sha256.digest (vectorsDoc j.specHash s).compress))
-    else none
-  if found.isEmpty then
-    if let some (a, _) := others.find? fun (a, s) => rounded j.inputs f (names a) s vals out then
-      let said := (names a).mergeSort (fun x y => decide (x.1 ≤ y.1)) |>.map fun (n, o) => s!"{n}={o}"
-      throw s!"no proved bound for the IEEE execution at {fmt}, where the output accords with \
-        {",".intercalate said}"
-  return found
-
-/-- the verdicts of a capture, or why it cannot be judged -/
-def judge (j : Judge) (c : Capture) (h : String) : Except String (List Json) := do
-  if let some r := c.rejection then throw s!"the capture rejects {r.operator} at {r.source}: {r.reason}"
-  bind j "capture" c.ports
-  for g in c.graphs do
-    unless g.inputs.length == j.ports.length && g.inputs.all (j.ports.contains ·.1) do
-      throw s!"a graph's input nodes {g.inputs.map (·.1)} are not the spec's inputs {j.ports}"
-    for n in g.nodes do
-      unless supported.contains n.kind do
-        throw s!"node {n.id} ({Interop.PyTorch.Wire.tag n.kind}): the kind is not evaluated"
-  let some g := c.graphs[0]? | throw "the capture holds no graph"
-  unless c.graphs.all g.same do throw "the capture's graphs differ across the suite's shapes"
-  unless g.output < g.nodes.size do throw s!"the output {g.output} is no node of the graph"
-  bounded j
-  let f := floatFormat c.format
-  let gvs ← j.base.cases.mapM fun r => do
-    let some g := graphOf c r.inputs
-      | throw s!"the capture has no graph of the shapes {r.inputs.map fun (n, d) => (n, d.shape)}"
-    return (g, ← values f g r.inputs)
-  let vals := gvs.map (·.2)
-  for (r, v) in j.base.cases.zip vals do
-    if let some d := r.out then
-      let s := (v.encl.getD g.output none').shape
-      unless s == d.shape do throw s!"the graph's output has shape {s}, the signature's is {d.shape}"
-  let found ← compare j c.format vals g.output
-  unless found.isEmpty do return found.map fun (o, fs) => verdict j c h o fs
-  unless separates j.base vals g.output do
-    throw s!"the graph's enclosure is too wide to judge at node {g.output}"
-  let (k, n) := localize j f (gvs.map (·.1)) g vals (names (← defaults j.vars))
-  let some k := k | throw s!"the graph separates at node {n}, which no clause covers"
-  let some node := g.nodes[n]? | throw s!"node {n} is no node of the graph"
-  return [verdict j c h "structural" (proved ++ [("localization", Json.mkObj
-    [("node", toJson n), ("clause", toJson s!"{j.id}:c{k}"),
-      ("code", toJson s!"{node.aten} at {node.source}")])])]
-
-/-- the verdicts of a capture of digest `h`: one per line, an unsupported one naming its reason -/
-def classify (j : Judge) (c : Capture) (h : String) : List Json :=
-  match judge j c h with
-  | .ok vs => vs
-  | .error r => [verdict j c h "unsupported" [("reason", toJson r)]]
-
 /-- a run record: what a target gave on every case of the default suite, or why it gave nothing -/
 structure Run where
   /-- the hash of the spec -/
@@ -551,6 +467,143 @@ def Run.read (j : Json) : Except String Run := do
            target := ← j.getObjVal? "target"
            ports := ← entries (← j.getObjVal? "ports") fromJson? }
 
+/-- a recorded value lies in an enclosure: between its bounds, anywhere in one with none, which
+claims nothing (`Encl.Encloses`) -/
+def holds (q : ℚ) : Encl → Bool
+  | some I => decide (I.lo ≤ q ∧ q ≤ I.hi)
+  | none => true
+
+/-- the target's own outputs, run as a black box, lie in the enclosure of the graph's output at
+the IEEE carrier on every judged case: a finite value of its shape, every entry between its
+bounds. A graph judged white gives at least what the code returns, which catches a lowering that
+differs from the eager kernel; the target writes both records, so this is no check of good faith -/
+def ran (j : Judge) (r : Run) (vals : List Values) (out : Nat) : Except String Unit := do
+  for ((c, v), k) in (j.base.cases.zip vals).zipIdx do
+    let e := v.ieee.getD out none'
+    let inside := match r.outputs[k]? with
+      | some (some d) => d.shape == e.shape && d.data.size == e.data.size &&
+          (d.data.zip e.data).all fun (q, x) => holds q x
+      | _ => false
+    if c.out.isSome && !inside then
+      throw s!"the target's outputs do not lie in its captured graph's enclosure at case {k + 1}"
+  unless r.outputs.length == j.base.cases.length do
+    throw s!"the run records {r.outputs.length} outputs for the suite's {j.base.cases.length} cases"
+
+/-- a verdict over inputs of digest `h`: the target, the mode, the capture, an outcome with its
+fields -/
+def doc (j : Judge) (target : Json) (mode h : String) (capture : Json) (outcome : String)
+    (fields : List (String × Json)) : Json :=
+  (Json.mkObj [("schemaVersion", toJson schemaVersion), ("specHash", toJson j.specHash),
+    ("vectorsHash", toJson j.vectorsHash), ("target", target), ("mode", toJson mode),
+    ("outcome", toJson outcome), ("assignment", .null), ("localization", .null),
+    ("tolerance", .null), ("inputsHash", toJson h), ("captureHash", capture)]).mergeObj
+    (Json.mkObj fields)
+
+/-- a verdict of a capture of digest `h` beside the run of digest `rh`: an outcome with its
+fields -/
+def verdict (j : Judge) (c : Capture) (h rh : String) (o : String) (fs : List (String × Json)) :
+    Json :=
+  doc j c.target "white" h (toJson h) o (("runHash", toJson rh) :: fs)
+
+/-- a tolerance: its source, its id and what more it names -/
+def tol (source id : String) (more : List (String × Json) := []) : List (String × Json) :=
+  [("tolerance", Json.mkObj ([("source", toJson source), ("id", toJson id)] ++ more))]
+
+/-- what the enclosure of a suite names beside its id: the theorem its comparison rests on, the
+output within twice the suite's width of the spec's value, and that width, the widest enclosure of
+the cases the suite judges -/
+def reach (s : Suite) : List (String × Json) :=
+  [("theorem", toJson (toString ``within_sound)), ("width", toJson (toString (maxWidth s)))]
+
+/-- the tolerance of a separation: apart enclosures hold different values -/
+def proved : List (String × Json) := tol "proved_bound" (toString ``apart_sound)
+
+/-- the arguments of a target, by port, are the spec's inputs -/
+def bind (j : Judge) (what : String) (ports : List (String × String)) : Except String Unit := do
+  for (p, _) in ports do
+    unless j.ports.contains p do throw s!"the spec's signature has no input {p}"
+  for p in j.ports do
+    unless ports.any (·.1 == p) do throw s!"the {what} gives the spec's input {p} no argument"
+
+/-- the variants give at most 1024 assignments -/
+def bounded (j : Judge) : Except String Unit := do
+  let count := (j.vars.map (·.options.length)).foldl (· * ·) 1
+  if count > 1024 then throw s!"the spec's variants give {count} assignments, more than 1024"
+
+/-- the outcomes the output `out` of every case decides, each with its fields: `consistent`, or
+`variant` once per other assignment whose suite encloses it; none when no suite does; an error
+when only the spec at the IEEE carrier of format `p` meets it, at the default assignment or, when
+no suite encloses it, at another, no theorem bounding that -/
+def compare (j : Judge) (p : Precision) (vals : List Values) (out : Nat) :
+    Except String (List (String × List (String × Json))) := do
+  let d ← defaults j.vars
+  let f := floatFormat p
+  let fmt := (toJson p).getStr?.toOption.getD ""
+  if enclosed j.base vals out then
+    return [("consistent", tol "enclosure" j.vectorsHash (reach j.base))]
+  if rounded j.inputs f (names d) j.base vals out then
+    throw s!"no proved bound for the IEEE execution at {fmt}"
+  let key (a : Choice) := a.map fun (v, o) => (v.id, o)
+  let others := ((product j.vars).filter (key · != key d)).filterMap fun a =>
+    (suite j.inputs a).toOption.map (a, ·)
+  let found := others.filterMap fun (a, s) =>
+    let as := [("assignment", Json.mkObj (key a |>.map fun (v, o) => (v, toJson o)))]
+    if enclosed s vals out then
+      some ("variant", as ++
+        tol "enclosure" (Sha256.digest (vectorsDoc j.specHash s).compress) (reach s))
+    else none
+  if found.isEmpty then
+    if let some (a, _) := others.find? fun (a, s) => rounded j.inputs f (names a) s vals out then
+      let said := (names a).mergeSort (fun x y => decide (x.1 ≤ y.1)) |>.map fun (n, o) => s!"{n}={o}"
+      throw s!"no proved bound for the IEEE execution at {fmt}, where the output accords with \
+        {",".intercalate said}"
+  return found
+
+/-- the verdicts of a capture of digest `h`, judged beside the run `r` of digest `rh` of its
+target, or why it cannot be judged -/
+def judge (j : Judge) (c : Capture) (h : String) (r : Run) (rh : String) :
+    Except String (List Json) := do
+  if let some r := c.rejection then throw s!"the capture rejects {r.operator} at {r.source}: {r.reason}"
+  bind j "capture" c.ports
+  for g in c.graphs do
+    unless g.inputs.length == j.ports.length && g.inputs.all (j.ports.contains ·.1) do
+      throw s!"a graph's input nodes {g.inputs.map (·.1)} are not the spec's inputs {j.ports}"
+    for n in g.nodes do
+      unless supported.contains n.kind do
+        throw s!"node {n.id} ({Interop.PyTorch.Wire.tag n.kind}): the kind is not evaluated"
+  let some g := c.graphs[0]? | throw "the capture holds no graph"
+  unless c.graphs.all g.same do throw "the capture's graphs differ across the suite's shapes"
+  unless g.output < g.nodes.size do throw s!"the output {g.output} is no node of the graph"
+  bounded j
+  let f := floatFormat c.format
+  let gvs ← j.base.cases.mapM fun r => do
+    let some g := graphOf c r.inputs
+      | throw s!"the capture has no graph of the shapes {r.inputs.map fun (n, d) => (n, d.shape)}"
+    return (g, ← values f g r.inputs)
+  let vals := gvs.map (·.2)
+  for (r, v) in j.base.cases.zip vals do
+    if let some d := r.out then
+      let s := (v.encl.getD g.output none').shape
+      unless s == d.shape do throw s!"the graph's output has shape {s}, the signature's is {d.shape}"
+  ran j r vals g.output
+  let found ← compare j c.format vals g.output
+  unless found.isEmpty do return found.map fun (o, fs) => verdict j c h rh o fs
+  unless separates j.base vals g.output do
+    throw s!"the graph's enclosure is too wide to judge at node {g.output}"
+  let (k, n) := localize j f (gvs.map (·.1)) g vals (names (← defaults j.vars))
+  let some k := k | throw s!"the graph separates at node {n}, which no clause covers"
+  let some node := g.nodes[n]? | throw s!"node {n} is no node of the graph"
+  return [verdict j c h rh "structural" (proved ++ [("localization", Json.mkObj
+    [("node", toJson n), ("clause", toJson s!"{j.id}:c{k}"),
+      ("code", toJson s!"{node.aten} at {node.source}")])])]
+
+/-- the verdicts of a capture of digest `h` beside the run of digest `rh` of its target: one per
+line, an unsupported one naming its reason -/
+def classify (j : Judge) (c : Capture) (h : String) (r : Run) (rh : String) : List Json :=
+  match judge j c h r rh with
+  | .ok vs => vs
+  | .error e => [verdict j c h rh "unsupported" [("reason", toJson e)]]
+
 /-- a recorded output as the values of a graph whose node 0 is the output: the point at both
 carriers, no value where none came back -/
 def point (o : Option (Dense ℚ)) : Values :=
@@ -582,5 +635,39 @@ def classifyRun (j : Judge) (r : Run) (h : String) : List Json :=
   match judgeRun j r h with
   | .ok vs => vs
   | .error e => [black j r h "unsupported" [("reason", toJson e)]]
+
+/-- a capture or a run record of text `text` in a file named `name`, bound to the spec of digest
+`sh` and the suite of digest `vh`: the name says the digest of the text, which it gives with the
+record -/
+def bindRecord (sh vh name text : String) : Except String ((Capture ⊕ Run) × String) := do
+  let h := Sha256.digest (text.dropSuffix "\n").toString
+  let d : Capture ⊕ Run ← if name == s!"capture.{h}.json" then
+      .inl <$> (Json.parse text >>= Capture.read)
+    else if name == s!"run.{h}.json" then .inr <$> (Json.parse text >>= Run.read)
+    else throw s!"{name} holds the capture or run of {h}"
+  let (what, s, sv) := match d with
+    | .inl c => ("capture", c.specHash, c.vectorsHash)
+    | .inr r => ("run", r.specHash, r.vectorsHash)
+  unless s == sh do throw s!"the {what} is of the spec {s}, latest.json names {sh}"
+  unless sv == vh do throw s!"the {what} is of the suite {sv}, latest.json names {vh}"
+  return (d, h)
+
+/-- the engine writes the committed default suite `vh` of the spec of digest `sh` again, so the
+cases judged are the ones it states -/
+def reproduces (sh vh : String) (s : Suite) : Except String Unit := do
+  let again := Sha256.digest (vectorsDoc sh s).compress
+  unless again == vh do throw s!"the engine writes the default suite {again}, not the committed {vh}"
+
+/-- the verdicts of bound records: a capture beside the run of its own target, format and ports,
+or a run alone -/
+def verdicts (j : Judge) : (Capture ⊕ Run) × String → Option ((Capture ⊕ Run) × String) →
+    Except String (List Json)
+  | (.inl c, h), some (.inr r, rh) => do
+    unless r.target == c.target && r.format == c.format && r.ports == c.ports do
+      throw "the run is of another target, format or ports than the capture"
+    return classify j c h r rh
+  | (.inr r, h), none => return classifyRun j r h
+  | (.inl _, _), _ => throw "a capture is judged beside a run record of its target"
+  | (.inr _, _), some _ => throw "a run record is judged alone"
 
 end RunThePaper.Conform

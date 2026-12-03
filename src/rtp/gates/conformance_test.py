@@ -2,6 +2,7 @@ import json
 import shutil
 from collections import Counter
 from collections.abc import Callable
+from fractions import Fraction
 from itertools import product
 from pathlib import Path
 from typing import Any, get_args
@@ -109,9 +110,14 @@ def bound(folder: Path) -> str:
     return lean
 
 
-def consistent(d: dict[str, Any], _f: Path) -> None:
-    d.update(outcome="consistent", localization=None)
-    d.update(tolerance={"source": "enclosure", "id": d["vectorsHash"]})
+def fits(f: Path, h: str) -> dict[str, Any]:
+    """the enclosure of a suite of the folder as rtp_conform names it, with its theorem and width"""
+    w = conformance.width(doc_of(f / f"vectors.{h}.json"))
+    return {"source": "enclosure", "id": h, "theorem": conformance.WITHIN, "width": w}
+
+
+def consistent(d: dict[str, Any], f: Path) -> None:
+    d.update(outcome="consistent", localization=None, tolerance=fits(f, d["vectorsHash"]))
 
 
 def numerical(d: dict[str, Any], f: Path) -> None:
@@ -189,15 +195,20 @@ def proved_bound(d: dict[str, Any], f: Path) -> None:
 
 
 def enclosure(d: dict[str, Any], f: Path) -> None:
-    d.update(tolerance={"source": "enclosure", "id": suite(f, True)})
+    d.update(tolerance=fits(f, suite(f, True)))
 
 
 def other_suite(d: dict[str, Any], f: Path) -> None:
-    d.update(tolerance={"source": "enclosure", "id": suite(f, False)})
+    d.update(tolerance=fits(f, suite(f, False)))
 
 
 def graph_bound(d: dict[str, Any], _f: Path) -> None:
     d.update(tolerance={"source": "proved_bound", "id": conformance.PROVED})
+
+
+def evaluated(d: dict[str, Any], _f: Path) -> None:
+    """the bound of the graph's evaluation, which shows no separation"""
+    d.update(tolerance={"source": "proved_bound", "id": "RunThePaper.Conform.Ieee.eval_contains"})
 
 
 def junk(_d: dict[str, Any], f: Path) -> None:
@@ -216,6 +227,39 @@ def orphan(d: dict[str, Any], f: Path) -> None:
     )
 
 
+def rerun(how: Callable[[dict[str, Any]], object]) -> Change:
+    """the run a white verdict names, changed by `how` and written under its own hash, named"""
+
+    def apply(d: dict[str, Any], f: Path) -> None:
+        doc = doc_of(f / bundle.CAPTURES / f"run.{d['runHash']}.json")
+        how(doc)
+        h = hash.sha256(hash.canonical(doc))
+        (f / bundle.CAPTURES / f"run.{h}.json").write_text(
+            hash.canonical(doc) + "\n", encoding="utf-8"
+        )
+        d.update(runHash=h)
+
+    return apply
+
+
+def repoint(d: dict[str, Any], f: Path) -> None:
+    """the verdict, its record and the run beside it pointed at another suite, each re-hashed"""
+    vh = suite(f, False)
+    for key, of in (("inputsHash", conformance.RECORD[d["mode"]]), ("runHash", "run")):
+        if d.get(key) is None:
+            continue
+        doc = doc_of(f / bundle.CAPTURES / f"{of}.{d[key]}.json")
+        doc["vectorsHash"] = vh
+        h = hash.sha256(hash.canonical(doc))
+        (f / bundle.CAPTURES / f"{of}.{h}.json").write_text(
+            hash.canonical(doc) + "\n", encoding="utf-8"
+        )
+        d[key] = h
+    d.update(vectorsHash=vh, tolerance=fits(f, vh))
+    if d["mode"] == "white":
+        d.update(captureHash=d["inputsHash"])
+
+
 def stated(_d: dict[str, Any], f: Path) -> None:
     """the property the verdict names, stated and not proved"""
     (p,) = f.glob("spec.*.json")
@@ -229,6 +273,20 @@ TAMPERS: list[tuple[str, str, str, str, Change]] = [
     ("conformance/evidence", "numerical", "black", "naming a capture as its run", as_run),
     ("conformance/evidence", "variant", "white", "beside a file under captures/", junk),
     ("conformance/evidence", "consistent", "black", "beside a run no verdict names", orphan),
+    (
+        "conformance/evidence",
+        "consistent",
+        "white",
+        "naming no run here",
+        lambda d, _f: d.update(runHash=HEX),
+    ),
+    (
+        "conformance/evidence",
+        "structural",
+        "white",
+        "beside a run in another format",
+        rerun(lambda r: r.update(format="binary32")),
+    ),
     (
         "conformance/outcome",
         "consistent",
@@ -244,6 +302,7 @@ TAMPERS: list[tuple[str, str, str, str, Change]] = [
         lambda d, _f: d.pop("reason"),
     ),
     ("conformance/outcome", "unsupported", "black", "with a tolerance", enclosure),
+    ("conformance/outcome", "consistent", "white", "judging another suite", repoint),
     ("conformance/outcome", "variant", "black", "on a run that raised on a case", raising),
     ("conformance/outcome", "structural", "black", "as no producer writes", lambda _d, _f: None),
     ("conformance/assignment", "variant", "white", "pinning one variant only", one_pinned),
@@ -346,6 +405,28 @@ TAMPERS: list[tuple[str, str, str, str, Change]] = [
         other_suite,
     ),
     ("conformance/tolerance", "consistent", "black", "naming the graph's bound", graph_bound),
+    (
+        "conformance/tolerance",
+        "consistent",
+        "white",
+        "resting on another theorem",
+        lambda d, _f: d["tolerance"].update(theorem=conformance.PROVED),
+    ),
+    (
+        "conformance/tolerance",
+        "variant",
+        "black",
+        "with no width",
+        lambda d, _f: d["tolerance"].pop("width"),
+    ),
+    (
+        "conformance/tolerance",
+        "consistent",
+        "black",
+        "with a width that is not the suite s",
+        lambda d, _f: d["tolerance"].update(width="1"),
+    ),
+    ("conformance/tolerance", "structural", "white", "naming the evaluation s bound", evaluated),
 ]
 
 
@@ -545,7 +626,7 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
             lambda d, _f: d.update(
                 tolerance={"source": "proved_bound", "id": "Ieee.eval_contains"}
             ),
-            "the bound Ieee.eval_contains is not RunThePaper.Conform.Ieee.eval_contains",
+            "the bound Ieee.eval_contains is not RunThePaper.Conform.apart_sound",
         ),
         (
             "white",
@@ -565,7 +646,31 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
             "white",
             "structural",
             lambda d, _f: d.update(tolerance={"source": "proved_bound", "id": "rtp:grpo:p1"}),
-            "the bound rtp:grpo:p1 is not RunThePaper.Conform.Ieee.eval_contains",
+            "the bound rtp:grpo:p1 is not RunThePaper.Conform.apart_sound",
+        ),
+        (
+            "white",
+            "structural",
+            evaluated,
+            "Ieee.eval_contains is not RunThePaper.Conform.apart_sound",
+        ),
+        (
+            "white",
+            "variant",
+            lambda d, _f: d["tolerance"].update(theorem="RunThePaper.Conform.Ieee.eval_contains"),
+            "rests on RunThePaper.Conform.Ieee.eval_contains, not RunThePaper.Conform.within_sound",
+        ),
+        (
+            "black",
+            "variant",
+            lambda d, _f: d["tolerance"].pop("width"),
+            "the width None is not the widest enclosure of a committed suite",
+        ),
+        (
+            "white",
+            "consistent",
+            lambda d, _f: d["tolerance"].update(width="0"),
+            "the width 0 is not the widest enclosure of a committed suite",
         ),
         (
             "white",
@@ -603,6 +708,30 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
             raising,
             "a consistent verdict on a run whose target raised on case 1",
         ),
+        (
+            "white",
+            "consistent",
+            lambda d, _f: d.pop("runHash"),
+            "captures/ holds no run of the run hash None",
+        ),
+        (
+            "white",
+            "variant",
+            rerun(lambda r: r["target"].update(entry="another")),
+            "names another target",
+        ),
+        (
+            "white",
+            "structural",
+            rerun(lambda r: r["ports"].update(mask="weights")),
+            "has another ports than the capture",
+        ),
+        (
+            "white",
+            "unsupported",
+            rerun(lambda r: r.update(specHash=HEX)),
+            "names another specHash",
+        ),
     ],
     ids=[
         "a capture hash that is not the inputs hash",
@@ -616,19 +745,73 @@ def said(tmp_path: Path, mode: str, outcome: str, change: Change) -> set[str]:
         "a bound proved elsewhere",
         "a white numerical verdict, whatever bound it names",
         "a black numerical verdict naming the graph's bound",
-        "a structural bound that is not the graph's",
+        "a structural bound that is not the separation's",
+        "a structural bound that is the graph evaluation's",
+        "an enclosure resting on another theorem",
+        "an enclosure with no width",
+        "an enclosure narrower than its suite",
         "a variant enclosure no committed suite has",
         "two outcomes of one run",
         "a variant of one capture at its assignment, under another capture hash",
         "a black bound about a graph no run evaluates",
         "a black structural verdict",
         "a judged black verdict on a run that raised",
+        "a white verdict naming no run",
+        "a white verdict beside a run of another target",
+        "a white verdict beside a run of other ports",
+        "a white verdict beside a run of another spec",
     ],
 )
 def test_a_rule_the_tamper_table_does_not_reach_raises_its_finding(
     tmp_path: Path, mode: str, outcome: str, change: Change, message: str
 ) -> None:
     assert any(message in m for m in said(tmp_path, mode, outcome, change))
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_verdict_re_pointed_at_another_suite_is_refused_by_the_default_suite_alone(
+    tmp_path: Path, mode: str
+) -> None:
+    """its records and tolerance re-pointed with it, so no other rule sees it"""
+    folder = tree(tmp_path)
+    d, vh = suite(folder, True), suite(folder, False)
+    verdict(mode, "consistent", repoint)(folder)
+    (p,) = (
+        q for q in (folder / store.STORE).glob("verdict.*.json") if doc_of(q)["vectorsHash"] == vh
+    )
+    path = f"artifacts/{folder.name}/{store.STORE}/{p.name}"
+    says = f"the verdict judges the suite {vh}, not the default suite {d} latest.json names"
+    assert {(f.code, f.message) for f in gated(tmp_path) if f.path == path} == {
+        ("conformance/outcome", says)
+    }
+
+
+def test_every_verdict_is_refused_once_latest_json_names_another_suite(tmp_path: Path) -> None:
+    """as when an engine change writes a new default suite under the same spec hash"""
+    folder = tree(tmp_path)
+    d, vh = suite(folder, True), suite(folder, False)
+    latest = doc_of(folder / bundle.LATEST)
+    latest["vectors"] = f"vectors.{vh}.json"
+    (folder / bundle.LATEST).write_text(hash.canonical(latest) + "\n", encoding="utf-8")
+    verdicts = sorted((folder / store.STORE).glob("verdict.*.json"))
+    found = [f for f in gated(tmp_path) if f.message.startswith("the verdict judges")]
+    says = f"the verdict judges the suite {d}, not the default suite {vh} latest.json names"
+    assert sorted(f.path for f in found) == [
+        f"artifacts/{folder.name}/{store.STORE}/{p.name}" for p in verdicts
+    ]
+    assert {(f.code, f.message) for f in found} == {("conformance/outcome", says)}
+    (folder / bundle.LATEST).write_text('{"spec": "a"}\n', encoding="utf-8")
+    says = f"the verdict judges the suite {d}, not the default suite None latest.json names"
+    assert {f.message for f in gated(tmp_path) if f.message.startswith("the verdict")} == {says}
+
+
+def test_a_suite_whose_bounds_do_not_pair_as_rationals_has_no_width() -> None:
+    """so an enclosure naming it is refused, whatever width it names"""
+    out = {"shape": [2], "lo": ["0", "1"], "hi": ["1/2", "1"]}
+    assert conformance.width({"cases": [{"outputs": {"out": out}}, {"outputs": {}}]}) == "1/2"
+    assert conformance.width({"cases": []}) == "0"
+    for bad in ({**out, "hi": ["1/2"]}, {**out, "hi": ["0.5", "1"]}, {**out, "lo": [None, "1"]}):
+        assert conformance.width({"cases": [{"outputs": {"out": bad}}]}) is None
 
 
 def test_a_record_that_does_not_name_its_content_or_the_verdict_s_inputs_is_evidence(
@@ -694,7 +877,13 @@ def test_the_reference_is_consistent_within_the_suite_s_enclosure() -> None:
     """Its graph fits the suite's enclosures over the reals and in every binary64 execution."""
     ((v, _),) = runs("reference.py", "grpo_loss")
     assert (v.mode, v.outcome) == ("white", "consistent")
-    assert v.tolerance == contract.Tolerance(source="enclosure", id=v.vectorsHash or "")
+    assert v.vectorsHash is not None
+    w = conformance.width(doc_of(GRPO / f"vectors.{v.vectorsHash}.json"))
+    assert w is not None
+    assert Fraction(w) > 0  # the suite's widest enclosure, which it doubles
+    assert v.tolerance == contract.Tolerance(
+        source="enclosure", id=v.vectorsHash, theorem=conformance.WITHIN, width=w
+    )
 
 
 def test_the_black_runs_are_committed_and_judged_by_the_suite_s_enclosure() -> None:
@@ -726,8 +915,7 @@ def test_a_raise_on_a_case_the_suite_does_not_judge_is_no_finding(tmp_path: Path
     (folder / bundle.CAPTURES / f"run.{h}.json").write_text(
         hash.canonical(doc) + "\n", encoding="utf-8"
     )
-    p.unlink()
-    run.unlink()  # no verdict names it now
+    p.unlink()  # its run stays: the white verdict of its target names it
     write(folder, dict(d, inputsHash=h))
     assert gated(tmp_path) == []
 
@@ -778,7 +966,7 @@ def test_log_softmax_is_unsupported_by_name_and_consistent_once_lowered() -> Non
 
 
 def test_every_committed_verdict_names_a_committed_capture() -> None:
-    """and every committed capture is named by a verdict"""
+    """and every committed capture is named by a verdict, every white verdict its run too"""
     for e in contract.specs((ROOT / "specs.json").read_text(encoding="utf-8")):
         folder = ROOT / "artifacts" / e.id.removeprefix("rtp:")
         held = {p.name for p in (folder / bundle.CAPTURES).glob("*.json")}
@@ -786,4 +974,20 @@ def test_every_committed_verdict_names_a_committed_capture() -> None:
         for p in (folder / store.STORE).glob("verdict.*.json"):
             v = contract.Verdict.model_validate(doc_of(p))
             named.add(f"{conformance.RECORD[v.mode]}.{v.inputsHash}.json")
+            if v.mode == "white":
+                assert v.runHash is not None
+                named.add(f"run.{v.runHash}.json")
         assert named == held
+
+
+def test_each_white_verdict_is_judged_beside_a_run_of_its_own_target() -> None:
+    """of its capture's target, format and ports, so the graph gave what the code returns"""
+    for p in sorted((GRPO / store.STORE).glob("verdict.*.json")):
+        v = contract.Verdict.model_validate(doc_of(p))
+        if v.mode == "white":
+            cap = doc_of(GRPO / bundle.CAPTURES / f"capture.{v.inputsHash}.json")
+            run = doc_of(GRPO / bundle.CAPTURES / f"run.{v.runHash}.json")
+            assert {
+                k: run[k] for k in ("target", "format", "ports", "specHash", "vectorsHash")
+            } == {k: cap[k] for k in ("target", "format", "ports", "specHash", "vectorsHash")}
+            assert run["outputs"] is not None

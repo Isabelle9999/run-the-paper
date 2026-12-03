@@ -59,7 +59,7 @@ def refused(why: str, **over: object) -> None:
 
 def test_a_case_names_its_clause_exactly_when_it_is_white_structural() -> None:
     bench.Case.model_validate(case(outcome="structural", clause="rtp:grpo:c1"))
-    bench.Case.model_validate(case(outcome="structural", mode="black"))
+    refused("a black case is never structural", outcome="structural", mode="black")
     why = "names a clause exactly when it is white and structural"
     refused(why, outcome="structural")
     refused(why, clause="rtp:grpo:c1")
@@ -99,6 +99,24 @@ def test_a_black_case_lowers_nothing() -> None:
     bench.Case.model_validate(case(mode="black"))
     bench.Case.model_validate(case(lower=["log_softmax"]))
     refused("a black case runs the code, so it lowers nothing", mode="black", lower=["log_softmax"])
+
+
+def test_a_black_case_is_never_structural(tmp_path: Path) -> None:
+    for outcome, over in [
+        ("consistent", {}),
+        ("numerical", {}),
+        ("unsupported", {}),
+        ("variant", {"assignments": [AT]}),
+    ]:
+        bench.Case.model_validate(case(mode="black", outcome=outcome, **over))
+    why = "a black case is never structural: no verdict over a run can be"
+    refused(why, mode="black", outcome="structural")
+    put(tmp_path, a={})
+    doc = case(mode="black", outcome="structural")
+    (tmp_path / bench.CASES / "a.json").write_text(hash.canonical(doc) + "\n", encoding="utf-8")
+    (line, _) = bench.frozen(tmp_path)[1]
+    assert line.startswith("case: a.json is no case: ")
+    assert why in line
 
 
 def test_frozen_reads_every_case_the_manifest_names(tmp_path: Path) -> None:
@@ -316,9 +334,11 @@ def test_an_unsupported_case_matches_only_its_reason() -> None:
     cases, _ = bench.frozen(ROOT)
     unsupported = {n: c for n, c in cases.items() if c.outcome == "unsupported"}
     assert sorted(unsupported) == [
+        "grpo-c1-black.json",
         "grpo-log-softmax.json",
         "grpo-off-by-one-black.json",
         "grpo-off-by-one.json",
+        "grpo-reference-black-binary32.json",
     ]
     for n, c in unsupported.items():
         mine = [v for v in held if f"{v.target.repository}::{v.target.entry}" == c.target]
@@ -334,23 +354,54 @@ def test_an_empty_failure_still_says_it_failed() -> None:
 def test_the_committed_cases_match_the_manifest() -> None:
     cases, problems = bench.frozen(ROOT)
     assert problems == []
-    assert len(cases) == 23
+    assert len(cases) == 27
     text = (ROOT / bench.MANIFEST).read_text(encoding="utf-8")
     assert text == bench.manifest(ROOT)  # what rtp bench --freeze writes
 
 
-def test_every_grpo_target_has_a_committed_case() -> None:
-    cases, _ = bench.frozen(ROOT)
-    pinned = {(c.target, c.commit, tuple(c.lower)) for c in cases.values()}
+Key = tuple[str, str, str, str, tuple[str, ...]]
+
+
+def key(c: bench.Case) -> Key:
+    """the record a case is judged on: target, commit, mode, format, lowering"""
+    return c.target, c.commit, c.mode, c.format, tuple(c.lower)
+
+
+def keyed() -> dict[str, Key]:
+    """the record each committed grpo verdict is made on, by the verdict's file name, as `key`
+    names it"""
     store = ROOT / "artifacts" / "grpo"
+    out: dict[str, Key] = {}
     for p in sorted((store / "verdicts").glob("verdict.*.json")):
         v = contract.Verdict.model_validate_json(p.read_text(encoding="utf-8"))
-        lowered: list[str] = []
-        if v.mode == "white":  # a black run record lowers nothing
-            cap = store / "captures" / f"capture.{v.inputsHash}.json"
-            lowered = json.loads(cap.read_text(encoding="utf-8"))["lowered"]
+        kind = "capture" if v.mode == "white" else "run"
+        rec = json.loads((store / "captures" / f"{kind}.{v.inputsHash}.json").read_bytes())
+        lowered = rec["lowered"] if v.mode == "white" else []  # a run lowers nothing
         at = f"{v.target.repository}::{v.target.entry}"
-        assert (at, v.target.commit, tuple(lowered)) in pinned, p.name
+        out[p.name] = (at, v.target.commit, v.mode, rec["format"], tuple(lowered))
+    return out
+
+
+def test_a_case_covers_only_the_records_of_its_mode_and_format() -> None:
+    ref = "benchmark/targets/grpo/reference.py::grpo_loss"
+    held = sorted(k for k in keyed().values() if k[0] == ref)
+    assert [k[2:4] for k in held] == [
+        ("black", "binary32"),
+        ("black", "binary64"),
+        ("white", "binary64"),
+    ]
+    assert len({k[:2] + k[4:] for k in held}) == 1  # one target, commit and lowering
+    cases, _ = bench.frozen(ROOT)
+    white = [key(c) for c in cases.values() if c.target == ref and c.mode == "white"]
+    assert white == [held[2]]
+    assert [k for k in held if k not in white] == held[:2]
+
+
+def test_every_grpo_target_has_a_committed_case() -> None:
+    cases, _ = bench.frozen(ROOT)
+    pinned = {key(c) for c in cases.values()}
+    for name, k in keyed().items():
+        assert k in pinned, name
     files = {c.target.partition("::")[0] for c in cases.values()}
     assert files == {
         p.relative_to(ROOT).as_posix() for p in (ROOT / "benchmark/targets/grpo").glob("*.py")

@@ -218,7 +218,7 @@ def test_bench_refuses_a_verdict_the_outcome_rule_refuses(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     folder = stored(tmp_path, monkeypatch)
-    put(tmp_path, b={"outcome": "structural", "mode": "black"})
+    put(tmp_path, b={"mode": "black"})
     over: dict[str, object] = {
         "outcome": "structural",
         "mode": "black",

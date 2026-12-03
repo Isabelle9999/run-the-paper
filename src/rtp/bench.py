@@ -2,7 +2,8 @@
 
 A case names one target of `rtp conform` with its options and what the verdicts of a fresh run
 are expected to say: the outcome, the clause a white structural verdict is localized at, the
-assignments a variant matches and the reason an unsupported verdict names. Every case file is
+assignments a variant matches and the reason an unsupported verdict names; a black case is never
+structural, since the conformance gate refuses every black structural verdict. Every case file is
 its canonical text and one newline, and the manifest pins each file by the digest of that text
 without its final newline, the digest `rtp_conform` takes of a record, so a case is changed
 only with the manifest written again.
@@ -63,6 +64,8 @@ class Case(contract.Base):
         localized = self.outcome == "structural" and self.mode == "white"
         if (self.clause is not None) != localized:
             raise ValueError("a case names a clause exactly when it is white and structural")
+        if self.mode == "black" and self.outcome == "structural":
+            raise ValueError("a black case is never structural: no verdict over a run can be")
         if self.outcome != "variant" and self.assignments:
             raise ValueError("only a variant case names assignments")
         if self.outcome == "variant" and not all(self.assignments or [{}]):

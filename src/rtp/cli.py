@@ -474,6 +474,15 @@ def checkout(cmd: str, t: contract.Target, tmp: Path) -> tuple[Path, Path] | Non
     return root, root / (module.replace(".", "/") + ".py")
 
 
+def inside(cmd: str, root: Path, file: Path) -> bool:
+    """whether a target's folder lies inside its repository, so binding it back binds no root;
+    printed when not"""
+    if Path(os.path.realpath(root)).is_relative_to(os.path.realpath(file.parent)):
+        print(f"{cmd}: a target must sit in a folder of its own inside the repository")
+        return False
+    return True
+
+
 def captured(
     id: str, text: str, ports: dict[str, str], fmt: str, lowered: list[str]
 ) -> tuple[Path, graph.Capture] | int:
@@ -482,11 +491,11 @@ def captured(
     The function is exported once per distinct shape of the suite's judged cases, at the first,
     and compared bit for bit with its own call on every judged case of the shape, in the sandbox,
     from a temporary clone at its commit for a repository target; a refused operator, a target
-    that does not load or export or whose export differs from it on a case, and a child that does
-    not finish are the capture's rejection.
+    that does not load or export or whose export differs from it on a case, named by its number
+    from 1, and a child that does not finish are the capture's rejection.
     An unknown id or port exits 2; torch missing, a spec without a suite, a failed clone or
-    adapter, a sandbox that cannot contain the child, or a child result that does not read
-    exits 1.
+    adapter, a target at its repository's top folder, a sandbox that cannot contain the child, or
+    a child result that does not read exits 1.
     """
     b = bound("rtp capture", id, text, ports)
     if isinstance(b, int):
@@ -494,7 +503,7 @@ def captured(
     folder, spec, suite, t, ports = b
     shapes: dict[str, dict[str, object]] = {}
     later: dict[str, list[dict[str, object]]] = {}
-    for k, c in enumerate(suite.cases):
+    for k, c in enumerate(suite.cases, 1):  # counted as rtp_conform counts
         if c.outputs:  # a judged case
             key = hash.canonical({n: t.shape for n, t in c.inputs.items()})
             inputs: dict[str, object] = {n: t.model_dump(mode="json") for n, t in c.inputs.items()}
@@ -507,6 +516,8 @@ def captured(
         if at is None:
             return 1
         root, file = at
+        if not inside("rtp capture", root, file):
+            return 1
         code, out, err = lake(["exe", "rtp_conform", "adapter"])
         if code != 0:
             print(f"rtp capture: rtp_conform adapter failed\n{err}")
@@ -576,8 +587,8 @@ def ran(id: str, text: str, ports: dict[str, str], fmt: str) -> tuple[Path, reco
 
     The target is called in the sandbox, from a temporary clone at its commit for a repository
     target; a target that does not load and a child that does not finish are the run's reason.
-    Exits as `bound` does, and 1 on a failed clone, a sandbox that cannot contain the child, or a
-    child result that does not read.
+    Exits as `bound` does, and 1 on a failed clone, a target at its repository's top folder, a
+    sandbox that cannot contain the child, or a child result that does not read.
     """
     b = bound("rtp conform", id, text, ports)
     if isinstance(b, int):
@@ -585,7 +596,7 @@ def ran(id: str, text: str, ports: dict[str, str], fmt: str) -> tuple[Path, reco
     folder, spec, suite, t, ports = b
     with tempfile.TemporaryDirectory() as tmp:
         at = checkout("rtp conform", t, Path(tmp))
-        if at is None:
+        if at is None or not inside("rtp conform", *at):
             return 1
         request = {
             "file": str(at[1]),
@@ -636,9 +647,10 @@ def conform(
 
     The target is captured and, in a sandbox process of its own, run on every case of the default
     suite as a black box, or with `black` only run; the spec's module is built and `rtp_conform`
-    judges the capture beside the run record, or the run record alone. The capture child runs the
-    target, so its graph is the target's word: a white verdict holds only where the run's outputs
-    lie in the graph's enclosure. Every line it prints
+    judges the capture beside the run record, or the run record alone. A white verdict holds only
+    where the run's outputs lie in the graph's enclosure, a check of the graph against the code's
+    own outputs, not of good faith: the target runs in the process that writes each record and can
+    write any values there. Every line it prints
     is loaded as a `Verdict` and written canonically as `verdict.<hash>.json`, with its outcome and
     where it separates or the assignment it matches. Nothing is written when a step fails: each
     record is removed again unless an earlier run wrote it. Exits as the capture or run does, and

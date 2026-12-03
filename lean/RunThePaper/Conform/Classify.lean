@@ -22,9 +22,14 @@ enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in th
   shape on a judged case is not the suite's;
 - `unsupported`, `the target's outputs do not lie in its captured graph's enclosure at case <n>`:
   the run of the same target beside the capture, its outputs as a black box, has on judged case
-  `n` no finite value of the output's shape, or one outside the output's enclosure at the IEEE
-  carrier of the format. The capture child runs the target, so a graph is the target's word; it
-  is judged only once it gives what the code returns;
+  `n`, counted from 1, no finite value of the output's shape, or one outside the output's
+  enclosure at the IEEE carrier of the format. This checks the captured graph against the code's
+  own outputs, which catches a real divergence, such as a lowering that differs from the eager
+  kernel; it is no check of good faith. The sandbox protects the repository, the checker, the
+  artifacts, the user's files, terminal and network from the target; a verdict is about the code
+  as it runs and assumes the code does not act against the judge: the target runs in the process
+  that writes each record, so code that detects it is judged can return any values, and no check
+  in its own process can prevent that;
 - `consistent`: the graph's output fits the suite's enclosures at both carriers, over the reals
   and in every execution of the format, the tolerance the suite's enclosures under `within_sound`,
   with the suite's widest enclosure, the width it doubles;
@@ -464,8 +469,8 @@ def holds (q : ℚ) : Encl → Bool
 
 /-- the target's own outputs, run as a black box, lie in the enclosure of the graph's output at
 the IEEE carrier on every judged case: a finite value of its shape, every entry between its
-bounds. The capture child runs the target, so what it writes is the target's to forge; a graph
-judged white must at least give what the code returns -/
+bounds. A graph judged white gives at least what the code returns, which catches a lowering that
+differs from the eager kernel; the target writes both records, so this is no check of good faith -/
 def ran (j : Judge) (r : Run) (vals : List Values) (out : Nat) : Except String Unit := do
   for ((c, v), k) in (j.base.cases.zip vals).zipIdx do
     let e := v.ieee.getD out none'

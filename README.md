@@ -73,12 +73,21 @@ at the IEEE carrier, for which no theorem bounds the comparison, so
 `numerical` is not emitted. A verdict says the code agrees with the spec
 on the judged inputs within the tolerance it names, not that the method
 works; a white verdict judges the graph `torch.export` traced, which the
-capture checks bit for bit against the function's own call on one case of
-each shape. The target runs in the capture's process and could write any
-graph there, so `rtp conform` also runs it as a black box, in a sandbox
-process of its own, and passes that run record beside the capture: a white
-verdict names it, and is `unsupported` unless every output the run recorded
-lies in the captured graph's enclosure at the format on every judged case.
+capture checks bit for bit against the function's own call on every judged
+case of each shape. `rtp conform` also runs the function as a black box, in
+a sandbox process of its own, and passes that run record beside the
+capture: a white verdict names it, and is `unsupported` unless every output
+the run recorded lies in the captured graph's enclosure at the format on
+every judged case. Both check the captured graph against the code's own
+outputs, which catches real divergence, such as a lowering that differs
+from the eager kernel; neither checks good faith. The sandbox protects the
+repository, the checker, the artifacts, the user's files, terminal and
+network from the target, but the target runs in the processes that write
+its capture and its run record, so code that detects it is judged can
+return any values, and no check in its own process can prevent that. A
+verdict is about the code as it runs and assumes the code does not act
+against the judge. A target sits in a folder of its own inside its
+repository; one at the top folder is refused.
 
 The conformance runs of GRPO's benchmark targets, `benchmark/targets/grpo/`,
 are committed under `artifacts/grpo/`. In white mode the reference

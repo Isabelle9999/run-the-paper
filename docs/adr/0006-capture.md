@@ -64,7 +64,7 @@ instead of graphs, the one rejection that stopped it.
   first refusal, not the containment: `_posixsubprocess.fork_exec` raises no
   audit event and passes it, which is why the namespaces are what holds.
 - The threat model: the sandbox protects the repository, the checker, the
-  artifacts, the user's files and the network from the target, which writes
+  artifacts, the user's files, terminal and network from the target, which writes
   only its own folder, gone when it ends, and reads only the allowlist bound
   back: its own folder, not a repository's suites, fixtures, checks or
   history, so a target cannot read the outputs it is judged against, the
@@ -83,20 +83,28 @@ instead of graphs, the one rejection that stopped it.
   folder, since the clone's root is not bound back. What the target prints, and
   the text of its exception, is a rejection's reason and is committed with
   the capture and the verdict: it can carry only what the target can read.
-  A verdict is about the code as it ran. The target runs in the process
-  that records its capture and can reach the result pipe, so it can write
-  any graph there, another target's among them, and exit. A forged graph
-  is refused unless it matches what the code returns on every judged case:
-  `rtp conform` runs the same target again through the black-box runner,
-  in a sandbox process of its own, on the same suite, format and ports,
-  and the white verdict names that run record beside its capture. A white
-  verdict is printed only when every output of that run lies in the
-  captured graph's enclosure at the format on every judged case; otherwise
-  it is `unsupported`, `the target's outputs do not lie in its captured
-  graph's enclosure at case <n>`. What a forgery can still pass is a graph
-  that gives what the code returns on the judged cases and is another
-  computation elsewhere, which no verdict claims either: a verdict is about
-  the judged inputs.
+- A verdict is about the code as it runs, and assumes the code does not act
+  against the judge. The sandbox does not make the target honest: it runs in
+  the process that writes its capture and in the process that writes its run
+  record, and reaches the result pipe of each, so code that detects it is
+  judged can write any graph and any outputs there, or return the
+  reference's values, and no check inside its own process can prevent that;
+  forging both records gives `consistent`. What the checks do is compare the
+  captured graph with the code's own outputs, which catches real divergence,
+  such as a lowering whose value differs from the eager kernel's: the
+  capture compares the exported program bit for bit with the function's call
+  on every judged case, and `rtp conform` runs the same target again
+  through the black-box runner, in a sandbox process of its own, on the
+  same suite, format and ports, and the white verdict names that run record
+  beside its capture. A white verdict is printed only when every output of
+  that run lies in the captured graph's enclosure at the format on every
+  judged case; otherwise it is `unsupported`, `the target's outputs do not
+  lie in its captured graph's enclosure at case <n>`, cases counted from 1
+  here as in every capture rejection. A verdict is about the judged inputs
+  either way.
+- A target sits in a folder of its own inside its repository: one at the
+  repository's top folder, whose folder bound back would be the root, is
+  refused before anything of it runs.
 - The adapter is the script `lake exe rtp_conform adapter` prints, the one the
   tensor library generates. Its entry point takes one user input, and a spec
   has several, so the child offers every exported node to the adapter on its
@@ -131,10 +139,11 @@ instead of graphs, the one rejection that stopped it.
 - The function is exported once per distinct input shape among the judged
   cases of the default suite, fed the first such case, so each graph is the
   one that runs on those inputs. Before any lowering, the exported program
-  and the function itself are called on that case, and a program whose
-  result differs from the call's in its shape, its dtype or a bit of an
-  entry is a rejection: a white verdict judges the exported graph, and this
-  ties it to what the function computed on one case of its shape, not on
+  and the function itself are called on that case and on every later judged
+  case of its shape, which the request must list, and a program whose result
+  differs from the call's in its shape, its dtype or a bit of an entry is a
+  rejection naming the case: a white verdict judges the exported graph, and
+  this ties it to what the function computed on the judged cases, not on
   every input.
 
 ## Consequences

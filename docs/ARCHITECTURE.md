@@ -123,7 +123,11 @@ fed in.
 - Run (black mode, `--black`). The function is called in the same sandbox
   on every case of the default suite, and the run record,
   `captures/run.<hash>.json`, holds each output as the exact rationals of its
-  floats, or the reason there is none.
+  floats, or the reason there is none. In white mode the function is run so
+  too, and the white verdict is `unsupported` unless that run's outputs lie
+  in the graph's enclosure: a check of the graph against the code's own
+  outputs, not of good faith, since the target runs in the process that
+  writes each record (ADR 0006).
 - Judgment. The spec's module is built and `lake exe rtp_conform <id>
   <record>` evaluates the graph node by node under the two carriers of
   ADR 0007: the enclosure engine, and IEEE arithmetic in the capture's format

@@ -150,6 +150,7 @@ def request(tmp_path: Path, target: str = TARGET, **over: object) -> dict[str, A
         "ports": {"x": "a", "y": "b"},
         "format": "binary64",
         "graphs": [one, two],
+        "later": [[], []],
         "lower": [],
         "adapter": str(tmp_path / "adapter.py"),
     }
@@ -399,3 +400,17 @@ def test_the_child_compares_the_export_with_the_call_on_every_later_case_of_a_sh
     assert len([s for s in seen if s[0] == "export"]) == 3
     unpaired = request(tmp_path, PROBE, later=later[:1])  # a shape without its later cases
     assert run(unpaired)["rejection"]["reason"].startswith("ValueError: zip()")
+
+
+def test_a_request_without_its_later_cases_is_no_capture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """the every-case comparison is never skipped: the child stops, writing no result"""
+    req = request(tmp_path)
+    del req["later"]
+    out = io.StringIO()
+    monkeypatch.setattr(sys, "addaudithook", lambda _: None)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    with pytest.raises(KeyError, match="later"):
+        child.main(standin(Path(req["file"]), []), io.StringIO(json.dumps(req)), out)
+    assert out.getvalue() == ""

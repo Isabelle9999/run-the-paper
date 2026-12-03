@@ -8,8 +8,8 @@ such as `_posixsubprocess.fork_exec`, which raises none. It exports the target
 function once per shape of the request with `torch.export` in strict mode, whose trace keeps the
 target's own frames, refuses an export whose program gives on the shape's inputs, or on the inputs
 of any later case of the shape, a result that differs in a bit from the function's own call, naming
-the case, offers every node to the tensor library's
-adapter on its own, and
+the case, the later cases a list per shape the request must carry, offers every node to the tensor
+library's adapter on its own, and
 writes per graph every node with its arguments, shape, dtype, source line in the target and the
 adapter's answer, and every lifted constant with its values as exact rationals. A target that does
 not load, does not take the ports, or does not export is written as the reason.
@@ -181,7 +181,7 @@ def run(torch: Any, req: dict[str, Any]) -> dict[str, Any]:
         )
 
     why = "the exported graph does not compute what the function does"
-    later = req.get("later", [[] for _ in req["graphs"]])
+    later = req["later"]  # required, so no comparison is skipped
     try:
         for g, rest in zip(req["graphs"], later, strict=True):
             xs = tensors(g)

@@ -693,7 +693,8 @@ def test_a_target_that_forges_its_graph_on_import_is_run_for_what_it_returns(
     descriptor on import is captured as that graph; the run beside it, in a process of its own,
     records what the code returns, which `rtp_conform` must find in the graph's enclosure
     (`the target's outputs do not lie in its captured graph's enclosure`, pinned in the
-    classification checks), so the forgery is judged unsupported, not consistent."""
+    classification checks), so this forgery is judged unsupported, not consistent. A target that
+    also wrote the run's descriptor would pass: the check is of consistency, not good faith."""
     for d in ("honest", "forger", "runs"):
         (tmp_path / d).mkdir()
     honest = child_request(tmp_path / "honest")
@@ -1060,7 +1061,10 @@ def stored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *cases: dict[str, ob
         text = hash.canonical(doc.model_dump(mode="json")) + "\n"
         (folder / f"{kind}.{hash.hash_of(doc)}.json").write_text(text, encoding="utf-8")
     latest(folder, spec=f"spec.{hash.hash_of(s)}.json", vectors=f"vectors.{hash.hash_of(v)}.json")
-    (tmp_path / "t.py").write_text("def f(logp):\n    return logp.exp()\n", encoding="utf-8")
+    (tmp_path / "pkg").mkdir(exist_ok=True)  # a folder of its own
+    (tmp_path / "pkg" / "t.py").write_text(
+        "def f(logp):\n    return logp.exp()\n", encoding="utf-8"
+    )
     monkeypatch.setattr(metadata, "version", lambda _: "2.14.1")
     monkeypatch.setattr(cli, "lake", lambda _: (0, "the adapter\n", ""))
     return folder
@@ -1122,11 +1126,15 @@ def test_capture_writes_a_capture_of_the_default_suite_s_shapes(
     folder = stored(tmp_path, monkeypatch)
     seen: list[dict[str, Any]] = []
     monkeypatch.setattr(cli, "sandbox", sandbox(seen))
-    assert cli.main(["capture", "rtp:grpo", "t.py::f"]) == 0
+    assert cli.main(["capture", "rtp:grpo", "pkg/t.py::f"]) == 0
     c = captured(folder)
-    digest = hashlib.sha256((tmp_path / "t.py").read_bytes()).hexdigest()
+    digest = hashlib.sha256((tmp_path / "pkg" / "t.py").read_bytes()).hexdigest()
     assert c.target == contract.Target(
-        repository="t.py", commit=f"sha256:{digest}", entry="f", framework="torch", version="2.14.1"
+        repository="pkg/t.py",
+        commit=f"sha256:{digest}",
+        entry="f",
+        framework="torch",
+        version="2.14.1",
     )
     v = next(folder.glob("vectors.*.json")).name
     assert (c.specHash, f"vectors.{c.vectorsHash}.json") == (hash.hash_of(spec()), v)
@@ -1135,7 +1143,7 @@ def test_capture_writes_a_capture_of_the_default_suite_s_shapes(
     assert [[n.kind for n in g.nodes] for g in c.graphs] == [["input", "exp"]]
     (req,) = seen
     assert req["script"] == Path(child.__file__)
-    assert (req["file"], req["root"]) == (str(tmp_path / "t.py"), str(tmp_path))
+    assert (req["file"], req["root"]) == (str(tmp_path / "pkg" / "t.py"), str(tmp_path))
     assert (req["function"], req["ports"], req["lower"]) == ("f", {"logp": "logp"}, [])
     assert req["adapter text"] == "the adapter\n"
     assert req["graphs"] == [{"logp": {"shape": [1], "data": ["1/2"]}}]
@@ -1150,7 +1158,7 @@ def test_one_graph_is_captured_per_shape_of_the_suite(
     folder = stored(tmp_path, monkeypatch, *cases)
     seen: list[dict[str, Any]] = []
     monkeypatch.setattr(cli, "sandbox", sandbox(seen))
-    assert cli.capture("rtp:grpo", "t.py::f", {}, "binary64", []) == 0
+    assert cli.capture("rtp:grpo", "pkg/t.py::f", {}, "binary64", []) == 0
     assert seen[0]["graphs"] == [  # the first judged case of each shape, an unjudged one none
         {"logp": {"shape": [1], "data": ["1/2"]}},
         {"logp": {"shape": [2], "data": ["1/2", "1/2"]}},
@@ -1163,36 +1171,37 @@ def test_one_graph_is_captured_per_shape_of_the_suite(
 def test_every_later_judged_case_of_a_shape_is_sent_to_be_compared(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """the cases after the first of each shape, by their index in the suite, an unjudged one
-    none; the child's refusal on one of them is the capture's rejection, the case named"""
+    """the cases after the first of each shape, by their number in the suite from 1, as
+    rtp_conform counts, an unjudged one none; the child's refusal on one of them is the capture's
+    rejection, the case named"""
     cases = [case([1]), case([2]), case([1], datum="3"), case([3], judged=False)]
     cases += [case([2], datum="5"), case([1], judged=False, datum="6"), case([1], datum="7")]
     stored(tmp_path, monkeypatch, *cases)
     seen: list[dict[str, Any]] = []
     monkeypatch.setattr(cli, "sandbox", sandbox(seen))
-    assert cli.capture("rtp:grpo", "t.py::f", {}, "binary64", []) == 0
+    assert cli.capture("rtp:grpo", "pkg/t.py::f", {}, "binary64", []) == 0
     (req,) = seen
     assert req["later"] == [
         [
-            {"case": 2, "inputs": {"logp": {"shape": [1], "data": ["3"]}}},
-            {"case": 6, "inputs": {"logp": {"shape": [1], "data": ["7"]}}},
+            {"case": 3, "inputs": {"logp": {"shape": [1], "data": ["3"]}}},
+            {"case": 7, "inputs": {"logp": {"shape": [1], "data": ["7"]}}},
         ],
-        [{"case": 4, "inputs": {"logp": {"shape": [2], "data": ["5", "5"]}}}],
+        [{"case": 5, "inputs": {"logp": {"shape": [2], "data": ["5", "5"]}}}],
     ]
     assert len(req["graphs"]) == len(req["later"])  # one list a shape, in the same order
-    why = "the exported graph does not compute what the function does on the inputs of case 6"
-    refusal = {"operator": "torch.export", "source": "t.py", "reason": why}
+    why = "the exported graph does not compute what the function does on the inputs of case 7"
+    refusal = {"operator": "torch.export", "source": "pkg/t.py", "reason": why}
     monkeypatch.setattr(cli, "sandbox", sandbox([], (0, json.dumps({"rejection": refusal}), "")))
     capsys.readouterr()
-    made = cli.captured("rtp:grpo", "t.py::f", {}, "binary64", [])
+    made = cli.captured("rtp:grpo", "pkg/t.py::f", {}, "binary64", [])
     assert not isinstance(made, int)
     assert made[1].rejection == graph.Rejection(**refusal)
-    assert capsys.readouterr().out == f"rtp capture: rejected torch.export at t.py: {why}\n"
+    assert capsys.readouterr().out == f"rtp capture: rejected torch.export at pkg/t.py: {why}\n"
     (tmp_path / "alone").mkdir()
     stored(tmp_path / "alone", monkeypatch, case([1]), case([2]))
     seen.clear()
     monkeypatch.setattr(cli, "sandbox", sandbox(seen))
-    assert cli.capture("rtp:grpo", "t.py::f", {}, "binary64", []) == 0
+    assert cli.capture("rtp:grpo", "pkg/t.py::f", {}, "binary64", []) == 0
     assert seen[0]["later"] == [[], []]  # no later case, still a list a shape
 
 
@@ -1201,7 +1210,7 @@ def test_capture_refuses_a_spec_without_a_suite(
 ) -> None:
     folder = stored(tmp_path, monkeypatch)
     latest(folder, vectors="")
-    assert cli.capture("rtp:grpo", "t.py::f", {}, "binary64", []) == 1
+    assert cli.capture("rtp:grpo", "pkg/t.py::f", {}, "binary64", []) == 1
     assert "rtp:grpo has no exported spec with a default suite" in capsys.readouterr().out
     assert not (folder / "captures").exists()
 
@@ -1234,7 +1243,7 @@ def test_capture_refuses_a_suite_that_does_not_bind_the_spec(
 ) -> None:
     folder = stored(tmp_path, monkeypatch)
     change(folder)
-    assert cli.capture("rtp:grpo", "t.py::f", {}, "binary64", []) == 1
+    assert cli.capture("rtp:grpo", "pkg/t.py::f", {}, "binary64", []) == 1
     assert why in capsys.readouterr().out
 
 
@@ -1261,7 +1270,7 @@ def unfinished(
     """a child that gives no result: the capture is its rejection"""
     folder = stored(tmp_path, monkeypatch)
     monkeypatch.setattr(cli, "sandbox", sandbox([], answer))
-    assert cli.capture("rtp:grpo", "t.py::f", {}, "binary64", []) == 0
+    assert cli.capture("rtp:grpo", "pkg/t.py::f", {}, "binary64", []) == 0
     c = captured(folder)
     assert c.graphs is None
     assert c.rejection == graph.Rejection(operator="sandbox", source="", reason=why)
@@ -1277,7 +1286,7 @@ def test_capture_names_the_capture_group_when_torch_is_missing(
         raise metadata.PackageNotFoundError(name)
 
     monkeypatch.setattr(metadata, "version", version)
-    assert cli.main(["capture", "rtp:grpo", "t.py::f"]) == 1
+    assert cli.main(["capture", "rtp:grpo", "pkg/t.py::f"]) == 1
     assert "torch is not installed; run uv sync --group capture" in capsys.readouterr().out
     assert not (folder / "captures").exists()
 
@@ -1286,7 +1295,7 @@ def test_capture_refuses_an_unknown_id(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     stored(tmp_path, monkeypatch)
-    assert cli.main(["capture", "rtp:nope", "t.py::f"]) == 2
+    assert cli.main(["capture", "rtp:nope", "pkg/t.py::f"]) == 2
     assert "specs.json lists no spec rtp:nope" in capsys.readouterr().out
 
 
@@ -1294,10 +1303,35 @@ def test_capture_refuses_an_unknown_port_and_a_target_it_cannot_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     stored(tmp_path, monkeypatch)
-    assert cli.capture("rtp:grpo", "t.py::f", {"nope": "x"}, "binary64", []) == 2
+    assert cli.capture("rtp:grpo", "pkg/t.py::f", {"nope": "x"}, "binary64", []) == 2
     assert "rtp:grpo has no port nope" in capsys.readouterr().out
     assert cli.capture("rtp:grpo", "t.py", {}, "binary64", []) == 2
     assert "a target is <file.py>::<function>" in capsys.readouterr().out
+
+
+def test_a_target_at_the_repository_s_top_folder_is_refused_before_it_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """its folder bound back would be the repository, so neither capture nor run starts, by any
+    spelling of the path; a module at a clone's root is the same"""
+    folder = stored(tmp_path, monkeypatch)
+    (tmp_path / "t.py").write_text("def f(logp):\n    return logp\n", encoding="utf-8")
+    seen: list[dict[str, Any]] = []
+    monkeypatch.setattr(cli, "sandbox", sandbox(seen))
+    said = "a target must sit in a folder of its own inside the repository\n"
+    for text in ("t.py::f", "pkg/../t.py::f"):
+        assert cli.capture("rtp:grpo", text, {}, "binary64", []) == 1
+        assert capsys.readouterr().out == f"rtp capture: {said}"
+        assert cli.conform("rtp:grpo", text, {}, "binary64", [], False) == 1  # at its capture
+        assert capsys.readouterr().out == f"rtp capture: {said}"
+        assert cli.conform("rtp:grpo", text, {}, "binary64", [], True) == 1
+        assert capsys.readouterr().out == f"rtp conform: {said}"
+    assert seen == []
+    assert not (folder / "captures").exists()
+    root = tmp_path / "clone"
+    assert not cli.inside("rtp conform", root, root / "t.py")
+    assert cli.inside("rtp conform", root, root / "pkg" / "t.py")
+    assert capsys.readouterr().out == f"rtp conform: {said}"
 
 
 @pytest.mark.parametrize(
@@ -1305,12 +1339,12 @@ def test_capture_refuses_an_unknown_port_and_a_target_it_cannot_read(
     [
         [],
         ["rtp:grpo"],
-        ["rtp:grpo", "t.py::f", "x"],
-        ["rtp:grpo", "t.py::f", "--format", "exact"],
-        ["rtp:grpo", "t.py::f", "--lower", "exp"],
-        ["rtp:grpo", "t.py::f", "--ports", "logp"],
-        ["rtp:grpo", "t.py::f", "--ports", "=x"],
-        ["rtp:grpo", "t.py::f", "--format"],
+        ["rtp:grpo", "pkg/t.py::f", "x"],
+        ["rtp:grpo", "pkg/t.py::f", "--format", "exact"],
+        ["rtp:grpo", "pkg/t.py::f", "--lower", "exp"],
+        ["rtp:grpo", "pkg/t.py::f", "--ports", "logp"],
+        ["rtp:grpo", "pkg/t.py::f", "--ports", "=x"],
+        ["rtp:grpo", "pkg/t.py::f", "--format"],
     ],
 )
 def test_capture_prints_its_usage_for_arguments_it_does_not_take(
@@ -1329,11 +1363,11 @@ def test_capture_takes_ports_a_format_and_the_lowering(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(cli, "capture", run)
     args = ["--ports", "logp=lp,mask=m", "--format", "binary32", "--lower", "log_softmax"]
-    assert cli.main(["capture", "rtp:grpo", "t.py::f", *args]) == 0
-    assert cli.main(["capture", "rtp:grpo", "t.py::f"]) == 0
+    assert cli.main(["capture", "rtp:grpo", "pkg/t.py::f", *args]) == 0
+    assert cli.main(["capture", "rtp:grpo", "pkg/t.py::f"]) == 0
     assert seen == [
-        ("rtp:grpo", "t.py::f", {"logp": "lp", "mask": "m"}, "binary32", ["log_softmax"]),
-        ("rtp:grpo", "t.py::f", {}, "binary64", []),
+        ("rtp:grpo", "pkg/t.py::f", {"logp": "lp", "mask": "m"}, "binary32", ["log_softmax"]),
+        ("rtp:grpo", "pkg/t.py::f", {}, "binary64", []),
     ]
 
 
@@ -1374,12 +1408,12 @@ def test_capture_fails_on_an_adapter_or_a_child_result_that_does_not_read(
 ) -> None:
     folder = stored(tmp_path, monkeypatch)
     monkeypatch.setattr(cli, "lake", lambda _: (1, "", "no executable"))
-    assert cli.capture("rtp:grpo", "t.py::f", {}, "binary64", []) == 1
+    assert cli.capture("rtp:grpo", "pkg/t.py::f", {}, "binary64", []) == 1
     assert "rtp_conform adapter failed\nno executable" in capsys.readouterr().out
     monkeypatch.setattr(cli, "lake", lambda _: (0, "the adapter\n", ""))
     for out in ("not json", json.dumps({"graphs": [{"shapes": {}}]}), json.dumps({"graphs": []})):
         monkeypatch.setattr(cli, "sandbox", sandbox([], (0, out, "")))
-        assert cli.capture("rtp:grpo", "t.py::f", {}, "binary64", []) == 1
+        assert cli.capture("rtp:grpo", "pkg/t.py::f", {}, "binary64", []) == 1
         assert "the child's result is no capture" in capsys.readouterr().out
     assert not (folder / "captures").exists()
 
@@ -1458,7 +1492,7 @@ def test_conform_writes_every_verdict_rtp_conform_prints_by_its_hash(
     seen: list[list[str]] = []
     monkeypatch.setattr(cli, "lake", judge(seen, printed))
     monkeypatch.setattr(cli, "sandbox", sandbox([]))
-    assert cli.main(["conform", "rtp:grpo", "t.py::f"]) == 0
+    assert cli.main(["conform", "rtp:grpo", "pkg/t.py::f"]) == 0
     c = captured(folder)
     at = f"../artifacts/grpo/captures/capture.{hash.hash_of(c)}.json"
     (r,) = (folder / "captures").glob("run.*.json")
@@ -1495,7 +1529,7 @@ def test_conform_writes_every_verdict_rtp_conform_prints_by_its_hash(
     }
     before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
     monkeypatch.setattr(cli, "lake", judge([], lambda _h: (1, "", "the suite moved")))
-    assert cli.conform("rtp:grpo", "t.py::f", {}, "binary64", [], False) == 1
+    assert cli.conform("rtp:grpo", "pkg/t.py::f", {}, "binary64", [], False) == 1
     after = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
     assert after == before  # the capture an earlier run wrote stays
 
@@ -1528,7 +1562,7 @@ def test_conform_writes_nothing_without_the_suite_of_a_variant_it_reports(
     )
     monkeypatch.setattr(cli, "lake", judge([], printed, vectors=lambda _: answer))
     monkeypatch.setattr(cli, "sandbox", sandbox([]))
-    assert cli.main(["conform", "rtp:grpo", "t.py::f"]) == 1
+    assert cli.main(["conform", "rtp:grpo", "pkg/t.py::f"]) == 1
     assert why in capsys.readouterr().out
     assert not list((folder / "captures").glob("*"))  # the record goes again
     assert not (folder / store.STORE).exists()
@@ -1559,7 +1593,7 @@ def test_conform_black_writes_the_run_record_and_a_black_verdict(
     black["runHash"] = None
     monkeypatch.setattr(cli, "lake", judge(seen, verdicts({**black, "tolerance": PROVED})))
     monkeypatch.setattr(cli, "sandbox", runner_sandbox(calls))
-    assert cli.main(["conform", "rtp:grpo", "t.py::f", "--black", "--format", "binary32"]) == 0
+    assert cli.main(["conform", "rtp:grpo", "pkg/t.py::f", "--black", "--format", "binary32"]) == 0
     (p,) = (folder / "captures").iterdir()
     r = record.Run.model_validate_json(p.read_text(encoding="utf-8"))
     assert p.name == f"run.{hash.hash_of(r)}.json"
@@ -1570,11 +1604,11 @@ def test_conform_black_writes_the_run_record_and_a_black_verdict(
     (req,) = calls
     assert req["script"] == Path(runner.__file__)
     assert (req["file"], req["root"], req["function"]) == (
-        str(tmp_path / "t.py"),
+        str(tmp_path / "pkg" / "t.py"),
         str(tmp_path),
         "f",
     )
-    assert req["keep"] == [tmp_path]  # its own folder, never the repository's root
+    assert req["keep"] == [tmp_path / "pkg"]  # its own folder, never the repository's root
     assert req["masked root"] == tmp_path
     two = {"logp": {"shape": [2], "data": ["1/2", "1/2"]}}
     assert req["cases"] == [{"logp": {"shape": [1], "data": ["1/2"]}}, two]
@@ -1598,7 +1632,7 @@ def test_conform_black_records_a_child_without_a_result_as_the_reason(
     black = {"mode": "black", "captureHash": None, "outcome": "unsupported", "tolerance": None}
     monkeypatch.setattr(cli, "lake", judge([], verdicts({**black, "runHash": None, "reason": why})))
     monkeypatch.setattr(cli, "sandbox", runner_sandbox([], answer))
-    assert cli.conform("rtp:grpo", "t.py::f", {}, "binary64", [], True) == 0
+    assert cli.conform("rtp:grpo", "pkg/t.py::f", {}, "binary64", [], True) == 0
     (p,) = (folder / "captures").iterdir()
     assert record.Run.model_validate_json(p.read_text(encoding="utf-8")).reason == why
 
@@ -1608,7 +1642,7 @@ def test_conform_black_fails_on_a_clone_or_a_child_result_that_does_not_read(
 ) -> None:
     folder = stored(tmp_path, monkeypatch)
     monkeypatch.setattr(cli, "sandbox", runner_sandbox([], (0, "not json", "")))
-    assert cli.conform("rtp:grpo", "t.py::f", {}, "binary64", [], True) == 1
+    assert cli.conform("rtp:grpo", "pkg/t.py::f", {}, "binary64", [], True) == 1
     assert "the child's result is no run" in capsys.readouterr().out
     nowhere = f"{tmp_path / 'nowhere'}@{'0' * 40}::pkg.m:f"
     assert cli.conform("rtp:grpo", nowhere, {}, "binary64", [], True) == 1
@@ -1625,10 +1659,10 @@ def test_capture_and_run_exit_1_where_the_sandbox_cannot_contain_the_child(
         raise OSError("the sandbox cannot contain the child: unshare failed")
 
     monkeypatch.setattr(cli, "sandbox", refuse)
-    assert cli.capture("rtp:grpo", "t.py::f", {}, "binary64", []) == 1
+    assert cli.capture("rtp:grpo", "pkg/t.py::f", {}, "binary64", []) == 1
     want = "the sandbox cannot contain the child: unshare failed\n"
     assert capsys.readouterr().out == f"rtp capture: {want}"
-    assert cli.conform("rtp:grpo", "t.py::f", {}, "binary64", [], True) == 1
+    assert cli.conform("rtp:grpo", "pkg/t.py::f", {}, "binary64", [], True) == 1
     assert capsys.readouterr().out == f"rtp conform: {want}"
     assert not (folder / "captures").exists()  # no rejection, no record: nothing ran
 
@@ -1645,7 +1679,7 @@ def test_a_white_conform_writes_nothing_when_the_run_beside_its_capture_fails(
         return capture(script, request, keep, root)
 
     monkeypatch.setattr(cli, "sandbox", run)
-    assert cli.conform("rtp:grpo", "t.py::f", {}, "binary64", [], False) == 1
+    assert cli.conform("rtp:grpo", "pkg/t.py::f", {}, "binary64", [], False) == 1
     assert "rtp conform: the sandbox cannot contain the child" in capsys.readouterr().out
     assert not (folder / "captures").exists()  # not the capture either: no verdict without both
 
@@ -1662,16 +1696,18 @@ def test_conform_passes_the_lowering_and_the_format_to_the_capture(
     monkeypatch.setattr(cli, "captured", made)
     monkeypatch.setattr(cli, "ran", made)
     args = ["--ports", "logp=lp", "--format", "binary32", "--lower", "log_softmax"]
-    assert cli.main(["conform", "rtp:grpo", "t.py::f", *args]) == 1
-    assert cli.main(["conform", "rtp:grpo", "t.py::f", "--black", "--ports", "logp=lp"]) == 1
+    assert cli.main(["conform", "rtp:grpo", "pkg/t.py::f", *args]) == 1
+    assert cli.main(["conform", "rtp:grpo", "pkg/t.py::f", "--black", "--ports", "logp=lp"]) == 1
     assert seen == [
-        ("rtp:grpo", "t.py::f", {"logp": "lp"}, "binary32", ["log_softmax"]),
-        ("rtp:grpo", "t.py::f", {"logp": "lp"}, "binary64"),
+        ("rtp:grpo", "pkg/t.py::f", {"logp": "lp"}, "binary32", ["log_softmax"]),
+        ("rtp:grpo", "pkg/t.py::f", {"logp": "lp"}, "binary64"),
     ]
-    for bad in (["rtp:grpo"], ["rtp:grpo", "t.py::f", "--black", "--lower", "log_softmax"]):
+    for bad in (["rtp:grpo"], ["rtp:grpo", "pkg/t.py::f", "--black", "--lower", "log_softmax"]):
         assert cli.main(["conform", *bad]) == 2
         assert capsys.readouterr().out == cli.CONFORM + "\n"
-    assert cli.main(["capture", "rtp:grpo", "t.py::f", "--black"]) == 2  # a capture runs nothing
+    assert (
+        cli.main(["capture", "rtp:grpo", "pkg/t.py::f", "--black"]) == 2
+    )  # a capture runs nothing
     assert capsys.readouterr().out == cli.CAPTURE + "\n"
 
 
@@ -1680,7 +1716,7 @@ def test_conform_refuses_an_unknown_id(
 ) -> None:
     folder = stored(tmp_path, monkeypatch)
     for black in ([], ["--black"]):
-        assert cli.main(["conform", "rtp:nope", "t.py::f", *black]) == 2
+        assert cli.main(["conform", "rtp:nope", "pkg/t.py::f", *black]) == 2
         assert "specs.json lists no spec rtp:nope" in capsys.readouterr().out
     assert [p.name for p in folder.iterdir() if p.is_dir()] == []
 
@@ -1720,7 +1756,7 @@ def test_conform_writes_nothing_when_a_step_fails(
     build = 1 if why.startswith("lake build") else 0
     monkeypatch.setattr(cli, "lake", judge([], printed, build))
     monkeypatch.setattr(cli, "sandbox", sandbox([], child))
-    assert cli.main(["conform", "rtp:grpo", "t.py::f"]) == 1
+    assert cli.main(["conform", "rtp:grpo", "pkg/t.py::f"]) == 1
     assert why in capsys.readouterr().out
     assert list(folder.glob("captures/*")) == []
     assert not (folder / store.STORE).exists()

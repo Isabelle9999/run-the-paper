@@ -198,7 +198,7 @@ canonical text and one newline: the spec, the target as `rtp conform` takes
 it and the commit its verdicts record, the mode, the format, the ports and
 the lowering, and what the verdicts are expected to say, the outcome, the
 clause for a white structural case only, the distinct assignments for a
-variant case only, and the source of the case (`reference`, `mutant`, or a
+variant case only, the reason for an unsupported case only, and the source of the case (`reference`, `mutant`, or a
 row of the public discrepancy dataset). A clause or a variant of another
 spec, and a black case that lowers, are refused. `benchmark/manifest.json`
 pins every case file by the digest `rtp_conform` takes of a record, the
@@ -228,9 +228,11 @@ suite the verdict's tolerance names, and it is not written. Either way each
 verdict is held to the conformance gate's outcome, localization and
 tolerance rules. A
 case matches when the summaries of the verdicts printed, the outcome, the
-localization's clause and the assignment as `name=option`, with the mode or
-the target commit where it is not the case's, equal the expected ones in
-any order; a failed step is a summary of its own and never matches.
+localization's clause and the assignment as `name=option`, the whole reason
+where the case is unsupported, with the mode or the target commit where it
+is not the case's, equal the expected ones in any order, so an unsupported
+case matches no failure but the one it names; a failed step is a summary of
+its own and never matches.
 
 ## Gates
 

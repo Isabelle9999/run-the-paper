@@ -1,10 +1,11 @@
 """The benchmark: frozen cases with the verdicts expected of them, pinned by a manifest.
 
 A case names one target of `rtp conform` with its options and what the verdicts of a fresh run
-are expected to say: the outcome, the clause a white structural verdict is localized at, and the
-assignments a variant matches. Every case file is its canonical text and one newline, and the
-manifest pins each file by the digest of that text without its final newline, the digest
-`rtp_conform` takes of a record, so a case is changed only with the manifest written again.
+are expected to say: the outcome, the clause a white structural verdict is localized at, the
+assignments a variant matches and the reason an unsupported verdict names. Every case file is
+its canonical text and one newline, and the manifest pins each file by the digest of that text
+without its final newline, the digest `rtp_conform` takes of a record, so a case is changed
+only with the manifest written again.
 
 `scicoqa` imports the executable subset of the public discrepancy dataset: the rows whose human
 finding is a computable change of a method a spec states, each with a curated entry point and
@@ -53,9 +54,12 @@ class Case(contract.Base):
     clause: contract.ClauseId | None
     assignments: list[contract.ByVariant]
     source: Annotated[str, Field(pattern=r"^(reference|mutant|scicoqa:[0-9a-f]{8})$")]
+    reason: str | None = Field(default=None, exclude_if=lambda s: s is None)
 
     @model_validator(mode="after")
     def expects_what_a_verdict_says(self) -> Self:
+        if (self.outcome == "unsupported") != (self.reason is not None):
+            raise ValueError("an unsupported case names the reason it expects, and only it")
         localized = self.outcome == "structural" and self.mode == "white"
         if (self.clause is not None) != localized:
             raise ValueError("a case names a clause exactly when it is white and structural")
@@ -152,25 +156,30 @@ def manifest(root: Path) -> str:
     return hash.canonical(pinned) + "\n"
 
 
-def summary(outcome: str, clause: str | None, assignment: dict[str, str]) -> str:
+def summary(
+    outcome: str, clause: str | None, assignment: dict[str, str], reason: str | None = None
+) -> str:
     """what one verdict says, in the one spelling expected and observed share"""
     at = ",".join(f"{k.rpartition(':')[2]}={o}" for k, o in sorted(assignment.items()))
-    return " ".join(s for s in (outcome, clause or "", at) if s)
+    s = " ".join(s for s in (outcome, clause or "", at) if s)
+    return s if reason is None else f"{s}: {reason}"
 
 
 def expected(c: Case) -> list[str]:
     """the verdicts a case expects, one summary each"""
-    return [summary(c.outcome, c.clause, a) for a in c.assignments or [{}]]
+    return [summary(c.outcome, c.clause, a, c.reason) for a in c.assignments or [{}]]
 
 
 def observed(c: Case, verdicts: list[contract.Verdict] | str) -> list[str]:
-    """the verdicts a run printed, one summary each, or the step that failed"""
+    """the verdicts a run printed, one summary each, with a verdict's reason where the case
+    expects one, or the step that failed"""
     if isinstance(verdicts, str):
         return [f"failed: {(verdicts.splitlines() or [''])[0]}"]
     out = []
     for v in verdicts:
         at = v.localization.clause if v.localization else None
-        s = summary(v.outcome, at, v.assignment or {})
+        why = v.reason if c.reason is not None else None
+        s = summary(v.outcome, at, v.assignment or {}, why)
         s += f" mode {v.mode}" if v.mode != c.mode else ""
         s += f" target {v.target.commit}" if v.target.commit != c.commit else ""
         out.append(s)

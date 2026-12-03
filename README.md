@@ -132,9 +132,9 @@ contradiction rules over the records it names, nothing is
 written under `artifacts/`, and one row per case is printed:
 its name, the verdicts it
 expects (the outcome, the clause a white structural verdict is localized at,
-each assignment a variant matches), `==` or `!=`, and the verdicts observed,
-with the mode or target commit when it is not the case's, or the step that
-failed. It exits 1 when any case differs, and before any case runs when a
+each assignment a variant matches, the reason an unsupported verdict names,
+in full), `==` or `!=`, and the verdicts observed, with the mode or target
+commit when it is not the case's, or the step that failed. It exits 1 when any case differs, and before any case runs when a
 case file is not its canonical case or the manifest does not pin exactly
 the case files by their digests. A case is evidence: it changes only in a
 commit that says why and names the digest it replaces, with the manifest

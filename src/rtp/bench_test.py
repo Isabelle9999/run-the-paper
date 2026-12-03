@@ -18,7 +18,9 @@ AT = {"rtp:grpo:v:lengthNorm": "false", "rtp:grpo:v:clip": "1/5"}
 
 
 def case(**over: object) -> dict[str, object]:
-    """a white consistent case of `pkg/t.py::f` with these fields changed"""
+    """a white consistent case of `pkg/t.py::f` with these fields changed; an unsupported one
+    expects the reason `r` unless it is given"""
+    why = {"reason": "r"} if over.get("outcome") == "unsupported" else {}
     return {
         "schemaVersion": contract.SCHEMA_VERSION,
         "spec": "rtp:grpo",
@@ -32,6 +34,7 @@ def case(**over: object) -> dict[str, object]:
         "clause": None,
         "assignments": [],
         "source": "reference",
+        **why,
         **over,
     }
 
@@ -61,6 +64,17 @@ def test_a_case_names_its_clause_exactly_when_it_is_white_structural() -> None:
     refused(why, outcome="structural")
     refused(why, clause="rtp:grpo:c1")
     refused(why, outcome="structural", mode="black", clause="rtp:grpo:c1")
+
+
+def test_a_case_names_its_reason_exactly_when_it_is_unsupported() -> None:
+    c = bench.Case.model_validate(case(outcome="unsupported", reason="no bound"))
+    assert c.reason == "no bound"
+    assert '"reason":"no bound"' in bench.text(c)
+    assert "reason" not in bench.text(bench.Case.model_validate(case()))
+    why = "an unsupported case names the reason it expects, and only it"
+    refused(why, outcome="unsupported", reason=None)
+    refused(why, reason="no bound")
+    refused(why, outcome="structural", clause="rtp:grpo:c1", reason="no bound")
 
 
 def test_a_case_names_distinct_assignments_exactly_when_it_is_a_variant() -> None:
@@ -282,6 +296,35 @@ def test_a_case_names_what_differs(
     c = bench.Case.model_validate({**case(), **over})
     assert bench.observed(c, verdicts) == said
     assert not bench.matches(c, verdicts)
+
+
+def test_an_unsupported_case_matches_only_its_reason() -> None:
+    c = bench.Case.model_validate(case(outcome="unsupported", reason="no bound"))
+    assert bench.expected(c) == ["unsupported: no bound"]
+    no = {"outcome": "unsupported", "tolerance": None}
+    assert bench.matches(c, found({**no, "reason": "no bound"}))
+    other = found({**no, "reason": "the capture refused an operator"})
+    assert bench.observed(c, other) == ["unsupported: the capture refused an operator"]
+    assert not bench.matches(c, other)
+    assert not bench.matches(c, found({**no, "reason": "no bound at binary32"}))
+    assert bench.observed(bench.Case.model_validate(case()), other) == ["unsupported"]
+    store = ROOT / "artifacts" / "grpo" / "verdicts"
+    held = [
+        contract.Verdict.model_validate_json(p.read_text(encoding="utf-8"))
+        for p in sorted(store.glob("verdict.*.json"))
+    ]
+    cases, _ = bench.frozen(ROOT)
+    unsupported = {n: c for n, c in cases.items() if c.outcome == "unsupported"}
+    assert sorted(unsupported) == [
+        "grpo-log-softmax.json",
+        "grpo-off-by-one-black.json",
+        "grpo-off-by-one.json",
+    ]
+    for n, c in unsupported.items():
+        mine = [v for v in held if f"{v.target.repository}::{v.target.entry}" == c.target]
+        assert any(bench.matches(c, [v]) for v in mine), n  # the committed verdict's reason
+        wrong = c.model_copy(update={"reason": "the capture refused an operator it does not know"})
+        assert not any(bench.matches(wrong, [v]) for v in mine), n
 
 
 def test_an_empty_failure_still_says_it_failed() -> None:

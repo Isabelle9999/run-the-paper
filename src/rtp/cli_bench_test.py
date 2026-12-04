@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from rtp import cli, hash
-from rtp.bench_test import put
+from rtp.bench_test import EARLIER, put
 from rtp.capture import graph
 from rtp.cli_test import (
     OWN,
@@ -53,12 +53,14 @@ def test_bench_reads_a_committed_record_and_its_verdicts_without_lean_or_the_san
     folder = stored(tmp_path, monkeypatch)
     conformed(folder, monkeypatch, STRUCTURAL)
     before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
-    put(tmp_path, mutant={"outcome": "structural", "clause": "rtp:grpo:c1"})
+    pinned = {"outcome": "structural", "clause": "rtp:grpo:c1", "node": 1, "tolerances": [PROVED]}
+    put(tmp_path, mutant=pinned)
     ran = unreachable(monkeypatch)
     capsys.readouterr()
     assert cli.main(["bench"]) == 0
+    said = f"structural rtp:grpo:c1 node 1 {hash.canonical(PROVED)}"
     assert capsys.readouterr().out.splitlines()[1:] == [
-        "mutant structural rtp:grpo:c1 == structural rtp:grpo:c1",
+        f"mutant {said} == {said}",
         "1 cases, 0 differ",
     ]
     assert ran == []
@@ -73,7 +75,7 @@ def test_bench_reads_a_committed_run_record_for_a_black_case(
     monkeypatch.setattr(cli, "lake", judge([], benched(folder, black)))
     monkeypatch.setattr(cli, "sandbox", runner_sandbox([]))
     assert cli.conform("rtp:grpo", "pkg/t.py::f", {"logp": "x"}, "binary32", [], True) == 0
-    put(tmp_path, black={"mode": "black", "format": "binary32", "ports": {"logp": "x"}})
+    put(tmp_path, EARLIER, black={"mode": "black", "format": "binary32", "ports": {"logp": "x"}})
     ran = unreachable(monkeypatch)
     capsys.readouterr()
     assert cli.bench([]) == 0
@@ -94,7 +96,7 @@ def test_bench_runs_a_case_whose_record_is_not_committed(
 ) -> None:
     folder = stored(tmp_path, monkeypatch)
     conformed(folder, monkeypatch, {})
-    put(tmp_path, other=over)
+    put(tmp_path, EARLIER, other=over)
     asked: list[dict[str, Any]] = []
     monkeypatch.setattr(cli, "sandbox", sandbox(asked))
     capsys.readouterr()
@@ -188,7 +190,7 @@ def test_bench_refuses_committed_evidence_that_does_not_hold(
 ) -> None:
     folder = stored(tmp_path, monkeypatch)
     rec = conformed(folder, monkeypatch, VARIED)
-    put(tmp_path, v={"outcome": "variant", "assignments": [dict(VARIANT.assignment)]})
+    put(tmp_path, EARLIER, v={"outcome": "variant", "assignments": [dict(VARIANT.assignment)]})
     ran = unreachable(monkeypatch)
     assert cli.bench([]) == 0  # the variant's suite read as committed
     why = spoil(folder, rec)
@@ -204,7 +206,7 @@ def test_bench_refuses_two_verdicts_of_one_record_that_contradict_each_other(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     folder = stored(tmp_path, monkeypatch)
-    put(tmp_path, ok={})
+    put(tmp_path, EARLIER, ok={})
     monkeypatch.setattr(cli, "lake", judge([], benched(folder, {}, {})))
     monkeypatch.setattr(cli, "sandbox", sandbox([]))
     assert cli.bench([]) == 1
@@ -218,7 +220,7 @@ def test_bench_refuses_a_verdict_the_outcome_rule_refuses(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     folder = stored(tmp_path, monkeypatch)
-    put(tmp_path, b={"mode": "black"})
+    put(tmp_path, EARLIER, b={"mode": "black"})
     over: dict[str, object] = {
         "outcome": "structural",
         "mode": "black",
@@ -236,7 +238,7 @@ def test_bench_counts_a_case_whose_fresh_run_cannot_start_as_a_mismatch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     stored(tmp_path, monkeypatch)
-    put(tmp_path, ok={})
+    put(tmp_path, EARLIER, ok={})
     monkeypatch.setattr(cli, "lake", lambda _: (1, "", "no native compiler"))
     assert cli.bench([]) == 1
     assert capsys.readouterr().out.splitlines()[1:] == [
@@ -251,7 +253,7 @@ def test_bench_counts_a_white_case_whose_run_beside_its_capture_fails_as_a_misma
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     stored(tmp_path, monkeypatch)
-    put(tmp_path, ok={})
+    put(tmp_path, EARLIER, ok={})
     capture = sandbox([])
 
     def run(script: Path, request: str, keep: list[Path], root: Path) -> Answer:

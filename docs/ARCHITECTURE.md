@@ -193,13 +193,19 @@ verdict names a record.
 ## Benchmark
 
 A committed verdict is evidence only while what it is expected to say is
-frozen apart from it. `benchmark/cases/<name>.json` is one `bench.Case`, its
-canonical text and one newline: the spec, the target as `rtp conform` takes
-it and the commit its verdicts record, the mode, the format, the ports and
-the lowering, and what the verdicts are expected to say, the outcome, the
-clause for a white structural case only, the distinct assignments for a
-variant case only, the reason for an unsupported case only, and the source of the case (`reference`, `mutant`, or a
-row of the public discrepancy dataset). A clause or a variant of another
+frozen apart from it. `benchmark/cases/<name>.json` is one
+`contract.BenchCase`, its canonical text and one newline: the spec, the
+target as `rtp conform` takes it and the commit its verdicts record, the
+mode, the format, the ports and the lowering, and what the verdicts are
+expected to say, the outcome, the clause and the node for a white
+structural case only, the distinct assignments for a variant case only, the
+reason for an unsupported case only, one tolerance per expected verdict in
+the order of the assignments and none for an unsupported case, and the
+source of the case (`reference`, `mutant`, or a row of the public
+discrepancy dataset). The node, the reason and the tolerances are required
+from schema 1.5.0, so a case of an earlier minor validates and is judged as
+written; `schema/case.schema.json` is its schema, though a case is no kind
+`latest.json` names. A clause or a variant of another
 spec, and a black case that lowers, are refused. `benchmark/manifest.json`
 pins every case file by the digest `rtp_conform` takes of a record, the
 SHA-256 of its text without the final newline, and is written only by
@@ -229,7 +235,8 @@ verdict is held to the conformance gate's outcome, localization and
 tolerance rules. A
 case matches when the summaries of the verdicts printed, the outcome, the
 localization's clause and the assignment as `name=option`, the whole reason
-where the case is unsupported, with the mode or the target commit where it
+where the case is unsupported, the localization's node and the tolerance in
+canonical form where the case pins them, with the mode or the target commit where it
 is not the case's, equal the expected ones in any order, so an unsupported
 case matches no failure but the one it names; a failed step is a summary of
 its own and never matches.

@@ -20,7 +20,7 @@ from typing import Any, Self
 import pytest
 
 from rtp import cli, contract, hash
-from rtp.bench_test import put
+from rtp.bench_test import EARLIER, put
 from rtp.capture import child, graph
 from rtp.capture.child_test import request as child_request
 from rtp.capture.graph_test import op, output, port, ref
@@ -55,6 +55,7 @@ def test_schema_writes_one_file_per_model(tmp_path: Path) -> None:
     assert cli.schema(tmp_path) == 0
     assert sorted(p.name for p in tmp_path.iterdir()) == [
         "card.schema.json",
+        "case.schema.json",
         "spec.schema.json",
         "vectors.schema.json",
         "verdict.schema.json",
@@ -1085,7 +1086,7 @@ def exported(req: dict[str, Any]) -> str:
     """what the child writes for a request: per shape, the port and its exp"""
     graphs = []
     for g in req["graphs"]:
-        shape = tuple(g["logp"]["shape"])
+        shape = tuple(g["inputs"]["logp"]["shape"])
         nodes = [
             port("logp", shape),
             op("e", "aten.exp.default", ref("logp"), shape=shape, kind={"kind": "exp"}),
@@ -1150,7 +1151,7 @@ def test_capture_writes_a_capture_of_the_default_suite_s_shapes(
     assert (req["file"], req["root"]) == (str(tmp_path / "pkg" / "t.py"), str(tmp_path))
     assert (req["function"], req["ports"], req["lower"]) == ("f", {"logp": "logp"}, [])
     assert req["adapter text"] == "the adapter\n"
-    assert req["graphs"] == [{"logp": {"shape": [1], "data": ["1/2"]}}]
+    assert req["graphs"] == [{"case": 1, "inputs": {"logp": {"shape": [1], "data": ["1/2"]}}}]
     name = f"capture.{hash.hash_of(c)}.json"
     assert capsys.readouterr().out == f"wrote artifacts/grpo/captures/{name}\n"
 
@@ -1164,8 +1165,8 @@ def test_one_graph_is_captured_per_shape_of_the_suite(
     monkeypatch.setattr(cli, "sandbox", sandbox(seen))
     assert cli.capture("rtp:grpo", "pkg/t.py::f", {}, "binary64", []) == 0
     assert seen[0]["graphs"] == [  # the first judged case of each shape, an unjudged one none
-        {"logp": {"shape": [1], "data": ["1/2"]}},
-        {"logp": {"shape": [2], "data": ["1/2", "1/2"]}},
+        {"case": 1, "inputs": {"logp": {"shape": [1], "data": ["1/2"]}}},
+        {"case": 2, "inputs": {"logp": {"shape": [2], "data": ["1/2", "1/2"]}}},
     ]
     graphs = captured(folder).graphs
     assert graphs is not None
@@ -1193,6 +1194,7 @@ def test_every_later_judged_case_of_a_shape_is_sent_to_be_compared(
         [{"case": 5, "inputs": {"logp": {"shape": [2], "data": ["5", "5"]}}}],
     ]
     assert len(req["graphs"]) == len(req["later"])  # one list a shape, in the same order
+    assert [g["case"] for g in req["graphs"]] == [1, 2]  # the first of each shape, numbered too
     why = "the exported graph does not compute what the function does on the inputs of case 7"
     refusal = {"operator": "torch.export", "source": "pkg/t.py", "reason": why}
     monkeypatch.setattr(cli, "sandbox", sandbox([], (0, json.dumps({"rejection": refusal}), "")))
@@ -1847,7 +1849,7 @@ def test_bench_prints_one_row_per_case_and_exits_0_when_every_case_matches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     folder = stored(tmp_path, monkeypatch)
-    put(tmp_path, ok={}, mutant={"outcome": "structural", "clause": "rtp:grpo:c1"})
+    put(tmp_path, EARLIER, ok={}, mutant={"outcome": "structural", "clause": "rtp:grpo:c1"})
     seen: list[list[str]] = []
     printed = turns(benched(folder, STRUCTURAL), benched(folder, {}))
     monkeypatch.setattr(cli, "lake", judge(seen, printed))
@@ -1866,7 +1868,7 @@ def test_bench_exits_1_on_a_case_whose_verdict_differs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     folder = stored(tmp_path, monkeypatch)
-    put(tmp_path, ok={})
+    put(tmp_path, EARLIER, ok={})
     printed = benched(folder, {"outcome": "unsupported", "tolerance": None, "reason": "r"})
     monkeypatch.setattr(cli, "lake", judge([], printed))
     monkeypatch.setattr(cli, "sandbox", sandbox([]))
@@ -1923,7 +1925,7 @@ def test_bench_refuses_a_verdict_the_conformance_gate_refuses(
     why: str,
 ) -> None:
     folder = stored(tmp_path, monkeypatch)
-    put(tmp_path, ok={})
+    put(tmp_path, EARLIER, ok={})
     monkeypatch.setattr(cli, "lake", judge([], benched(folder, over)))
     monkeypatch.setattr(cli, "sandbox", sandbox([]))
     assert cli.bench([]) == 1
@@ -1936,7 +1938,7 @@ def test_bench_exits_1_with_manifest_and_runs_no_case_when_a_case_is_edited(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     stored(tmp_path, monkeypatch)
-    put(tmp_path, c1={"outcome": "structural", "clause": "rtp:grpo:c1"})
+    put(tmp_path, c1={"outcome": "structural", "clause": "rtp:grpo:c1", "node": 1})
     p = tmp_path / "benchmark" / "cases" / "c1.json"
     p.write_text(p.read_text(encoding="utf-8").replace(":c1", ":c2"), encoding="utf-8")
     ran: list[object] = []
@@ -1952,7 +1954,7 @@ def test_bench_runs_a_black_case_through_the_runner(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     folder = stored(tmp_path, monkeypatch)
-    put(tmp_path, black={"mode": "black", "format": "binary32", "ports": {"logp": "x"}})
+    put(tmp_path, EARLIER, black={"mode": "black", "format": "binary32", "ports": {"logp": "x"}})
     calls: list[dict[str, Any]] = []
     seen: list[list[str]] = []
     black: dict[str, object] = {"mode": "black", "captureHash": None}
@@ -1973,7 +1975,7 @@ def test_bench_judges_each_record_outside_artifacts(
     folder = stored(tmp_path, monkeypatch)
     art = tmp_path / "artifacts"
     before = {p: p.read_bytes() for p in art.rglob("*") if p.is_file()}
-    put(tmp_path, v={"outcome": "variant", "assignments": [dict(VARIANT.assignment)]})
+    put(tmp_path, EARLIER, v={"outcome": "variant", "assignments": [dict(VARIANT.assignment)]})
     seen: list[list[str]] = []
     printed = benched(
         folder, {"outcome": "variant", "assignment": VARIANT.assignment, "tolerance": OWN}
@@ -2011,7 +2013,7 @@ def test_bench_refuses_a_variant_without_the_suite_its_tolerance_names(
     why: str,
 ) -> None:
     stored(tmp_path, monkeypatch)
-    put(tmp_path, v={"outcome": "variant", "assignments": [dict(VARIANT.assignment)]})
+    put(tmp_path, EARLIER, v={"outcome": "variant", "assignments": [dict(VARIANT.assignment)]})
     printed = verdicts({"outcome": "variant", "assignment": VARIANT.assignment, "tolerance": OWN})
     monkeypatch.setattr(cli, "lake", judge([], printed, vectors=lambda _: answer))
     monkeypatch.setattr(cli, "sandbox", sandbox([]))
@@ -2026,6 +2028,7 @@ def test_bench_counts_a_run_that_fails_as_a_mismatch(
     stored(tmp_path, monkeypatch)
     put(
         tmp_path,
+        EARLIER,
         a={"spec": "rtp:other"},
         b={"target": "nope.py::f"},
         c={"lower": ["log_softmax"]},

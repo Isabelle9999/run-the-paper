@@ -1,0 +1,206 @@
+{
+  "$defs": {
+    "Tolerance": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "proved_bound",
+            "enclosure"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "theorem": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_']*(\\.[A-Za-z_][A-Za-z0-9_']*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Theorem"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "pattern": "^-?(0|[1-9][0-9]{0,4299})(/[1-9][0-9]{0,4299})?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Width"
+        }
+      },
+      "required": [
+        "source",
+        "id"
+      ],
+      "title": "Tolerance",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "One target of `rtp conform` and the verdicts a run of it is expected to print.",
+  "properties": {
+    "assignments": {
+      "items": {
+        "additionalProperties": false,
+        "patternProperties": {
+          "^rtp:[a-z0-9]+(-[a-z0-9]+)*:v:[a-z][a-zA-Z0-9]*$": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "title": "Assignments",
+      "type": "array"
+    },
+    "clause": {
+      "anyOf": [
+        {
+          "pattern": "^rtp:[a-z0-9]+(-[a-z0-9]+)*:c[0-9]+$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Clause"
+    },
+    "commit": {
+      "title": "Commit",
+      "type": "string"
+    },
+    "format": {
+      "enum": [
+        "binary32",
+        "binary64"
+      ],
+      "title": "Format",
+      "type": "string"
+    },
+    "lower": {
+      "items": {
+        "const": "log_softmax",
+        "type": "string"
+      },
+      "title": "Lower",
+      "type": "array"
+    },
+    "mode": {
+      "enum": [
+        "white",
+        "black"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "node": {
+      "anyOf": [
+        {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Node"
+    },
+    "outcome": {
+      "enum": [
+        "consistent",
+        "numerical",
+        "structural",
+        "variant",
+        "unsupported"
+      ],
+      "title": "Outcome",
+      "type": "string"
+    },
+    "ports": {
+      "patternProperties": {
+        "^[a-z][a-zA-Z0-9]*$": {
+          "type": "string"
+        }
+      },
+      "title": "Ports",
+      "type": "object"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reason"
+    },
+    "schemaVersion": {
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
+      "title": "Schemaversion",
+      "type": "string"
+    },
+    "source": {
+      "pattern": "^(reference|mutant|scicoqa:[0-9a-f]{8})$",
+      "title": "Source",
+      "type": "string"
+    },
+    "spec": {
+      "pattern": "^rtp:[a-z0-9]+(-[a-z0-9]+)*$",
+      "title": "Spec",
+      "type": "string"
+    },
+    "target": {
+      "title": "Target",
+      "type": "string"
+    },
+    "tolerances": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/Tolerance"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Tolerances"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "spec",
+    "target",
+    "commit",
+    "mode",
+    "format",
+    "ports",
+    "lower",
+    "outcome",
+    "clause",
+    "assignments",
+    "source"
+  ],
+  "title": "BenchCase",
+  "type": "object"
+}

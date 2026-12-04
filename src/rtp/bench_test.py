@@ -17,12 +17,20 @@ DATASET = "UKPLab/scicoqa"
 NOTICES = "THIRD_PARTY_NOTICES.md"
 WHERE = {"node": 1, "clause": "rtp:grpo:c1", "code": "c"}
 AT = {"rtp:grpo:v:lengthNorm": "false", "rtp:grpo:v:clip": "1/5"}
+P = {"source": "proved_bound", "id": "p"}  # the tolerance of `found`
+PS = hash.canonical(P)
+EARLIER = "1.4.0"  # a minor whose cases pin no node and no tolerance
 
 
 def case(**over: object) -> dict[str, object]:
     """a white consistent case of `pkg/t.py::f` with these fields changed; an unsupported one
-    expects the reason `r` unless it is given"""
-    why = {"reason": "r"} if over.get("outcome") == "unsupported" else {}
+    expects the reason `r` unless it is given, and one of the current minor the tolerance `P` of
+    each verdict it expects unless they are given"""
+    unsupported = over.get("outcome") == "unsupported"
+    why = {"reason": "r"} if unsupported else {}
+    a = over.get("assignments")
+    n = 0 if unsupported else len(a) if isinstance(a, list) and a else 1
+    now = over.get("schemaVersion", contract.SCHEMA_VERSION) == contract.SCHEMA_VERSION
     return {
         "schemaVersion": contract.SCHEMA_VERSION,
         "spec": "rtp:grpo",
@@ -37,30 +45,32 @@ def case(**over: object) -> dict[str, object]:
         "assignments": [],
         "source": "reference",
         **why,
+        **({"tolerances": [P] * n} if now else {}),
         **over,
     }
 
 
-def put(root: Path, **cases: dict[str, object]) -> None:
-    """case files of these changes to `case`, each canonical, and the manifest pinning them; the
-    commit is that of `pkg/t.py` where the project holds the file"""
+def put(root: Path, version: str = contract.SCHEMA_VERSION, **cases: dict[str, object]) -> None:
+    """case files of these changes to `case` at this schema version, each canonical, and the
+    manifest pinning them; the commit is that of `pkg/t.py` where the project holds the file"""
     folder = root / bench.CASES
     folder.mkdir(parents=True, exist_ok=True)
     t = root / "pkg" / "t.py"
     at = {"commit": "sha256:" + hashlib.sha256(t.read_bytes()).hexdigest()} if t.is_file() else {}
     for name, over in cases.items():
-        text = bench.text(bench.Case.model_validate(case(**{**at, **over})))
+        doc = case(**{"schemaVersion": version, **at, **over})
+        text = bench.text(contract.BenchCase.model_validate(doc))
         (folder / f"{name}.json").write_text(text, encoding="utf-8", newline="\n")
     (root / bench.MANIFEST).write_text(bench.manifest(root), encoding="utf-8", newline="\n")
 
 
 def refused(why: str, **over: object) -> None:
     with pytest.raises(ValidationError, match=why):
-        bench.Case.model_validate(case(**over))
+        contract.BenchCase.model_validate(case(**over))
 
 
 def test_a_case_names_its_clause_exactly_when_it_is_white_structural() -> None:
-    bench.Case.model_validate(case(outcome="structural", clause="rtp:grpo:c1"))
+    contract.BenchCase.model_validate(case(outcome="structural", clause="rtp:grpo:c1", node=1))
     refused("a black case is never structural", outcome="structural", mode="black")
     why = "names a clause exactly when it is white and structural"
     refused(why, outcome="structural")
@@ -68,20 +78,56 @@ def test_a_case_names_its_clause_exactly_when_it_is_white_structural() -> None:
     refused(why, outcome="structural", mode="black", clause="rtp:grpo:c1")
 
 
+def test_a_case_of_the_current_minor_names_its_node_with_its_clause() -> None:
+    why = "a case names a node exactly when it names a clause"
+    refused(why, outcome="structural", clause="rtp:grpo:c1")
+    refused(why, node=1)
+    refused(why, schemaVersion=EARLIER, node=1)
+    c = contract.BenchCase.model_validate(
+        case(schemaVersion=EARLIER, outcome="structural", clause="rtp:grpo:c1")
+    )
+    assert c.node is None
+    assert "node" not in bench.text(c)
+
+
+def test_a_case_of_the_current_minor_names_the_tolerance_of_each_verdict() -> None:
+    why = "a case names one tolerance per verdict it expects, none if unsupported"
+    two = [AT, {**AT, "rtp:grpo:v:clip": "none"}]
+    refused(why, tolerances=None)
+    refused(why, tolerances=[])
+    refused(why, tolerances=[P, P])
+    refused(why, outcome="variant", assignments=two, tolerances=[P])
+    refused(why, outcome="unsupported", tolerances=[P])
+    refused(why, schemaVersion=EARLIER, tolerances=[])
+    enclosure = {"source": "enclosure", "id": "s", "theorem": "T"}
+    refused("an enclosure names its theorem and its width together", tolerances=[enclosure])
+    refused("a proved bound is the theorem its id names", tolerances=[{**P, "width": "1"}])
+    c = contract.BenchCase.model_validate(case(schemaVersion=EARLIER))
+    assert c.tolerances is None
+    assert "tolerances" not in bench.text(c)
+    none = contract.BenchCase.model_validate(case(outcome="unsupported"))
+    assert '"tolerances":[]' in bench.text(none)
+
+
 def test_a_case_names_its_reason_exactly_when_it_is_unsupported() -> None:
-    c = bench.Case.model_validate(case(outcome="unsupported", reason="no bound"))
+    c = contract.BenchCase.model_validate(case(outcome="unsupported", reason="no bound"))
     assert c.reason == "no bound"
     assert '"reason":"no bound"' in bench.text(c)
-    assert "reason" not in bench.text(bench.Case.model_validate(case()))
+    assert "reason" not in bench.text(contract.BenchCase.model_validate(case()))
     why = "an unsupported case names the reason it expects, and only it"
     refused(why, outcome="unsupported", reason=None)
     refused(why, reason="no bound")
     refused(why, outcome="structural", clause="rtp:grpo:c1", reason="no bound")
+    old = contract.BenchCase.model_validate(
+        case(schemaVersion="1.2.0", outcome="unsupported", reason=None)
+    )
+    assert old.reason is None  # from 1.5.0 on, an unsupported case names it
+    refused(why, schemaVersion="1.2.0", reason="no bound")
 
 
 def test_a_case_names_distinct_assignments_exactly_when_it_is_a_variant() -> None:
     other = {**AT, "rtp:grpo:v:clip": "none"}
-    bench.Case.model_validate(case(outcome="variant", assignments=[AT, other]))
+    contract.BenchCase.model_validate(case(outcome="variant", assignments=[AT, other]))
     refused("only a variant case names assignments", assignments=[AT])
     refused("names every assignment it expects", outcome="variant")
     refused("names every assignment it expects", outcome="variant", assignments=[AT, {}])
@@ -90,16 +136,17 @@ def test_a_case_names_distinct_assignments_exactly_when_it_is_a_variant() -> Non
 
 def test_a_case_s_clause_and_variants_are_of_its_spec() -> None:
     why = "a clause or a variant is not of rtp:grpo"
-    refused(why, outcome="structural", clause="rtp:dpo:c1")
+    refused(why, outcome="structural", clause="rtp:dpo:c1", node=1)
     refused(why, outcome="variant", assignments=[{"rtp:dpo:v:beta": "1"}])
-    refused("not of rtp:grp ", spec="rtp:grp", outcome="structural", clause="rtp:grpo:c1")
+    wrong = {"spec": "rtp:grp", "outcome": "structural", "clause": "rtp:grpo:c1", "node": 1}
+    refused("not of rtp:grp ", **wrong)
     refused("should match pattern", source="scicoqa:1234")
-    bench.Case.model_validate(case(source="scicoqa:0123abcd"))
+    contract.BenchCase.model_validate(case(source="scicoqa:0123abcd"))
 
 
 def test_a_black_case_lowers_nothing() -> None:
-    bench.Case.model_validate(case(mode="black"))
-    bench.Case.model_validate(case(lower=["log_softmax"]))
+    contract.BenchCase.model_validate(case(mode="black"))
+    contract.BenchCase.model_validate(case(lower=["log_softmax"]))
     refused("a black case runs the code, so it lowers nothing", mode="black", lower=["log_softmax"])
 
 
@@ -110,7 +157,7 @@ def test_a_black_case_is_never_structural(tmp_path: Path) -> None:
         ("unsupported", {}),
         ("variant", {"assignments": [AT]}),
     ]:
-        bench.Case.model_validate(case(mode="black", outcome=outcome, **over))
+        contract.BenchCase.model_validate(case(mode="black", outcome=outcome, **over))
     why = "a black case is never structural: no verdict over a run can be"
     refused(why, mode="black", outcome="structural")
     put(tmp_path, a={})
@@ -126,11 +173,11 @@ def test_frozen_reads_every_case_the_manifest_names(tmp_path: Path) -> None:
     cases, problems = bench.frozen(tmp_path)
     assert problems == []
     assert list(cases) == ["a.json", "b.json"]
-    assert cases["b.json"] == bench.Case.model_validate(case(outcome="unsupported"))
+    assert cases["b.json"] == contract.BenchCase.model_validate(case(outcome="unsupported"))
 
 
 def lacking(root: Path) -> None:
-    text = bench.text(bench.Case.model_validate(case()))
+    text = bench.text(contract.BenchCase.model_validate(case()))
     (root / bench.CASES / "c.json").write_text(text, encoding="utf-8", newline="\n")
 
 
@@ -139,7 +186,7 @@ def stray(root: Path) -> None:
 
 
 def edited(root: Path) -> None:
-    c = bench.Case.model_validate(case(outcome="unsupported"))
+    c = contract.BenchCase.model_validate(case(outcome="unsupported"))
     (root / bench.CASES / "a.json").write_text(bench.text(c), encoding="utf-8", newline="\n")
 
 
@@ -151,8 +198,8 @@ def unread(root: Path) -> None:
     (root / bench.MANIFEST).write_text('{"a.json":"x"}\n', encoding="utf-8")
 
 
-A = bench.digest(bench.text(bench.Case.model_validate(case())))
-B = bench.digest(bench.text(bench.Case.model_validate(case(outcome="unsupported"))))
+A = bench.digest(bench.text(contract.BenchCase.model_validate(case())))
+B = bench.digest(bench.text(contract.BenchCase.model_validate(case(outcome="unsupported"))))
 
 
 @pytest.mark.parametrize(
@@ -253,31 +300,39 @@ VARIANT = case(outcome="variant", assignments=[AT, {**AT, "rtp:grpo:v:clip": "no
 
 
 def test_a_case_matches_its_expected_verdicts_in_any_order() -> None:
-    c = bench.Case.model_validate(VARIANT)
+    c = contract.BenchCase.model_validate(VARIANT)
     other = {"rtp:grpo:v:clip": "none", "rtp:grpo:v:lengthNorm": "false"}
     vs = found(
         {"outcome": "variant", "assignment": other}, {"outcome": "variant", "assignment": AT}
     )
     assert bench.expected(c) == [
-        "variant clip=1/5,lengthNorm=false",
-        "variant clip=none,lengthNorm=false",
+        f"variant clip=1/5,lengthNorm=false {PS}",
+        f"variant clip=none,lengthNorm=false {PS}",
     ]
     assert bench.matches(c, vs)
     assert bench.matches(c, vs[::-1])
-    s = bench.Case.model_validate(case(outcome="structural", clause="rtp:grpo:c1"))
-    assert bench.expected(s) == ["structural rtp:grpo:c1"]
+    s = contract.BenchCase.model_validate(case(outcome="structural", clause="rtp:grpo:c1", node=1))
+    assert bench.expected(s) == [f"structural rtp:grpo:c1 node 1 {PS}"]
     assert bench.matches(s, found({"outcome": "structural", "localization": WHERE}))
-    assert bench.expected(bench.Case.model_validate(case())) == ["consistent"]
+    assert bench.expected(contract.BenchCase.model_validate(case())) == [f"consistent {PS}"]
+    old = contract.BenchCase.model_validate(case(schemaVersion=EARLIER))
+    assert bench.expected(old) == ["consistent"]  # it pins no tolerance
+    assert bench.matches(old, found({"tolerance": {**P, "id": "q"}}))
 
 
 @pytest.mark.parametrize(
     ("over", "verdicts", "said"),
     [
-        ({}, found({"outcome": "numerical"}), ["numerical"]),
+        ({}, found({"outcome": "numerical"}), [f"numerical {PS}"]),
         (
-            {"outcome": "structural", "clause": "rtp:grpo:c2"},
+            {"outcome": "structural", "clause": "rtp:grpo:c2", "node": 1},
             found({"outcome": "structural", "localization": WHERE}),
-            ["structural rtp:grpo:c1"],
+            [f"structural rtp:grpo:c1 node 1 {PS}"],
+        ),
+        (
+            {"outcome": "structural", "clause": "rtp:grpo:c1", "node": 2},
+            found({"outcome": "structural", "localization": WHERE}),
+            [f"structural rtp:grpo:c1 node 1 {PS}"],
         ),
         (
             VARIANT,
@@ -285,26 +340,33 @@ def test_a_case_matches_its_expected_verdicts_in_any_order() -> None:
                 {"outcome": "variant", "assignment": AT},
                 {"outcome": "variant", "assignment": {**AT, "rtp:grpo:v:clip": "1/10"}},
             ),
-            ["variant clip=1/5,lengthNorm=false", "variant clip=1/10,lengthNorm=false"],
+            [f"variant clip=1/5,lengthNorm=false {PS}", f"variant clip=1/10,lengthNorm=false {PS}"],
         ),
         (
             VARIANT,
             found({"outcome": "variant", "assignment": AT}),
-            ["variant clip=1/5,lengthNorm=false"],
+            [f"variant clip=1/5,lengthNorm=false {PS}"],
         ),
-        ({"commit": "d"}, found({}), ["consistent target c"]),
+        (
+            {},
+            found({"tolerance": {**P, "id": "q"}}),
+            ['consistent {"id":"q","source":"proved_bound"}'],
+        ),
+        ({"commit": "d"}, found({}), [f"consistent {PS} target c"]),
         (
             {"mode": "black"},
             found({}),
-            ["consistent mode white"],
+            [f"consistent {PS} mode white"],
         ),
         ({}, "lake build M failed\nbuilt", ["failed: lake build M failed"]),
     ],
     ids=[
         "outcome",
         "clause",
+        "node",
         "assignment",
         "a missing verdict",
+        "tolerance",
         "target commit",
         "mode",
         "a failed run",
@@ -313,13 +375,13 @@ def test_a_case_matches_its_expected_verdicts_in_any_order() -> None:
 def test_a_case_names_what_differs(
     over: dict[str, object], verdicts: list[contract.Verdict] | str, said: list[str]
 ) -> None:
-    c = bench.Case.model_validate({**case(), **over})
+    c = contract.BenchCase.model_validate({**case(), **over})
     assert bench.observed(c, verdicts) == said
     assert not bench.matches(c, verdicts)
 
 
 def test_an_unsupported_case_matches_only_its_reason() -> None:
-    c = bench.Case.model_validate(case(outcome="unsupported", reason="no bound"))
+    c = contract.BenchCase.model_validate(case(outcome="unsupported", reason="no bound"))
     assert bench.expected(c) == ["unsupported: no bound"]
     no = {"outcome": "unsupported", "tolerance": None}
     assert bench.matches(c, found({**no, "reason": "no bound"}))
@@ -327,7 +389,7 @@ def test_an_unsupported_case_matches_only_its_reason() -> None:
     assert bench.observed(c, other) == ["unsupported: the capture refused an operator"]
     assert not bench.matches(c, other)
     assert not bench.matches(c, found({**no, "reason": "no bound at binary32"}))
-    assert bench.observed(bench.Case.model_validate(case()), other) == ["unsupported"]
+    assert bench.observed(contract.BenchCase.model_validate(case()), other) == ["unsupported"]
     store = ROOT / "artifacts" / "grpo" / "verdicts"
     held = [
         contract.Verdict.model_validate_json(p.read_text(encoding="utf-8"))
@@ -350,7 +412,7 @@ def test_an_unsupported_case_matches_only_its_reason() -> None:
 
 
 def test_an_empty_failure_still_says_it_failed() -> None:
-    assert bench.observed(bench.Case.model_validate(case()), "") == ["failed: "]
+    assert bench.observed(contract.BenchCase.model_validate(case()), "") == ["failed: "]
 
 
 def test_the_committed_cases_match_the_manifest() -> None:
@@ -364,7 +426,7 @@ def test_the_committed_cases_match_the_manifest() -> None:
 Key = tuple[str, str, str, str, tuple[str, ...]]
 
 
-def key(c: bench.Case) -> Key:
+def key(c: contract.BenchCase) -> Key:
     """the record a case is judged on: target, commit, mode, format, lowering"""
     return c.target, c.commit, c.mode, c.format, tuple(c.lower)
 
@@ -413,6 +475,37 @@ def test_every_grpo_target_has_a_committed_case() -> None:
         assert c.commit == "sha256:" + hashlib.sha256(held).hexdigest()
 
 
+def stored(c: contract.BenchCase) -> list[contract.Verdict]:
+    """the committed verdicts of the record a case is judged on"""
+    store = ROOT / "artifacts" / "grpo" / "verdicts"
+    return [
+        contract.Verdict.model_validate_json((store / n).read_text(encoding="utf-8"))
+        for n, k in keyed().items()
+        if k == key(c)
+    ]
+
+
+def test_a_committed_case_pins_the_node_and_the_tolerance_of_each_verdict() -> None:
+    """kl_old and kl_zero separate in one clause at different nodes; a variant's tolerances pair
+    with its assignments in order"""
+    cases, _ = bench.frozen(ROOT)
+    assert {c.schemaVersion for c in cases.values()} == {contract.SCHEMA_VERSION}
+    old, zero, dr = (cases[f"grpo-{n}.json"] for n in ("kl-old", "kl-zero", "drgrpo"))
+    assert old.clause == zero.clause
+    assert old.node != zero.node
+    for c in (old, zero, dr):
+        assert bench.matches(c, stored(c))
+    for node in (55, zero.node):
+        assert not bench.matches(old.model_copy(update={"node": node}), stored(old))
+    other = contract.Tolerance(source="proved_bound", id="RunThePaper.Conform.within_sound")
+    assert not bench.matches(old.model_copy(update={"tolerances": [other]}), stored(old))
+    assert dr.tolerances is not None
+    assert len({t.id for t in dr.tolerances}) == 2
+    assert not bench.matches(dr.model_copy(update={"tolerances": dr.tolerances[::-1]}), stored(dr))
+    earlier = {"schemaVersion": EARLIER, "node": None, "tolerances": None}
+    assert bench.matches(old.model_copy(update=earlier), stored(old))
+
+
 ID, ID2 = "0a1b2c3d", "4e5f6a7b"
 SHA = "0123456789abcdef" * 2 + "01234567"
 CODE = "https://example.org/code"
@@ -438,7 +531,9 @@ CURATED = {
     "lower": [],
     "outcome": "structural",
     "clause": "rtp:grpo:c2",
+    "node": 1,
     "assignments": [],
+    "tolerances": [P],
 }
 OFF = ": not a change of the method's computation"
 NO_PAPER = "its paper is no paper of a spec in specs.json"
@@ -590,9 +685,10 @@ def test_a_curated_row_is_written_as_a_case_with_the_ground_truth_as_expectation
         commit=SHA,
         outcome="structural",
         clause="rtp:grpo:c2",
+        node=1,
         source=f"scicoqa:{ID}",
     )
-    assert cases == {f"scicoqa-{ID}.json": bench.Case.model_validate(want)}
+    assert cases == {f"scicoqa-{ID}.json": contract.BenchCase.model_validate(want)}
 
 
 def refusal(root: Path, curated: dict[str, object]) -> list[str]:
@@ -617,8 +713,8 @@ def test_a_curated_entry_that_makes_no_case_is_refused(tmp_path: Path) -> None:
     made: list[tuple[dict[str, object], str]] = [
         ({"entry": "pkg/loss.py::grpo"}, "a curated entry is no <module>:<function>"),
         ({"entry": 1}, "a curated entry is no <module>:<function>"),
-        ({"clause": None}, "no case: 1 validation error for Case"),
-        ({"mode": "grey"}, "no case: 1 validation error for Case mode"),
+        ({"clause": None}, "no case: 1 validation error for BenchCase"),
+        ({"mode": "grey"}, "no case: 1 validation error for BenchCase mode"),
     ]
     for i, (over, why) in enumerate(made):
         lines = refusal(tmp_path / str(i), {**CURATED, **over})

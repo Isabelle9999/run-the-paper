@@ -1,9 +1,11 @@
 """The benchmark: frozen cases with the verdicts expected of them, pinned by a manifest.
 
 A case names one target of `rtp conform` with its options and what the verdicts of a fresh run
-are expected to say: the outcome, the clause a white structural verdict is localized at, the
-assignments a variant matches and the reason an unsupported verdict names; a black case is never
-structural, since the conformance gate refuses every black structural verdict. Every case file is
+are expected to say: the outcome, the clause and the node a white structural verdict is localized
+at, the assignments a variant matches, the reason an unsupported verdict names and each judged
+verdict's tolerance, the node, the reason and the tolerances pinned from schema 1.5.0 on; a black
+case is never structural, since the conformance gate refuses every black structural verdict. The
+case model is `contract.BenchCase`. Every case file is
 its canonical text and one newline, and the manifest pins each file by the digest of that text
 without its final newline, the digest `rtp_conform` takes of a record, so a case is changed
 only with the manifest written again.
@@ -17,9 +19,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
-from typing import Annotated, Any, Literal, Self
-
-from pydantic import Field, model_validator
+from typing import Any
 
 from rtp import contract, hash, migrate
 
@@ -35,53 +35,24 @@ FIELDS = (
     "discrepancy_type",
     "discrepancy_category",
 )  # the human fields; the model-written ones are never read
-KEYS = {"spec", "entry", "mode", "format", "ports", "lower", "outcome", "clause", "assignments"}
+KEYS = {
+    "spec",
+    "entry",
+    "mode",
+    "format",
+    "ports",
+    "lower",
+    "outcome",
+    "clause",
+    "node",
+    "assignments",
+    "tolerances",
+}
 ID = r"[0-9a-f]{8}"
 Row = dict[str, str | None]
 
 
-class Case(contract.Base):
-    """One target of `rtp conform` and the verdicts a run of it is expected to print."""
-
-    schemaVersion: contract.Version
-    spec: contract.SpecId
-    target: str
-    commit: str
-    mode: Literal["white", "black"]
-    format: Literal["binary32", "binary64"]
-    ports: dict[contract.Name, str]
-    lower: list[Literal["log_softmax"]]
-    outcome: contract.Outcome
-    clause: contract.ClauseId | None
-    assignments: list[contract.ByVariant]
-    source: Annotated[str, Field(pattern=r"^(reference|mutant|scicoqa:[0-9a-f]{8})$")]
-    reason: str | None = Field(default=None, exclude_if=lambda s: s is None)
-
-    @model_validator(mode="after")
-    def expects_what_a_verdict_says(self) -> Self:
-        if (self.outcome == "unsupported") != (self.reason is not None):
-            raise ValueError("an unsupported case names the reason it expects, and only it")
-        localized = self.outcome == "structural" and self.mode == "white"
-        if (self.clause is not None) != localized:
-            raise ValueError("a case names a clause exactly when it is white and structural")
-        if self.mode == "black" and self.outcome == "structural":
-            raise ValueError("a black case is never structural: no verdict over a run can be")
-        if self.outcome != "variant" and self.assignments:
-            raise ValueError("only a variant case names assignments")
-        if self.outcome == "variant" and not all(self.assignments or [{}]):
-            raise ValueError("a variant case names every assignment it expects, none empty")
-        seen = [hash.canonical(a) for a in self.assignments]
-        if len(set(seen)) != len(seen):
-            raise ValueError("an assignment repeats")
-        ids = [k for a in self.assignments for k in a] + ([self.clause] if self.clause else [])
-        if not all(i.startswith(self.spec + ":") for i in ids):
-            raise ValueError(f"a clause or a variant is not of {self.spec}")
-        if self.mode == "black" and self.lower:
-            raise ValueError("a black case runs the code, so it lowers nothing")
-        return self
-
-
-def text(c: Case) -> str:
+def text(c: contract.BenchCase) -> str:
     """a case's canonical text and one newline, the only text a case file holds"""
     return hash.canonical(c.model_dump(mode="json")) + "\n"
 
@@ -91,11 +62,11 @@ def digest(t: str) -> str:
     return hash.sha256(t.removesuffix("\n"))
 
 
-def read(p: Path) -> Case | str:
+def read(p: Path) -> contract.BenchCase | str:
     """the case a file holds, or why it holds none"""
     try:
         t = p.read_text(encoding="utf-8")
-        c = migrate.load(t, Case)
+        c = migrate.load(t, contract.BenchCase)
         canon = text(c)
     except (ValueError, TypeError) as x:
         return f"{p.name} is no case: {' '.join(str(x).split())}"
@@ -124,9 +95,9 @@ def pins(root: Path) -> dict[str, str] | str:
     return doc
 
 
-def frozen(root: Path) -> tuple[dict[str, Case], list[str]]:
+def frozen(root: Path) -> tuple[dict[str, contract.BenchCase], list[str]]:
     """Every case by its file name, and every problem of the cases and the manifest."""
-    cases: dict[str, Case] = {}
+    cases: dict[str, contract.BenchCase] = {}
     problems: list[str] = []
     files = sorted((root / CASES).glob("*.json"))
     for p in files:
@@ -155,41 +126,57 @@ def manifest(root: Path) -> str:
     bad = [c for c in cases.values() if isinstance(c, str)]
     if bad:
         raise ValueError(bad[0])
-    pinned = {n: digest(text(c)) for n, c in cases.items() if isinstance(c, Case)}
+    pinned = {n: digest(text(c)) for n, c in cases.items() if isinstance(c, contract.BenchCase)}
     return hash.canonical(pinned) + "\n"
 
 
 def summary(
-    outcome: str, clause: str | None, assignment: dict[str, str], reason: str | None = None
+    outcome: str,
+    clause: str | None,
+    assignment: dict[str, str],
+    reason: str | None = None,
+    node: int | None = None,
+    tolerance: contract.Tolerance | None = None,
 ) -> str:
-    """what one verdict says, in the one spelling expected and observed share"""
+    """what one verdict says, in the one spelling expected and observed share; a tolerance in
+    its canonical form"""
     at = ",".join(f"{k.rpartition(':')[2]}={o}" for k, o in sorted(assignment.items()))
-    s = " ".join(s for s in (outcome, clause or "", at) if s)
+    where = "" if node is None else f"node {node}"
+    tol = "" if tolerance is None else hash.canonical(tolerance.model_dump(mode="json"))
+    s = " ".join(s for s in (outcome, clause or "", where, at, tol) if s)
     return s if reason is None else f"{s}: {reason}"
 
 
-def expected(c: Case) -> list[str]:
-    """the verdicts a case expects, one summary each"""
-    return [summary(c.outcome, c.clause, a, c.reason) for a in c.assignments or [{}]]
+def expected(c: contract.BenchCase) -> list[str]:
+    """the verdicts a case expects, one summary each, each with its tolerance where the case
+    pins them"""
+    tols: list[contract.Tolerance | None] = [*(c.tolerances or [])]
+    tols = tols or [None] * len(c.assignments or [{}])
+    return [
+        summary(c.outcome, c.clause, a, c.reason, c.node, t)
+        for a, t in zip(c.assignments or [{}], tols, strict=True)
+    ]
 
 
-def observed(c: Case, verdicts: list[contract.Verdict] | str) -> list[str]:
-    """the verdicts a run printed, one summary each, with a verdict's reason where the case
-    expects one, or the step that failed"""
+def observed(c: contract.BenchCase, verdicts: list[contract.Verdict] | str) -> list[str]:
+    """the verdicts a run printed, one summary each, with a verdict's reason, node and tolerance
+    where the case pins them, or the step that failed"""
     if isinstance(verdicts, str):
         return [f"failed: {(verdicts.splitlines() or [''])[0]}"]
     out = []
     for v in verdicts:
         at = v.localization.clause if v.localization else None
         why = v.reason if c.reason is not None else None
-        s = summary(v.outcome, at, v.assignment or {}, why)
+        node = v.localization.node if v.localization and c.node is not None else None
+        tol = v.tolerance if c.tolerances is not None else None
+        s = summary(v.outcome, at, v.assignment or {}, why, node, tol)
         s += f" mode {v.mode}" if v.mode != c.mode else ""
         s += f" target {v.target.commit}" if v.target.commit != c.commit else ""
         out.append(s)
     return out
 
 
-def matches(c: Case, verdicts: list[contract.Verdict] | str) -> bool:
+def matches(c: contract.BenchCase, verdicts: list[contract.Verdict] | str) -> bool:
     """whether a run printed the verdicts a case expects, in any order"""
     return sorted(expected(c)) == sorted(observed(c, verdicts))
 
@@ -278,7 +265,7 @@ def curation(root: Path) -> dict[str, Any] | str:
     return doc
 
 
-def made(r: Row, c: dict[str, Any]) -> Case | str:
+def made(r: Row, c: dict[str, Any]) -> contract.BenchCase | str:
     """the case of a row in the subset, or why its curated fields make none"""
     if c["outcome"] not in ("structural", "variant"):
         return f"a curated outcome {c['outcome']}: the ground truth is that the code departs"
@@ -288,7 +275,7 @@ def made(r: Row, c: dict[str, Any]) -> Case | str:
     at = pinned(r)
     doc = {k: v for k, v in c.items() if k != "entry"}
     try:
-        return Case.model_validate(
+        return contract.BenchCase.model_validate(
             {
                 **doc,
                 "schemaVersion": contract.SCHEMA_VERSION,

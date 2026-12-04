@@ -493,8 +493,28 @@ def exported(name: str) -> jsonschema.Draft202012Validator:
     return jsonschema.Draft202012Validator(json.loads(contract.json_schema(name)))
 
 
+CASE = {
+    "schemaVersion": contract.SCHEMA_VERSION,
+    "spec": "rtp:grpo",
+    "target": "pkg/t.py::f",
+    "commit": "c",
+    "mode": "white",
+    "format": "binary64",
+    "ports": {},
+    "lower": [],
+    "outcome": "structural",
+    "clause": "rtp:grpo:c1",
+    "node": 3,
+    "assignments": [],
+    "tolerances": [{"source": "proved_bound", "id": "RunThePaper.Conform.apart_sound"}],
+    "source": "mutant",
+}
+
+
 def test_exported_schemas_are_valid_json_schema() -> None:
-    for name in contract.MODELS:
+    assert {**contract.MODELS, "case": contract.BenchCase} == contract.SCHEMAS
+    assert "case" not in contract.MODELS  # no kind latest.json may name
+    for name in contract.SCHEMAS:
         jsonschema.Draft202012Validator.check_schema(json.loads(contract.json_schema(name)))
 
 
@@ -506,9 +526,11 @@ def test_documents_the_models_accept_pass_the_exported_schemas() -> None:
             outcome="variant", assignment={"rtp:grpo:v:lengthNorm": "none"}, vectorsHash=H
         ),
         "card": CARD,
+        "case": CASE,
     }
+    assert docs.keys() == contract.SCHEMAS.keys()
     for name, doc in docs.items():
-        contract.MODELS[name].model_validate(doc)
+        contract.SCHEMAS[name].model_validate(doc)
         exported(name).validate(doc)
 
 
@@ -527,10 +549,13 @@ def test_exported_schemas_refuse_keys_the_models_refuse() -> None:
         ("vectors", {**vectors(), "cases": [case]}),
         ("verdict", verdict(outcome="variant", assignment={clause: "none"})),
         ("card", {**CARD, "variantNotes": {clause: "see"}}),
+        ("case", {**CASE, "node": -1}),
+        ("case", {**CASE, "tolerances": [{**TOL, "id": "w", "more": 1}]}),
+        ("case", {**CASE, "assignments": [{clause: "none"}]}),
     ]
     for name, doc in docs:
         with pytest.raises(ValidationError):
-            contract.MODELS[name].model_validate(doc)
+            contract.SCHEMAS[name].model_validate(doc)
         with pytest.raises(jsonschema.ValidationError):
             exported(name).validate(doc)
 

@@ -100,7 +100,7 @@ def tests() -> bool:
 
 def schema_current() -> bool:
     ok = True
-    for name in contract.MODELS:
+    for name in contract.SCHEMAS:
         path = ROOT / "schema" / f"{name}.schema.json"
         if not path.exists() or path.read_text(encoding="utf-8") != contract.json_schema(name):
             print(f"schema/{name}.schema.json is stale: run `uv run rtp schema`")

@@ -47,7 +47,7 @@ COMMANDS: dict[str, str] = {
 
 def schema(out: Path) -> int:
     out.mkdir(parents=True, exist_ok=True)
-    for name in contract.MODELS:
+    for name in contract.SCHEMAS:
         path = out / f"{name}.schema.json"
         path.write_text(contract.json_schema(name), encoding="utf-8", newline="\n")
         print(f"wrote {name}.schema.json")
@@ -512,7 +512,7 @@ def captured(
             if key in shapes:
                 later[key].append({"case": k, "inputs": inputs})
             else:
-                shapes[key], later[key] = inputs, []
+                shapes[key], later[key] = {"case": k, "inputs": inputs}, []
     with tempfile.TemporaryDirectory() as tmp:
         at = checkout("rtp capture", t, Path(tmp))
         if at is None:
@@ -750,7 +750,7 @@ Judged = tuple[
 ]
 
 
-def committed(c: benchmark.Case, b: Bound) -> Judged | str | None:
+def committed(c: contract.BenchCase, b: Bound) -> Judged | str | None:
     """The committed record a fresh run of a case is made on, the committed run each white
     verdict names beside it, the committed verdicts that name it and the committed suite each
     variant's tolerance names; none when no record is committed, or why the record, its verdicts,
@@ -802,7 +802,7 @@ def committed(c: benchmark.Case, b: Bound) -> Judged | str | None:
     return doc, beside, found, own
 
 
-def fresh(c: benchmark.Case, module: str) -> Judged | str:
+def fresh(c: contract.BenchCase, module: str) -> Judged | str:
     """the record of one case made as `rtp conform` makes it, a white capture beside a black run
     of its target, in a temporary folder rather than under `artifacts/`, the verdicts
     `rtp_conform` prints for it and each variant's suite, checked but not written; or the step
@@ -836,7 +836,7 @@ def fresh(c: benchmark.Case, module: str) -> Judged | str:
     return docs[0], beside, found, [s for s in asked if isinstance(s, contract.Vectors)]
 
 
-def rerun(c: benchmark.Case, modules: dict[str, str]) -> list[contract.Verdict] | str:
+def rerun(c: contract.BenchCase, modules: dict[str, str]) -> list[contract.Verdict] | str:
     """the verdicts of one case: those committed beside the record a fresh run is made on, where
     that record is committed, and else those of a fresh run (`fresh`); each verdict held to every
     rule the conformance gate applies to a verdict over its record, the run beside a capture, the

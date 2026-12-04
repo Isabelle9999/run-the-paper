@@ -131,9 +131,10 @@ conformance gate's evidence, outcome, assignment, localization, tolerance and
 contradiction rules over the records it names, nothing is
 written under `artifacts/`, and one row per case is printed:
 its name, the verdicts it
-expects (the outcome, the clause a white structural verdict is localized at,
-each assignment a variant matches, the reason an unsupported verdict names,
-in full), `==` or `!=`, and the verdicts observed, with the mode or target
+expects (the outcome, the clause and the node a white structural verdict is
+localized at, each assignment a variant matches, the reason an unsupported
+verdict names, in full, and each judged verdict's tolerance in canonical
+form), `==` or `!=`, and the verdicts observed, with the mode or target
 commit when it is not the case's, or the step that failed. It exits 1 when any case differs, and before any case runs when a
 case file is not its canonical case or the manifest does not pin exactly
 the case files by their digests. A case is evidence: it changes only in a

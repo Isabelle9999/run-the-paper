@@ -231,8 +231,9 @@ into a temporary folder and judged there by `rtp_conform`, so a run leaves
 `artifacts/` as it was; the suite of each variant verdict is asked of
 `rtp_vectors` and refused, as `rtp conform` refuses it, unless it is the
 suite the verdict's tolerance names, and it is not written. Either way each
-verdict is held to the conformance gate's outcome, localization and
-tolerance rules. A
+verdict is held to the six rules the conformance gate applies to a verdict:
+evidence, outcome, assignment, localization, tolerance and contradiction,
+the outcome rule refusing every black structural verdict. A
 case matches when the summaries of the verdicts printed, the outcome, the
 localization's clause and the assignment as `name=option`, the whole reason
 where the case is unsupported, the localization's node and the tolerance in

@@ -672,6 +672,25 @@ def test_a_row_is_excluded_for_every_reason_that_applies(
         assert bench.reasons(parsed(**o), ENTRIES, curated) == said
 
 
+def test_a_row_is_admitted_only_by_a_type_and_a_category_the_allow_lists_name() -> None:
+    for kind in bench.KINDS:
+        for cat in bench.COMPUTED:
+            r = parsed(discrepancy_type=kind, discrepancy_category=cat)
+            assert bench.reasons(r, ENTRIES, {ID: CURATED}) == []
+
+
+def test_a_row_of_an_unknown_type_is_excluded_with_its_reason() -> None:
+    r = parsed(discrepancy_type="Code Drift")
+    said = ["type Code Drift is not one a spec can judge"]
+    assert bench.reasons(r, ENTRIES, {ID: CURATED}) == said
+
+
+def test_a_row_of_an_unknown_category_is_excluded_with_its_reason() -> None:
+    r = parsed(discrepancy_category="Inference")
+    said = ["category Inference is not the method's computation"]
+    assert bench.reasons(r, ENTRIES, {ID: CURATED}) == said
+
+
 def test_a_curated_row_is_written_as_a_case_with_the_ground_truth_as_expectation(
     tmp_path: Path,
 ) -> None:

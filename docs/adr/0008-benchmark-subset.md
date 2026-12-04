@@ -32,12 +32,19 @@ models' answers and carry no human finding.
 - The paper is a paper a spec cites. An arXiv paper is compared by its
   identifier, its version and its abs or pdf form dropped; any other url is
   compared without its scheme. Either of the row's two paper urls may match.
-- A `Paper Omission` is excluded: the paper does not state what the code
-  computes, so no clause of a spec can realize it.
-- The category is one of the method's computation. A `Data`, `Evaluation`
-  or `Training` discrepancy changes what is fed to the method, how it is
-  scored or how it is run, not what it computes. A row with no type or no
-  category is excluded, since its finding is not classified.
+- The type is one a spec can judge: `Difference` or `Code Omission`, the
+  `KINDS` of `src/rtp/bench.py`. A `Paper Omission` is excluded: the paper
+  does not state what the code computes, so no clause of a spec can realize
+  it.
+- The category is one of the method's computation: `Algorithm`, `Loss` or
+  `Model`, its `COMPUTED`. A `Data`, `Evaluation` or `Training` discrepancy
+  changes what is fed to the method, how it is scored or how it is run, not
+  what it computes. A row with no type or no category is excluded, since its
+  finding is not classified.
+- Both are allow-lists of the values the real file holds that these rules
+  admit, so a type or a category the file does not hold yet is excluded
+  until a person reads it and adds it: `type <t> is not one a spec can
+  judge`, `category <c> is not the method's computation`.
 - The code is pinned at a full commit: the versioned code url is the code
   url, `/tree/` and 40 hexadecimal digits. A case judges one commit.
 - Each row in the subset has a curated entry in
@@ -175,6 +182,12 @@ subset 0 of 92 rows, scicoqa-real.jsonl sha256 3513c313bd498bd91b050b8c0daca7c02
   the dataset covers is specified, or a spec cites such a paper, and a
   person curates the row's entry point and expectation. Running the import
   again then measures the new subset.
+- A dataset case only ever runs fresh. Its target is a repository at a
+  commit, and the `export` check refuses to commit a record of a repository
+  target, since it does not make one again; so `rtp bench` finds no committed
+  record of it and clones, captures or runs it in the sandbox and judges it
+  through `rtp_conform` and `rtp_vectors`, which needs Lean. Where Lean is
+  not built that step fails, and the case does not match.
 - This record excerpts the dataset, as a case derived from it would, so the
   dataset's CC-BY-4.0 notice is in `THIRD_PARTY_NOTICES.md` under `## Data`.
   A test fails when a committed file other than the notices names the

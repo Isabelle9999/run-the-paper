@@ -35,6 +35,8 @@ FIELDS = (
     "discrepancy_type",
     "discrepancy_category",
 )  # the human fields; the model-written ones are never read
+KINDS = ("Difference", "Code Omission")  # the types a spec can judge
+COMPUTED = ("Algorithm", "Loss", "Model")  # the method's computation
 KEYS = {
     "spec",
     "entry",
@@ -205,10 +207,24 @@ def pinned(r: Row) -> str:
 
 
 def reasons(r: Row, entries: list[contract.SpecEntry], curated: dict[str, Any]) -> list[str]:
-    """every reason a row is no case of the subset, in a fixed order; none when it is one"""
+    """every reason a row is no case of the subset, in a fixed order; none when it is one; a
+    type outside `KINDS` or a category outside `COMPUTED` is one, with its own words where the
+    real file holds it"""
     kind, cat = r["discrepancy_type"], r["discrepancy_category"]
     c = curated.get(str(r["discrepancy_id"]))
     spec = next((e for e in entries if c and e.id == c["spec"]), None)
+    kinds: dict[str | None, str] = {
+        None: "no discrepancy type",
+        "Paper Omission": "Paper Omission: the paper does not state what the code computes,"
+        " so no clause can",
+    }
+    cats: dict[str | None, str] = {
+        None: "no category",
+        **{
+            k: f"{k}: not a change of the method's computation"
+            for k in ("Data", "Evaluation", "Training")
+        },
+    }
     return [
         why
         for bad, why in [
@@ -217,15 +233,13 @@ def reasons(r: Row, entries: list[contract.SpecEntry], curated: dict[str, Any]) 
                 "its paper is no paper of a spec in specs.json",
             ),
             (
-                kind == "Paper Omission",
-                "Paper Omission: the paper does not state what the code computes, so no clause can",
+                kind not in KINDS,
+                kinds.get(kind, f"type {kind} is not one a spec can judge"),
             ),
-            (kind is None, "no discrepancy type"),
             (
-                cat in ("Data", "Evaluation", "Training"),
-                f"{cat}: not a change of the method's computation",
+                cat not in COMPUTED,
+                cats.get(cat, f"category {cat} is not the method's computation"),
             ),
-            (cat is None, "no category"),
             (not pinned(r), "its code is not pinned at a full commit"),
             (c is None, "no curated entry point and expectation"),
             (

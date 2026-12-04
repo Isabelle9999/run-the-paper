@@ -9,10 +9,12 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from rtp import bench, contract, hash
+from rtp import bench, check, contract, hash
 from rtp.contract_test import verdict
 
 ROOT = Path(__file__).resolve().parents[2]
+DATASET = "UKPLab/scicoqa"
+NOTICES = "THIRD_PARTY_NOTICES.md"
 WHERE = {"node": 1, "clause": "rtp:grpo:c1", "code": "c"}
 AT = {"rtp:grpo:v:lengthNorm": "false", "rtp:grpo:v:clip": "1/5"}
 
@@ -785,10 +787,26 @@ def test_the_import_script_prints_the_record_of_the_rows_it_reads(tmp_path: Path
     assert list(tmp_path.iterdir()) == [data]
 
 
-def test_a_committed_dataset_case_comes_with_the_dataset_s_notice() -> None:
+def test_a_committed_file_naming_the_dataset_comes_with_the_dataset_s_notice() -> None:
+    code, listing = check.git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    files = [f for f in listing.split("\0") if f and f != NOTICES and (ROOT / f).is_file()]
+    assert code == 0
+    assert files
+    pattern = f"{bench.CASES}/scicoqa-*.json"
+    named = [
+        f
+        for f in files
+        if Path(f).match(pattern) or DATASET in (ROOT / f).read_bytes().decode("utf-8", "replace")
+    ]
     cases, _ = bench.frozen(ROOT)
-    if any(c.source.startswith("scicoqa:") for c in cases.values()):
-        notices = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    if named or any(c.source.startswith("scicoqa:") for c in cases.values()):
+        notices = (ROOT / NOTICES).read_text(encoding="utf-8")
         data = notices.partition("\n## Data\n")[2].partition("\n## ")[0]
-        assert "UKPLab/scicoqa" in data
-        assert "CC-BY-4.0" in data
+        for s in [
+            f"https://huggingface.co/datasets/{DATASET}",
+            "CC-BY-4.0",
+            "https://creativecommons.org/licenses/by/4.0/",
+            "docs/adr/0008-benchmark-subset.md",
+            pattern,
+        ]:
+            assert s in data

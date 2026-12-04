@@ -58,4 +58,16 @@ copyright notice as its source states them.
 
 ## Data
 
-None yet. Benchmark cases and their licenses are listed here when added.
+- SciCoQA, the discrepancy dataset `UKPLab/scicoqa`,
+  https://huggingface.co/datasets/UKPLab/scicoqa, curated by Tim Baumgärtner and
+  Iryna Gurevych, Ubiquitous Knowledge Processing Lab, Technical University of
+  Darmstadt, licensed CC-BY-4.0, the Creative Commons Attribution 4.0
+  International license, https://creativecommons.org/licenses/by/4.0/. The
+  licensor offers the dataset as-is and as-available and makes no
+  representations or warranties of any kind concerning it, express, implied,
+  statutory or other. This repository excerpts the dataset, modified:
+  `docs/adr/0008-benchmark-subset.md` lists the id of every row of its real
+  split, with the row's discrepancy type and category restated as the reasons
+  it is excluded, and each `benchmark/cases/scicoqa-*.json` turns one row's id
+  and human finding into a benchmark case. The dataset itself is downloaded by
+  hand and not committed.

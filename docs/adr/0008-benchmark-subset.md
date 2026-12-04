@@ -175,9 +175,12 @@ subset 0 of 92 rows, scicoqa-real.jsonl sha256 3513c313bd498bd91b050b8c0daca7c02
   the dataset covers is specified, or a spec cites such a paper, and a
   person curates the row's entry point and expectation. Running the import
   again then measures the new subset.
-- A committed case derived from the dataset comes with the dataset's
-  CC-BY-4.0 notice in `THIRD_PARTY_NOTICES.md` under `## Data`; a test
-  fails without it.
+- This record excerpts the dataset, as a case derived from it would, so the
+  dataset's CC-BY-4.0 notice is in `THIRD_PARTY_NOTICES.md` under `## Data`.
+  A test fails when a committed file other than the notices names the
+  dataset, is a `benchmark/cases/scicoqa-*.json` or holds a case from it,
+  and that section lacks the dataset's url, its licence's name or url, this
+  record's path or the case files' pattern.
 - A curated expectation is a person's reading of the row's finding, not the
   model's, and a frozen case records it under the manifest like every other
   case.

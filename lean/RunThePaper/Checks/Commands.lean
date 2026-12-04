@@ -278,6 +278,10 @@ rtp_clause poly "a type and an instance on it" (kind := step) (source := "s") (q
 #guard_msgs in rtp_clause fixture "x" (kind := step) (source := "s") (quote := "q") (evidence := inferred)
 /-- error: an unresolved clause has no lean realization -/
 #guard_msgs in rtp_clause fixture "x" (kind := step) (source := "s") (quote := "q") (evidence := unresolved) (lean := fixture)
+/-- error: a delegated clause names the definition of the function it delegates and no variant -/
+#guard_msgs in rtp_clause fixture "x" (kind := step) (source := "s") (quote := "q") (evidence := delegated)
+/-- error: a delegated clause names the definition of the function it delegates and no variant -/
+#guard_msgs in rtp_clause fixture "x" (kind := step) (source := "s") (quote := "q") (evidence := delegated) (variants := [scale]) (lean := fixture)
 /-- error: Unknown constant `nothing` -/
 #guard_msgs in rtp_clause fixture "x" (kind := step) (source := "s") (quote := "q") (evidence := paper_supported) (lean := nothing)
 /-- error: RunThePaper.Checks.plain is neither RunThePaper.Checks.fixture nor a definition of its module it uses -/

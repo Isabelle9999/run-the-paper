@@ -316,6 +316,16 @@ TAMPERS: list[tuple[str, str, Edit]] = [
         on_spec(lambda d: clause(d, "unresolved").update(lean=d["lean"]["declaration"])),
     ),
     (
+        "structure/evidence",
+        "delegated clause has no lean term",
+        on_spec(lambda d: d["clauses"][0].update(evidence="delegated", lean=None)),
+    ),
+    (
+        "structure/evidence",
+        "delegated clause names a variant",
+        on_spec(lambda d: clause(d, "ambiguous").update(evidence="delegated")),
+    ),
+    (
         "structure/reference",
         "card template names a missing clause",
         beside("card", lambda d: card(summary="see {clause:" + d["id"] + ":c99}")),

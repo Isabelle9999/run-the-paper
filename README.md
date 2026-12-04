@@ -38,6 +38,10 @@ reads differently from the default, so the deviation suite a mutant
 passes names the clauses it departs on. Naming the clause of a failure
 is left to conformance, which reads the graph. Cards come next.
 
+`docs/families.md` states each family's clauses by evidence, its
+properties by status, its suites and the targets it is conformed against,
+as its committed artifacts hold them; a test holds the file to them.
+
 Conformance judges an implementation against a spec. A target is a file of
 this repository, `<file.py>::<function>`, or a repository at a full commit,
 `<path-or-url>@<commit>::<module>:<function>`. The target runs in Linux

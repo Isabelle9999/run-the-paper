@@ -1,0 +1,29 @@
+# Families
+
+## Group relative policy optimization (`rtp:grpo`)
+
+- clauses: 13; paper_supported 9, inferred 2, ambiguous 1, unresolved 1
+- properties: 4; proved 4
+- suites: 8; lean_interval (enclosed)
+- conformed: 21 targets
+  - `benchmark/targets/grpo/drgrpo.py::grpo_loss`: black variant clip=1/5,kl=none,lengthNorm=false,stdNorm=false,stdSample=false; black variant clip=1/5,kl=none,lengthNorm=false,stdNorm=false,stdSample=true; white variant clip=1/5,kl=none,lengthNorm=false,stdNorm=false,stdSample=false; white variant clip=1/5,kl=none,lengthNorm=false,stdNorm=false,stdSample=true
+  - `benchmark/targets/grpo/log_softmax.py::grpo_loss`: white consistent; white unsupported
+  - `benchmark/targets/grpo/mutants.py::c1`: black unsupported; white structural rtp:grpo:c1
+  - `benchmark/targets/grpo/mutants.py::c10`: white structural rtp:grpo:c10
+  - `benchmark/targets/grpo/mutants.py::c11`: white structural rtp:grpo:c11
+  - `benchmark/targets/grpo/mutants.py::c12`: white structural rtp:grpo:c12
+  - `benchmark/targets/grpo/mutants.py::c2`: white structural rtp:grpo:c2
+  - `benchmark/targets/grpo/mutants.py::c3`: white structural rtp:grpo:c3
+  - `benchmark/targets/grpo/mutants.py::c4`: white structural rtp:grpo:c4
+  - `benchmark/targets/grpo/mutants.py::c5`: white structural rtp:grpo:c5
+  - `benchmark/targets/grpo/mutants.py::c6`: white structural rtp:grpo:c6
+  - `benchmark/targets/grpo/mutants.py::c7`: white structural rtp:grpo:c7
+  - `benchmark/targets/grpo/mutants.py::c8`: white structural rtp:grpo:c8
+  - `benchmark/targets/grpo/mutants.py::c9`: white structural rtp:grpo:c9
+  - `benchmark/targets/grpo/probes.py::kl_old`: white structural rtp:grpo:c7
+  - `benchmark/targets/grpo/probes.py::kl_zero`: white structural rtp:grpo:c7
+  - `benchmark/targets/grpo/probes.py::off_by_one`: black unsupported; white unsupported
+  - `benchmark/targets/grpo/probes.py::ratio_ref`: white structural rtp:grpo:c4
+  - `benchmark/targets/grpo/probes.py::self_sub`: white consistent
+  - `benchmark/targets/grpo/probes.py::upper`: white structural rtp:grpo:c6
+  - `benchmark/targets/grpo/reference.py::grpo_loss`: black consistent; black unsupported; white consistent

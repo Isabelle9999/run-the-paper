@@ -36,7 +36,9 @@ export; only a quote's text is not kept to check again.
   definition or a definition of its module the definition uses. It keeps
   only the SHA-256 of the quoted text; the command refuses a paper-supported
   or ambiguous clause whose quote is only white space or zero-width
-  characters, and the exporter one whose hash is the empty quote's.
+  characters, and the exporter one whose hash is the empty quote's. A
+  delegated clause names the definition that realizes the function it
+  delegates, and no variant.
 - A proved or refuted property names a theorem whose statement mentions the
   definition or a definition it uses; a refuted one proves a negation, and
   the artifact states the proposition it negates. A

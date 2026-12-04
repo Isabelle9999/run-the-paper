@@ -3,6 +3,7 @@ import FloatLib.Numerics.Enclosure.Interval.OperationsProof
 import FloatLib.Numerics.Enclosure.Interval.Hyperbolic
 import RunThePaper.Vectors.Exact
 import RunThePaper.Spec.GRPO
+import RunThePaper.Spec.Common
 
 /-!
 # The enclosed engine
@@ -535,6 +536,65 @@ theorem evalCase_encloses (opt : String → Option String) {a : List (String × 
 
 /-- info: 'RunThePaper.Vectors.Encl.evalCase_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms evalCase_encloses
+
+/-! the shared helpers of the loss families -/
+
+namespace Common
+
+theorem entries_encloses {a : List (String × Dense Encl)} {x : List (String × Dense ℝ)}
+    (h : List.Forall₂ (fun p q => p.1 = q.1 ∧ DenseEncloses p.2 q.2) a x) (name : String)
+    (shape : List Nat) {e : Array Encl} (he : Common.entries a name shape = .ok e) :
+    ∃ y, Common.entries x name shape = .ok y ∧ List.Forall₂ Encloses e.toList y.toList := by
+  have hl := lookup_encloses h name
+  unfold Common.entries at he ⊢
+  revert hl he
+  cases a.lookup name <;> cases x.lookup name <;> intro he hl <;> cases hl
+  · cases he
+  rename_i d y hd
+  obtain ⟨hs, hf⟩ := hd
+  have hn : d.data.size = y.data.size := by simpa using hf.length_eq
+  dsimp only at he ⊢
+  rw [← hs, ← hn]
+  split_ifs at he ⊢
+  cases he
+  exact ⟨_, rfl, hf⟩
+
+/-- info: 'RunThePaper.Vectors.Encl.Common.entries_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms entries_encloses
+
+theorem vec_encloses {n : Nat} {e : Array Encl} {y : Array ℝ}
+    (h : List.Forall₂ Encloses e.toList y.toList) (i : Fin n) :
+    Encloses (Common.vec (n := n) e)[i] (Common.vec (n := n) y)[i] :=
+  ofFn_encloses (fun i => getD_encloses h i.val) i
+
+/-- info: 'RunThePaper.Vectors.Encl.Common.vec_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms vec_encloses
+
+theorem mat_encloses {m n : Nat} {e : Array Encl} {y : Array ℝ}
+    (h : List.Forall₂ Encloses e.toList y.toList) (i : Fin m) (j : Fin n) :
+    Encloses (Common.mat (m := m) (n := n) e)[(i, j)] (Common.mat (m := m) (n := n) y)[(i, j)] :=
+  matrix_encloses (fun _ _ => getD_encloses h _) i j
+
+/-- info: 'RunThePaper.Vectors.Encl.Common.mat_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms mat_encloses
+
+theorem mean_encloses {n : Nat} {a : Tensor Encl [n]} {x : Tensor ℝ [n]}
+    (h : ∀ i : Fin n, Encloses a[i] x[i]) : Encloses (Common.mean a) (Common.mean x) :=
+  div_encloses (sum_encloses h) (natCast_encloses n)
+
+/-- info: 'RunThePaper.Vectors.Encl.Common.mean_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms mean_encloses
+
+theorem std_encloses (sample : Bool) {n : Nat} {a : Tensor Encl [n]} {x : Tensor ℝ [n]}
+    (h : ∀ i : Fin n, Encloses a[i] x[i]) : Encloses (Common.std sample a) (Common.std sample x) :=
+  have hd (i : Fin n) := sub_encloses (h i) (mean_encloses h)
+  sqrt_encloses (div_encloses (sum_encloses (ofFn_encloses fun i => mul_encloses (hd i) (hd i)))
+    (natCast_encloses _))
+
+/-- info: 'RunThePaper.Vectors.Encl.Common.std_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms std_encloses
+
+end Common
 
 end Encl
 

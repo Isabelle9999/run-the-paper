@@ -1,3 +1,4 @@
+import ast
 import hashlib
 import json
 import subprocess
@@ -390,10 +391,9 @@ def test_an_unsupported_case_matches_only_its_reason() -> None:
     assert not bench.matches(c, other)
     assert not bench.matches(c, found({**no, "reason": "no bound at binary32"}))
     assert bench.observed(contract.BenchCase.model_validate(case()), other) == ["unsupported"]
-    store = ROOT / "artifacts" / "grpo" / "verdicts"
     held = [
         contract.Verdict.model_validate_json(p.read_text(encoding="utf-8"))
-        for p in sorted(store.glob("verdict.*.json"))
+        for p in sorted(ROOT.glob("artifacts/*/verdicts/verdict.*.json"))
     ]
     cases, _ = bench.frozen(ROOT)
     unsupported = {n: c for n, c in cases.items() if c.outcome == "unsupported"}
@@ -424,6 +424,7 @@ def test_the_committed_cases_match_the_manifest() -> None:
 
 
 Key = tuple[str, str, str, str, tuple[str, ...]]
+At = tuple[str, str]  # a spec's folder and a verdict's file name
 
 
 def key(c: contract.BenchCase) -> Key:
@@ -431,18 +432,18 @@ def key(c: contract.BenchCase) -> Key:
     return c.target, c.commit, c.mode, c.format, tuple(c.lower)
 
 
-def keyed() -> dict[str, Key]:
-    """the record each committed grpo verdict is made on, by the verdict's file name, as `key`
-    names it"""
-    store = ROOT / "artifacts" / "grpo"
-    out: dict[str, Key] = {}
-    for p in sorted((store / "verdicts").glob("verdict.*.json")):
+def keyed() -> dict[At, Key]:
+    """the record each committed verdict of every spec is made on, by the spec's folder and the
+    verdict's file name, as `key` names it"""
+    out: dict[At, Key] = {}
+    for p in sorted(ROOT.glob("artifacts/*/verdicts/verdict.*.json")):
+        store = p.parent.parent
         v = contract.Verdict.model_validate_json(p.read_text(encoding="utf-8"))
         kind = "capture" if v.mode == "white" else "run"
         rec = json.loads((store / "captures" / f"{kind}.{v.inputsHash}.json").read_bytes())
         lowered = rec["lowered"] if v.mode == "white" else []  # a run lowers nothing
         at = f"{v.target.repository}::{v.target.entry}"
-        out[p.name] = (at, v.target.commit, v.mode, rec["format"], tuple(lowered))
+        out[store.name, p.name] = (at, v.target.commit, v.mode, rec["format"], tuple(lowered))
     return out
 
 
@@ -461,26 +462,52 @@ def test_a_case_covers_only_the_records_of_its_mode_and_format() -> None:
     assert [k for k in held if k not in white] == held[:2]
 
 
-def test_every_grpo_target_has_a_committed_case() -> None:
+def test_every_target_has_a_committed_case() -> None:
     cases, _ = bench.frozen(ROOT)
     pinned = {key(c) for c in cases.values()}
     for name, k in keyed().items():
         assert k in pinned, name
     files = {c.target.partition("::")[0] for c in cases.values()}
     assert files == {
-        p.relative_to(ROOT).as_posix() for p in (ROOT / "benchmark/targets/grpo").glob("*.py")
+        p.relative_to(ROOT).as_posix() for p in (ROOT / "benchmark/targets").glob("*/*.py")
     }
     for c in cases.values():
         held = (ROOT / c.target.partition("::")[0]).read_bytes()
         assert c.commit == "sha256:" + hashlib.sha256(held).hexdigest()
 
 
+def test_each_mutant_has_a_case_structural_at_its_clause() -> None:
+    """a mutant per clause the paper settles, each judged structural at the clause it breaks"""
+    cases, _ = bench.frozen(ROOT)
+    mutants = sorted((ROOT / "benchmark/targets").glob("*/mutants.py"))
+    assert mutants
+    for m in mutants:
+        name = m.parent.name
+        tree = ast.parse(m.read_text(encoding="utf-8"))
+        defined = {d.name for d in tree.body if isinstance(d, ast.FunctionDef)}
+        latest = json.loads((ROOT / "artifacts" / name / "latest.json").read_bytes())
+        spec = contract.Spec.model_validate_json(
+            (ROOT / "artifacts" / name / latest["spec"]).read_bytes()
+        )
+        assert spec.id == f"rtp:{name}"
+        judged = [c.id for c in spec.clauses if c.evidence != "unresolved"]
+        assert judged
+        for cid in judged:
+            k = cid.rpartition(":")[2]
+            assert k in defined, cid
+            assert f"{name}-{k}.json" in cases, cid
+            c = cases[f"{name}-{k}.json"]
+            assert (c.spec, c.mode, c.outcome, c.clause) == (spec.id, "white", "structural", cid)
+            assert c.target == f"benchmark/targets/{name}/mutants.py::{k}"
+
+
 def stored(c: contract.BenchCase) -> list[contract.Verdict]:
     """the committed verdicts of the record a case is judged on"""
-    store = ROOT / "artifacts" / "grpo" / "verdicts"
     return [
-        contract.Verdict.model_validate_json((store / n).read_text(encoding="utf-8"))
-        for n, k in keyed().items()
+        contract.Verdict.model_validate_json(
+            (ROOT / "artifacts" / folder / "verdicts" / n).read_text(encoding="utf-8")
+        )
+        for (folder, n), k in keyed().items()
         if k == key(c)
     ]
 

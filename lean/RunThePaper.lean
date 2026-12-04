@@ -11,6 +11,8 @@ import RunThePaper.Checks.Commands
 import RunThePaper.Checks.Export
 import RunThePaper.Spec.GRPO
 import RunThePaper.Checks.GRPO
+import RunThePaper.Spec.Common
+import RunThePaper.Checks.Common
 import RunThePaper.Vectors.Grid
 import RunThePaper.Checks.Grid
 import RunThePaper.Vectors.Exact

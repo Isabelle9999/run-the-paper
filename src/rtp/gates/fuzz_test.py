@@ -152,9 +152,11 @@ def variant(draw: st.DrawFn, vid: str) -> dict[str, Any]:
 
 
 def clause(draw: st.DrawFn, cid: str, quoting: bool) -> dict[str, Any]:
-    """One clause; a spec's first quotes the paper and names a term, for the edits that need one."""
+    """One clause; a spec's first quotes the paper and names a term, for the edits that need one,
+    and a delegated one names the term of the function it delegates."""
     evidence = "paper_supported" if quoting else draw(st.sampled_from(EVIDENCE))
-    lean = draw(LEAN_TERMS) if quoting else draw(st.none() | LEAN_TERMS)
+    termed = quoting or evidence == "delegated"
+    lean = draw(LEAN_TERMS) if termed else draw(st.none() | LEAN_TERMS)
     return {
         "id": cid,
         "kind": draw(st.sampled_from(KINDS)),
@@ -355,8 +357,9 @@ def folders(draw: st.DrawFn, full: bool = False) -> Folder:
     names = draw(st.lists(NAMES, min_size=1, max_size=3, unique=True))
     vs = [variant(draw, f"{sid}:v:{n}") for n in names]
     cs = [clause(draw, f"{sid}:c{k + 1}", k == 0) for k in range(draw(st.integers(1, 4)))]
+    open_ = [c for c in cs if c["evidence"] != "delegated"]  # a delegated clause names none
     for k, v in enumerate(vs):  # every variant is named by a clause, so none is an orphan
-        cs[k % len(cs)]["variants"].append(v["id"])
+        open_[k % len(open_)]["variants"].append(v["id"])
     for c in cs:  # an open reading names the variant that records the choice
         if c["evidence"] in structure.CHOOSING and not c["variants"]:
             c["variants"].append(vs[0]["id"])

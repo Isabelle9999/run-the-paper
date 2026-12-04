@@ -7,7 +7,7 @@ from typing import Any, get_args
 
 import pytest
 
-from rtp import contract
+from rtp import contract, migrate
 from rtp.gates import bundle, corpus
 from rtp.gates.bundle import Finding
 
@@ -183,3 +183,47 @@ def test_every_corpus_code_has_a_hint_and_two_tampers() -> None:
     counts = Counter(code for code, _, _, _ in TAMPERS)
     assert set(counts) == set(corpus.HINTS)
     assert min(counts.values()) >= 2
+
+
+def counts(values: list[str], order: tuple[str, ...]) -> str:
+    """each value present, in the contract's order, with how often it occurs"""
+    return ", ".join(f"{v} {values.count(v)}" for v in order if v in values)
+
+
+def notes(e: contract.SpecEntry) -> list[str]:
+    """one family's section of docs/families.md, from its committed artifacts"""
+    b = bundle.load(ROOT, e)
+    of = {n: bundle.kind(n) for n in b.texts}
+    (spec,) = [migrate.load(t, contract.Spec) for n, t in b.texts.items() if of[n] == "spec"]
+    suites = [migrate.load(t, contract.Vectors) for n, t in b.texts.items() if of[n] == "vectors"]
+    engines = [s.engine for s in suites]
+    targets: dict[str, list[str]] = {}
+    for n, t in b.texts.items():
+        if of[n] != "verdict":
+            continue
+        v = migrate.load(t, contract.Verdict)
+        said = f"{v.mode} {v.outcome}"
+        if v.outcome == "structural" and v.localization and v.localization.clause:
+            said += f" {v.localization.clause}"
+        if v.outcome == "variant" and v.assignment:
+            said += " " + ",".join(f"{k.rpartition(':')[2]}={o}" for k, o in v.assignment.items())
+        targets.setdefault(f"{v.target.repository}::{v.target.entry}", []).append(said)
+    evidence: list[str] = [c.evidence for c in spec.clauses]
+    status: list[str] = [p.status for p in spec.properties]
+    levels = ", ".join(f"{g} ({corpus.LEVEL[g]})" for g in corpus.LEVEL if g in engines)
+    return [
+        f"## {e.title} (`{e.id}`)",
+        "",
+        f"- clauses: {len(evidence)}; {counts(evidence, corpus.AXES['evidence'])}",
+        f"- properties: {len(status)}; {counts(status, corpus.AXES['status'])}",
+        f"- suites: {len(suites)}; {levels}",
+        f"- conformed: {len(targets)} targets",
+        *(f"  - `{t}`: " + "; ".join(sorted(targets[t])) for t in sorted(targets)),
+    ]
+
+
+def test_the_family_notes_state_each_family_s_committed_artifacts() -> None:
+    entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
+    sections = ["\n".join(notes(e)) for e in entries]
+    text = "\n\n".join(["# Families", *sections]) + "\n"
+    assert (ROOT / "docs" / "families.md").read_text(encoding="utf-8") == text

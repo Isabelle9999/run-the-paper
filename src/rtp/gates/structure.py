@@ -1,7 +1,8 @@
 """The structure gate: the parts of a spec belong to it, resolve, and are reachable from it.
 
 The rules the elaborator applies to a clause before it records it (a locator, a quote of the
-paper, the variant an open reading chooses) are re-expressed here over the raw documents, and
+paper, the variant an open reading chooses, the one definition a delegated clause names) are
+re-expressed here over the raw documents, and
 extended to what the other documents say about a spec: an assignment names declared variants and
 one of their options, a suite one option for every declared variant, a verdict localizes at a
 clause the spec has, and a card's prose carries no number and no reference the spec cannot
@@ -23,7 +24,10 @@ HINTS = {
     "structure/orphan": "name the variant in the clause it decides, or drop the variant",
     "structure/option": "assign every variant one of its options, and default to one of them",
     "structure/source": "give the clause a locator, and quote the paper where the paper states it",
-    "structure/evidence": "an open reading names its variant; an unresolved clause has no lean",
+    "structure/evidence": (
+        "an open reading names its variant; an unresolved clause has no lean; "
+        "a delegated one names its lean and no variant"
+    ),
     "structure/reference": "point at a part the spec declares, or export the spec again",
     "structure/prose": "a number or a reference belongs in a {clause:...} template, not in prose",
 }
@@ -90,6 +94,12 @@ def clauses(spec: object, path: str) -> list[Finding]:
             out.append(
                 Finding("structure/evidence", path, f"{i} is unresolved and has a lean term")
             )
+        if evidence == "delegated" and bundle.txt(c, "lean") is None:
+            out.append(
+                Finding("structure/evidence", path, f"{i} is delegated and has no lean term")
+            )
+        if evidence == "delegated" and named(c):
+            out.append(Finding("structure/evidence", path, f"{i} is delegated and names a variant"))
         if locator is not None and not locator.strip():
             out.append(Finding("structure/source", path, f"{i} has an empty locator"))
         if evidence in QUOTING and bundle.txt(source, "quoteHash") == EMPTY:

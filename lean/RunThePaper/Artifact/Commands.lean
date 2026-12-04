@@ -17,7 +17,8 @@ two distinct values of the field's type, distinct as the artifact encodes them, 
 that field of the value `rtp_defaults` names, the paper's reading of every variant. A clause names
 declared variants, quotes the paper only by the SHA-256 of the quote, a quote that a paper-supported
 or ambiguous clause cannot leave blank, and names as its realization the definition or a definition
-of its module the definition uses. A proved or refuted property
+of its module the definition uses. A delegated clause names the definition that realizes the
+function it delegates, and no variant. A proved or refuted property
 names a theorem whose statement mentions one of those, a refuted one a negation; a stated property
 gives its statement, a proposition that does. The artifact's statement is the proposition as Lean
 prints it, for a refuted property the one its theorem negates. The inputs of a definition's vectors
@@ -324,6 +325,8 @@ def check (decl : Name) (before : Array Entry) : Entry → MetaM Unit
       throwError "{spelled r.evidence} clauses quote the paper"
     if r.evidence == .unresolved && r.lean.isSome then
       throwError "an unresolved clause has no lean realization"
+    if r.evidence == .delegated && (r.lean.isNone || !r.variants.isEmpty) then
+      throwError "a delegated clause names the definition of the function it delegates and no variant"
     if let some n := r.lean then
       unless (← parts decl).contains n do
         throwError "{n} is neither {decl} nor a definition of its module it uses"

@@ -114,6 +114,7 @@ pinned by `benchmark/manifest.json`:
 
 ```powershell
 uv run rtp bench            # every case judged, expected against observed
+uv run rtp bench --fresh    # every case captured or run and judged again; no committed record read
 uv run rtp bench --freeze   # benchmark/manifest.json from the case files; runs no case
 ```
 
@@ -122,8 +123,11 @@ record of its mode that names the spec, the default suite, the target, the
 format, the ports and the lowering a fresh run names) from that record, the
 committed verdicts that name it, the committed run a white verdict is judged
 beside and the committed suite each variant names,
-with neither Lean nor the sandbox; the `export` check makes each such record
-and its verdicts again. A case with no committed record is captured or run
+with neither Lean nor the sandbox. Such a read only checks the committed
+verdicts against the conformance rules: a verdict is held to a fresh run
+only by the `export` check, which makes each such record and its verdicts
+again, or by `--fresh`. A case with no committed record, or every case under
+`--fresh`, is captured or run
 as `rtp conform` would, judged by `rtp_conform` in a temporary folder, and
 a variant is refused whose tolerance does not name the suite `rtp_vectors`
 writes for its assignment. Either way every verdict is held to the
@@ -135,7 +139,8 @@ expects (the outcome, the clause and the node a white structural verdict is
 localized at, each assignment a variant matches, the reason an unsupported
 verdict names, in full, and each judged verdict's tolerance in canonical
 form), `==` or `!=`, and the verdicts observed, with the mode or target
-commit when it is not the case's, or the step that failed. It exits 1 when any case differs, and before any case runs when a
+commit when it is not the case's, or the step that failed, and `(committed)`
+or `(fresh)`, where the observed verdicts came from. It exits 1 when any case differs, and before any case runs when a
 case file is not its canonical case or the manifest does not pin exactly
 the case files by their digests. A case is evidence: it changes only in a
 commit that says why and names the digest it replaces, with the manifest

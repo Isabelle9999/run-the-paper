@@ -224,7 +224,9 @@ record, a file of `captures/` or `verdicts/` that does not read, no verdict
 naming the record, a run or a variant suite not committed fails the case. Lean and
 the sandbox are not needed there, so the check runs on Windows, and the
 `export` check, which makes every committed record and its verdicts again,
-is what holds them to a fresh run. Where no record is committed the case is
+is what holds them to a fresh run; `rtp bench --fresh` reads no committed
+record and so holds every case to one. Where no record is committed, or
+under `--fresh`, the case is
 captured or run through the same steps as `rtp conform`, a capture beside a
 black run of its target, the records written
 into a temporary folder and judged there by `rtp_conform`, so a run leaves
@@ -240,7 +242,9 @@ where the case is unsupported, the localization's node and the tolerance in
 canonical form where the case pins them, with the mode or the target commit where it
 is not the case's, equal the expected ones in any order, so an unsupported
 case matches no failure but the one it names; a failed step is a summary of
-its own and never matches.
+its own and never matches. Each row ends with `(committed)` where its
+observed verdicts were read from committed records and `(fresh)` where they
+were made by this run.
 
 ## Gates
 

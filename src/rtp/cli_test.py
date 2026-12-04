@@ -1857,8 +1857,8 @@ def test_bench_prints_one_row_per_case_and_exits_0_when_every_case_matches(
     assert cli.main(["bench"]) == 0
     assert capsys.readouterr().out == (
         "case   expected observed\n"
-        "mutant structural rtp:grpo:c1 == structural rtp:grpo:c1\n"
-        "ok     consistent == consistent\n"
+        "mutant structural rtp:grpo:c1 == structural rtp:grpo:c1 (fresh)\n"
+        "ok     consistent == consistent (fresh)\n"
         "2 cases, 0 differ\n"
     )
     assert [a[1] for a in seen].count("rtp_conform") == 4  # the adapter and a judgment, per case
@@ -1874,7 +1874,7 @@ def test_bench_exits_1_on_a_case_whose_verdict_differs(
     monkeypatch.setattr(cli, "sandbox", sandbox([]))
     assert cli.bench([]) == 1
     out = capsys.readouterr().out.splitlines()
-    assert out[1:] == ["ok   consistent != unsupported", "1 cases, 1 differ"]
+    assert out[1:] == ["ok   consistent != unsupported (fresh)", "1 cases, 1 differ"]
 
 
 @pytest.mark.parametrize(
@@ -1966,7 +1966,7 @@ def test_bench_runs_a_black_case_through_the_runner(
     assert (req["format"], req["ports"]) == ("binary32", {"logp": "x"})
     assert seen[0] == ["build", "RunThePaper.Spec.GRPO"]
     assert seen[1][3].rpartition("/")[2].startswith("run.")
-    assert "black consistent == consistent" in capsys.readouterr().out
+    assert "black consistent == consistent (fresh)" in capsys.readouterr().out
 
 
 def test_bench_judges_each_record_outside_artifacts(
@@ -2019,7 +2019,10 @@ def test_bench_refuses_a_variant_without_the_suite_its_tolerance_names(
     monkeypatch.setattr(cli, "sandbox", sandbox([]))
     assert cli.bench([]) == 1
     out = capsys.readouterr().out.splitlines()
-    assert out[1:] == [f"v    variant lengthNorm=sequence != failed: {why}", "1 cases, 1 differ"]
+    assert out[1:] == [
+        f"v    variant lengthNorm=sequence != failed: {why} (fresh)",
+        "1 cases, 1 differ",
+    ]
 
 
 def test_bench_counts_a_run_that_fails_as_a_mismatch(
@@ -2039,10 +2042,10 @@ def test_bench_counts_a_run_that_fails_as_a_mismatch(
     assert cli.main(["bench"]) == 1
     out = capsys.readouterr().out.splitlines()
     assert out[0] == "case expected observed"
-    assert out[1] == "a    consistent != failed: specs.json lists no spec rtp:other"
+    assert out[1] == "a    consistent != failed: specs.json lists no spec rtp:other (fresh)"
     assert out[2] == "rtp capture: nope.py::f: nope.py is no Python file"  # what the step said
-    assert out[3] == "b    consistent != failed: exit 2"
-    assert out[4] == "c    consistent != failed: rtp_conform rtp:grpo failed"
+    assert out[3] == "b    consistent != failed: exit 2 (fresh)"
+    assert out[4] == "c    consistent != failed: rtp_conform rtp:grpo failed (fresh)"
     assert out[5:] == ["3 cases, 3 differ"]
     assert [r["lower"] for r in asked] == [["log_softmax"]]
 
@@ -2086,6 +2089,6 @@ def test_bench_freeze_refuses_a_case_it_cannot_read(
 def test_bench_prints_its_usage_for_arguments_it_does_not_take(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    for args in (["x"], ["--freeze", "x"], ["--freeze=1"], ["--black"]):
+    for args in (["x"], ["--freeze", "x"], ["--freeze=1"], ["--black"], ["--fresh", "--freeze"]):
         assert cli.main(["bench", *args]) == 2
         assert capsys.readouterr().out == cli.BENCH + "\n"

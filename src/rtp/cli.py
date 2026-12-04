@@ -31,7 +31,7 @@ CONFORM = (
     "usage: rtp conform <id> <target> [--ports port=param,...] [--format binary32|binary64]"
     " [--lower log_softmax | --black]"
 )
-BENCH = "usage: rtp bench [--freeze]"
+BENCH = "usage: rtp bench [--freeze | --fresh]"
 
 COMMANDS: dict[str, str] = {
     "schema": "the contract",
@@ -836,20 +836,25 @@ def fresh(c: contract.BenchCase, module: str) -> Judged | str:
     return docs[0], beside, found, [s for s in asked if isinstance(s, contract.Vectors)]
 
 
-def rerun(c: contract.BenchCase, modules: dict[str, str]) -> list[contract.Verdict] | str:
+def rerun(
+    c: contract.BenchCase, modules: dict[str, str], again: bool = False
+) -> tuple[list[contract.Verdict] | str, str]:
     """the verdicts of one case: those committed beside the record a fresh run is made on, where
-    that record is committed, and else those of a fresh run (`fresh`); each verdict held to every
-    rule the conformance gate applies to a verdict over its record, the run beside a capture, the
-    spec, the default suite and the variants' suites; or the step or the first rule that failed"""
+    that record is committed and `again` is not asked, and else those of a fresh run (`fresh`);
+    each verdict held to every rule the conformance gate applies to a verdict over its record, the
+    run beside a capture, the spec, the default suite and the variants' suites; or the step or the
+    first rule that failed. Beside them, `committed` where they were read from committed records,
+    else `fresh`."""
     if c.spec not in modules:
-        return f"specs.json lists no spec {c.spec}"
+        return f"specs.json lists no spec {c.spec}", "fresh"
     b = bound("rtp conform" if c.mode == "black" else "rtp capture", c.spec, c.target, c.ports)
     if isinstance(b, int):
-        return f"exit {b}"
-    kept = committed(c, b)
+        return f"exit {b}", "fresh"
+    kept = None if again else committed(c, b)
     made = fresh(c, modules[c.spec]) if kept is None else kept
+    how = "fresh" if kept is None else "committed"
     if isinstance(made, str):
-        return made
+        return made, how
     doc, beside, found, own = made
     suites: dict[str | None, object] = {
         hash.hash_of(s): s.model_dump(mode="json") for s in [b[2], *own]
@@ -873,8 +878,8 @@ def rerun(c: contract.BenchCase, modules: dict[str, str]) -> list[contract.Verdi
         says += conformance.tolerance(d, suites, c.target)
         says += conformance.contradiction(d, seen, f"verdict.{hash.hash_of(v)}.json", c.target)
         if says:
-            return f"{says[0].code}: {says[0].message}"
-    return found
+            return f"{says[0].code}: {says[0].message}", how
+    return found, how
 
 
 def freeze() -> int:
@@ -895,13 +900,14 @@ def bench(args: list[str]) -> int:
     """Judge every frozen case and compare what its verdicts say with what it expects.
 
     A case or manifest problem prints and exits 1 before any case runs. Each case is read from
-    its committed record and verdicts, or where none is committed captured or run and judged by
-    `rtp_conform` (`rerun`), and printed as one row: its name, the expected summaries, `==` or
-    `!=`, the observed ones; nothing is written under `artifacts/`. A case that differs exits 1.
+    its committed record and verdicts, or where none is committed or `--fresh` is given captured
+    or run and judged by `rtp_conform` (`rerun`), and printed as one row: its name, the expected
+    summaries, `==` or `!=`, the observed ones and `(committed)` or `(fresh)`; nothing is written
+    under `artifacts/`. A case that differs exits 1.
     """
     if args == ["--freeze"]:
         return freeze()
-    if args:
+    if args not in ([], ["--fresh"]):
         print(BENCH)
         return 2
     cases, problems = benchmark.frozen(ROOT)
@@ -916,12 +922,12 @@ def bench(args: list[str]) -> int:
     print(f"{'case':<{w}} expected observed")
     differ = 0
     for n, c in cases.items():
-        found = rerun(c, modules)
+        found, how = rerun(c, modules, args == ["--fresh"])
         same = benchmark.matches(c, found)
         differ += not same
         want = " | ".join(sorted(benchmark.expected(c)))
         got = " | ".join(sorted(benchmark.observed(c, found)))
-        print(f"{names[n]:<{w}} {want} {'==' if same else '!='} {got}")
+        print(f"{names[n]:<{w}} {want} {'==' if same else '!='} {got} ({how})")
     print(f"{len(cases)} cases, {differ} differ")
     return 1 if differ else 0
 

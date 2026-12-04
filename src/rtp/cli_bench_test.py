@@ -60,7 +60,7 @@ def test_bench_reads_a_committed_record_and_its_verdicts_without_lean_or_the_san
     assert cli.main(["bench"]) == 0
     said = f"structural rtp:grpo:c1 node 1 {hash.canonical(PROVED)}"
     assert capsys.readouterr().out.splitlines()[1:] == [
-        f"mutant {said} == {said}",
+        f"mutant {said} == {said} (committed)",
         "1 cases, 0 differ",
     ]
     assert ran == []
@@ -79,7 +79,7 @@ def test_bench_reads_a_committed_run_record_for_a_black_case(
     ran = unreachable(monkeypatch)
     capsys.readouterr()
     assert cli.bench([]) == 0
-    assert "black consistent == consistent" in capsys.readouterr().out
+    assert "black consistent == consistent (committed)" in capsys.readouterr().out
     assert ran == []
 
 
@@ -101,8 +101,36 @@ def test_bench_runs_a_case_whose_record_is_not_committed(
     monkeypatch.setattr(cli, "sandbox", sandbox(asked))
     capsys.readouterr()
     assert cli.bench([]) == 0
-    assert "other consistent == consistent" in capsys.readouterr().out
+    assert "other consistent == consistent (fresh)" in capsys.readouterr().out
     assert len(asked) == 1  # a fresh capture
+
+
+def test_bench_fresh_runs_every_case_and_never_reads_a_committed_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+    conformed(folder, monkeypatch, STRUCTURAL)  # what a fresh run no longer says
+    before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+    pinned = {"outcome": "structural", "clause": "rtp:grpo:c1", "node": 1, "tolerances": [PROVED]}
+    put(tmp_path, mutant=pinned)
+    monkeypatch.setattr(cli, "lake", judge([], benched(folder, {})))
+    asked: list[dict[str, Any]] = []
+    monkeypatch.setattr(cli, "sandbox", sandbox(asked))
+    said = f"structural rtp:grpo:c1 node 1 {hash.canonical(PROVED)}"
+    capsys.readouterr()
+    assert cli.bench([]) == 0
+    assert capsys.readouterr().out.splitlines()[1] == f"mutant {said} == {said} (committed)"
+    assert asked == []
+    read: list[object] = []
+    monkeypatch.setattr(cli, "committed", lambda *a: read.append(a))
+    assert cli.main(["bench", "--fresh"]) == 1
+    row, last = capsys.readouterr().out.splitlines()[1:]
+    assert row.startswith(f"mutant {said} != consistent ")
+    assert row.endswith(" (fresh)")
+    assert last == "1 cases, 1 differ"
+    assert read == []
+    assert len(asked) == 1  # a fresh capture
+    assert {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()} == before
 
 
 def gone(folder: Path, rec: Path) -> str:
@@ -244,7 +272,7 @@ def test_bench_counts_a_case_whose_fresh_run_cannot_start_as_a_mismatch(
     assert capsys.readouterr().out.splitlines()[1:] == [
         "rtp capture: rtp_conform adapter failed",
         "no native compiler",
-        "ok   consistent != failed: exit 1",
+        "ok   consistent != failed: exit 1 (fresh)",
         "1 cases, 1 differ",
     ]
 
@@ -265,6 +293,6 @@ def test_bench_counts_a_white_case_whose_run_beside_its_capture_fails_as_a_misma
     assert cli.bench([]) == 1
     assert capsys.readouterr().out.splitlines()[1:] == [
         "rtp conform: the sandbox cannot contain the child: unshare failed",
-        "ok   consistent != failed: exit 1",
+        "ok   consistent != failed: exit 1 (fresh)",
         "1 cases, 1 differ",
     ]

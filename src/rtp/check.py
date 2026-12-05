@@ -337,6 +337,7 @@ def workflows() -> bool:
     if exe is None or shellcheck is None or run([str(exe), f"-shellcheck={shellcheck}"])[0] != 0:
         return False
     if not os.environ.get("GH_TOKEN"):
+        os.environ.pop("GH_TOKEN", None)  # zizmor refuses an empty one
         print("zizmor: offline audits only; GH_TOKEN enables the online ones")
         return run(["uv", "run", "zizmor", "--offline", ".github"])[0] == 0
     return run(["uv", "run", "zizmor", ".github"])[0] == 0

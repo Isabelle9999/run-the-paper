@@ -7,13 +7,16 @@ import os
 import platform
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
+import time
 import tomllib
 import urllib.request
 import zipfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -127,6 +130,9 @@ def test_the_ci_matrix_runs_every_gate_that_is_not_opt_in() -> None:
         got = want - set(names[1:]) if names[:1] == ["--skip"] else set(names)
         ran.setdefault(row["os"], set()).update(got)
     linux, windows = ran.get("ubuntu-latest", set()), ran.get("windows-latest", set())
+    shards = {f"mutation-{k}" for k in range(1, check.MUTATION_SHARDS + 1)}
+    if shards <= linux:  # every shard together is the mutation gate
+        linux = linux - shards | {"mutation"}
     assert linux == want, f"linux: missing {sorted(want - linux)}, extra {sorted(linux - want)}"
     assert windows == want - LEAN_GATES - {"mutation"}, f"windows runs {sorted(windows)}"
 
@@ -936,57 +942,146 @@ def test_lean_usage_needs_exit_two(monkeypatch: pytest.MonkeyPatch) -> None:
     assert check.lean_usage() is True
 
 
-def test_mutation_runs_every_step_and_stops_at_a_failure(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_shards_split_modules_once_each_and_evenly() -> None:
+    counts = {"a": 705, "b": 635, "c": 224, "d": 195, "e": 172, "f": 152, "g": 31}
+    groups = check.shards(counts, 4)
+    assert sorted(m for g in groups for m in g) == sorted(counts)
+    loads = [sum(counts[m] for m in g) for g in groups]
+    assert max(loads) == 705  # no group above the largest module
+    assert groups == check.shards(dict(reversed(counts.items())), 4)  # input order does not matter
+
+
+def test_toml_writes_what_tomllib_reads() -> None:
+    config: dict[str, object] = {
+        "cosmic-ray": {"module-path": ["a.py"], "timeout": 60.0, "distributor": {"name": "http"}}
+    }
+    assert tomllib.loads(check.toml(config)) == config
+
+
+class Workers:
+    def __init__(self, dead: bool = False) -> None:
+        self.pid, self.dead, self.waited = 7, dead, False
+
+    def poll(self) -> int | None:
+        return 1 if self.dead else None
+
+    def wait(self) -> int:
+        self.waited = True
+        return 0
+
+
+def test_serve_refuses_a_busy_port_and_waits_for_every_worker(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    listening: set[int] = {check.PORT + 1}
+    started: list[Workers] = []
+    killed: list[int] = []
+
+    def connect(address: tuple[str, int], _timeout: float) -> io.StringIO:
+        if address[1] not in listening:
+            raise ConnectionRefusedError
+        return io.StringIO()
+
+    def popen(dead: bool) -> object:
+        def start(*_args: object, **_kwargs: object) -> Workers:
+            started.append(Workers(dead))
+            return started[-1]
+
+        return start
+
+    def sleep(_s: float) -> None:
+        listening.update(check.PORT + i for i in range(check.WORKERS))  # the workers come up
+
+    def killpg(pid: int, _sig: int) -> None:
+        killed.append(pid)
+        raise ProcessLookupError
+
+    monkeypatch.setattr(socket, "create_connection", connect)
+    monkeypatch.setattr(time, "sleep", sleep)
+    monkeypatch.setattr(os, "killpg", killpg, raising=False)  # windows has none
+    monkeypatch.setattr(subprocess, "Popen", popen(False))
+    assert check.serve(Path("c.toml")) is None
+    assert started == []
+    assert "is in use" in capsys.readouterr().out
+    listening.clear()
+    assert check.serve(Path("c.toml")) is not None
+    assert len(started) == 1
+    monkeypatch.setattr(subprocess, "Popen", popen(True))
+    listening.clear()
+    assert check.serve(Path("c.toml")) is None
+    assert started[1].waited
+    assert killed == [7]
+    assert "did not start" in capsys.readouterr().out
+
+
+def test_dump_reads_one_json_line_per_mutant(monkeypatch: pytest.MonkeyPatch) -> None:
+    line = [{"mutations": [{"module_path": "a.py"}]}, None]
+
+    def fake(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert cmd[-2:] == ["dump", "s.sqlite"]
+        return subprocess.CompletedProcess(
+            cmd, 0, json.dumps(line) + "\n" + json.dumps(line) + "\n", ""
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake)
+    assert check.dump(Path("s.sqlite")) == [line, line]
+
+
+def test_mutation_refuses_uncommitted_code_and_untested_mutants(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(check, "ROOT", tmp_path)
-    (tmp_path / "src" / "rtp").mkdir(parents=True)
-    seen: list[str] = []
+    (tmp_path / "cosmic-ray.toml").write_text(
+        '[cosmic-ray]\nmodule-path = ["a.py", "b.py"]\n[cosmic-ray.distributor]\nname = "local"\n'
+    )
+    seen: list[list[str]] = []
+    configs: list[dict[str, Any]] = []
+    state = {"dirty": "", "fail": "", "outcome": "normal"}
 
-    def fake(fail: str) -> object:
-        def run(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
-            step = cmd[3] if cmd[2] == "cosmic-ray" else cmd[2]
-            seen.append(step)
-            return (1 if step == fail else 0), ""
+    def run(cmd: list[str], _cwd: Path = tmp_path) -> tuple[int, str]:
+        seen.append(cmd)
+        if cmd[:2] == ["git", "status"]:
+            return 0, state["dirty"]
+        if cmd[3:4] == ["init"]:
+            configs.append(tomllib.loads(Path(cmd[4]).read_text()))
+        return (1 if state["fail"] in cmd else 0), ""
 
-        return run
+    def dump(_db: Path) -> list[list[dict[str, object]]]:
+        mutants = [("a.py", "normal"), ("b.py", state["outcome"]), ("b.py", "normal")]
+        return [[{"mutations": [{"module_path": m}]}, {"worker_outcome": o}] for m, o in mutants]
 
-    monkeypatch.setattr(check, "run", fake("baseline"))
+    stopped: list[object] = []
+    monkeypatch.setattr(check, "run", run)
+    monkeypatch.setattr(check, "dump", dump)
+    monkeypatch.setattr(check, "serve", lambda _c: "workers")
+    monkeypatch.setattr(check, "stop", stopped.append)
+    monkeypatch.setattr(check, "MUTATION_SHARDS", 2)
+    state["dirty"] = " M src/rtp/hash.py"
     assert check.mutation() is False
-    assert seen == ["init", "baseline"]
+    assert "commit or stash" in capsys.readouterr().out
+    state["dirty"] = ""
+    assert check.mutation(2) is True
+    assert [c["cosmic-ray"]["module-path"] for c in configs] == [["a.py", "b.py"], ["a.py"]]
+    assert configs[1]["cosmic-ray"]["distributor"]["name"] == "http"
+    assert [c[3] for c in seen if c[2] == "cosmic-ray"] == ["init", "init", "baseline", "exec"]
+    assert stopped == ["workers"]
     seen.clear()
-    monkeypatch.setattr(check, "run", fake("none"))
+    configs.clear()
     assert check.mutation() is True
-    assert seen == ["init", "baseline", "exec", "cr-report", "cr-rate"]
-
-
-def test_mutation_restores_a_mutant_left_in_place(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setattr(check, "ROOT", tmp_path)
-    module = tmp_path / "src" / "rtp" / "gates" / "schema.py"
-    module.parent.mkdir(parents=True)
-    module.write_bytes(b"x = 1\n")
-
-    def mutant_left(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
-        if cmd[3:4] == ["exec"]:
-            module.write_bytes(b"x = 2\n")
-        return 0, ""
-
-    monkeypatch.setattr(check, "run", mutant_left)
+    assert [c["cosmic-ray"]["module-path"] for c in configs] == [["a.py", "b.py"]]
+    state["outcome"] = "abnormal"
+    assert check.mutation(1) is False
+    assert "1 mutant(s) not tested" in capsys.readouterr().out
+    state["outcome"] = "normal"
+    for step in ("baseline", "cr-rate"):
+        state["fail"] = step
+        assert check.mutation() is False
+    state["fail"] = "init"
+    assert check.mutation(1) is False
     assert check.mutation() is False
-    assert module.read_bytes() == b"x = 1\n"
-
-    def interrupted(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
-        if cmd[3:4] == ["exec"]:
-            module.write_bytes(b"x = 3\n")
-            raise KeyboardInterrupt
-        return 0, ""
-
-    monkeypatch.setattr(check, "run", interrupted)
-    with pytest.raises(KeyboardInterrupt):
-        check.mutation()
-    assert module.read_bytes() == b"x = 1\n"
+    state["fail"] = ""
+    monkeypatch.setattr(check, "serve", lambda _c: None)
+    assert check.mutation() is False
 
 
 def test_main_runs_an_opt_in_gate_only_when_named(monkeypatch: pytest.MonkeyPatch) -> None:

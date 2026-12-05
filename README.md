@@ -156,7 +156,8 @@ stops at the first failure:
 | `lean-lint` | a finding of Batteries' environment linters (`lake lint`) |
 | `export` | a committed spec document, vector suite or `latest.json` that differs from what a fresh `rtp export` and `rtp vectors` of `specs.json` write, one they write that is not committed, or a committed file neither writes, but for the gate's reports and what `rtp conform` captured under `captures/` |
 | `gates` | a finding of any gate on a committed artifact: a document its model refuses, a part that does not belong or resolve, an axiom a record claims beyond the kernel's three or a pin this repository does not hold, a name or a hash that does not bind, a suite case whose enclosure is empty or misses its shape, whose ports are not the signature's at one size per dimension, or an exact suite that widens or is not at format exact, a verdict whose capture or run record is not under `captures/` for its mode, does not hash to its name or names another spec, suite or target, a file of `captures/` that is no capture or run record a verdict names, a judged outcome with no suite, on a record that rejects or on a run whose target raised on a judged case, a black `structural` one, an unsupported one without a reason or with a tolerance, a variant that leaves a variant open or sits at the default assignment, a localization at a node the capture's graphs lack or with another node's code, a `consistent` tolerance that is not the suite's enclosure, a `consistent` or `variant` enclosure that does not rest on `within_sound` or whose width is not the widest enclosure of the suite it names, a `structural` one that is not `apart_sound` or a `numerical` one that is not the theorem of a property the spec proves, or a committed gate report that is not the one a fresh run writes; the corpus report names the coverage values no spec carries yet and fails nothing |
-| `mutation` | more than 20% of the substrate's mutants surviving its tests |
+| `mutation` | more than 20% of the substrate's mutants surviving its tests, or a mutant not tested; four workers, each a clone of the committed tree, test mutants in parallel, so uncommitted changes are refused |
+| `mutation-1` … `mutation-4` | the same for one of four groups of the substrate's modules, balanced by mutant count; run only when named |
 
 `uv run check nanoda`, run only when named, has a second kernel, nanoda,
 check every module root as lean4export writes it, one root at a time, both
@@ -176,7 +177,8 @@ nothing but `uv run check` with its gates: `lock`, `lint`, `types`, `tests`,
 `schema`, `policy`, `secrets`, `licenses`, `audit`, `spelling`, `workflows`,
 `lean-imports`, `lean` (the six gates that build Lean: `lean-build`,
 `lean-check`, `lean-axioms`, `lean-usage`, `lean-lint`, `export`),
-`mutation`, `other gates` (every gate the others do not name, so a new gate
+`mutation 1` to `mutation 4` (one group each, so each finishes well inside
+the job's time limit), `other gates` (every gate the others do not name, so a new gate
 runs in CI as soon as it exists), and `windows` (every gate but mutation and
 the six that build Lean, on Windows: the typed-tensor library the specs build
 on does not support native Windows). Only the `workflows` check is given

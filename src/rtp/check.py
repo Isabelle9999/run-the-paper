@@ -839,8 +839,11 @@ def serve(config: Path) -> subprocess.Popen[bytes] | None:
 
 
 def stop(workers: subprocess.Popen[bytes]) -> None:
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(workers.pid, signal.SIGTERM)
+    if sys.platform == "win32":  # mutation runs on linux; windows has no process groups
+        workers.terminate()
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(workers.pid, signal.SIGTERM)
     workers.wait()
 
 

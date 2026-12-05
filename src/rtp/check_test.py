@@ -16,7 +16,7 @@ import tomllib
 import urllib.request
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -953,6 +953,9 @@ class Workers:
         self.waited = True
         return 0
 
+    def terminate(self) -> None:
+        self.dead = True
+
 
 def test_serve_refuses_a_busy_port_and_waits_for_every_worker(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -980,6 +983,7 @@ def test_serve_refuses_a_busy_port_and_waits_for_every_worker(
         killed.append(pid)
         raise ProcessLookupError
 
+    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(socket, "create_connection", connect)
     monkeypatch.setattr(time, "sleep", sleep)
     monkeypatch.setattr(os, "killpg", killpg, raising=False)  # windows has none
@@ -996,6 +1000,11 @@ def test_serve_refuses_a_busy_port_and_waits_for_every_worker(
     assert started[1].waited
     assert killed == [7]
     assert "did not start" in capsys.readouterr().out
+    monkeypatch.setattr(sys, "platform", "win32")
+    check.stop(cast("subprocess.Popen[bytes]", started[0]))
+    assert started[0].dead
+    assert started[0].waited
+    assert killed == [7]  # no process group on windows
 
 
 def test_dump_reads_one_json_line_per_mutant(monkeypatch: pytest.MonkeyPatch) -> None:

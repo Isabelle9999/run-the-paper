@@ -41,7 +41,10 @@ jobs:
           - { name: workflows, os: ubuntu-latest, gates: workflows, token: true }
           - { name: lean-imports, os: ubuntu-latest, gates: lean-imports }
           - { name: lean, os: ubuntu-latest, gates: lean-build lean-check lean-axioms lean-usage lean-lint export, lean: true }
-          - { name: mutation, os: ubuntu-latest, gates: mutation }
+          - { name: mutation 1, os: ubuntu-latest, gates: mutation-1 }
+          - { name: mutation 2, os: ubuntu-latest, gates: mutation-2 }
+          - { name: mutation 3, os: ubuntu-latest, gates: mutation-3 }
+          - { name: mutation 4, os: ubuntu-latest, gates: mutation-4 }
           - { name: other gates, os: ubuntu-latest, gates: --skip lock lint types tests schema policy secrets licenses audit spelling workflows lean-imports lean-build lean-check lean-axioms lean-usage lean-lint export mutation }
           - { name: windows, os: windows-latest, gates: --skip lean-build lean-check lean-axioms lean-usage lean-lint export mutation }
     runs-on: ${{ matrix.os }}

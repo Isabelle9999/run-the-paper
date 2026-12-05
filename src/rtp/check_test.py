@@ -298,6 +298,11 @@ def test_audit_and_workflows_run_their_tools(
     ]
     assert "offline audits only" in capsys.readouterr().out
     commands.clear()
+    monkeypatch.setenv("GH_TOKEN", "")  # as ci sets it without the token
+    assert check.workflows() is True
+    assert commands[-1] == ["uv", "run", "zizmor", "--offline", ".github"]
+    assert "GH_TOKEN" not in os.environ
+    commands.clear()
     monkeypatch.setenv("GH_TOKEN", "t")
     assert check.workflows() is True
     assert commands[-1] == ["uv", "run", "zizmor", ".github"]

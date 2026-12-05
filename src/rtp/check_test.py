@@ -173,7 +173,8 @@ def test_bench_runs_rtp_bench_with_torch(monkeypatch: pytest.MonkeyPatch) -> Non
         assert check.bench() is (code == 0)
     uv = ["uv", "run", "--locked", "--group", "capture", "rtp", "bench"]
     assert seen == [uv, uv]
-    assert [n for n, _ in check.GATES][-4:] == ["gates", "bench", "nanoda", "mutation"]
+    order = [n for n, _ in check.GATES if not n.startswith("mutation-")]  # groups run when named
+    assert order[-4:] == ["gates", "bench", "nanoda", "mutation"]
     assert "bench" not in check.OPT_IN
 
 

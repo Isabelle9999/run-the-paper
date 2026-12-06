@@ -16,9 +16,40 @@ never a model's opinion.
 
 ## Status
 
-The spec machinery and the first spec, GRPO, exist: `uv run rtp export`
-writes its artifact to `artifacts/grpo/`. Vectors, conformance and cards
-come next. `docs/ARCHITECTURE.md` describes the layers.
+The spec machinery and the first spec, GRPO, exist, with the two evaluation
+engines and the vector suites they write:
+
+```powershell
+uv run rtp export [<id>]    # artifacts/<name>/spec.<hash>.json, named by latest.json
+uv run rtp vectors [<id>]   # artifacts/<name>/vectors.<hash>.json, one suite per assignment
+uv run rtp gate [<id>]      # every gate over a spec's artifacts, as a report in its store
+```
+
+`uv run rtp vectors` writes one suite per variant assignment, the default
+assignment and each single-variant deviation from it: every case's inputs
+as rationals and its output as an enclosure, bound to the hash of the spec
+document the suite was made from, with `latest.json` naming the default
+assignment's suite. GRPO's six suites are committed under `artifacts/grpo/`,
+and a reference implementation in plain Python lies inside every judged
+case of each of them. A failing default suite names no clause, since
+outputs alone do not say which clause an implementation reads otherwise;
+each deviation suite's summary line names the clauses its assignment
+reads differently from the default, so the deviation suite a mutant
+passes names the clauses it departs on. Naming the clause of a failure
+is left to conformance, which reads the graph. Conformance and cards come
+next.
+
+The client `rtp.vectors.check.run` judges one suite against one function
+and needs no Lean. The function takes one keyword argument per input port,
+as nested lists unless an adapter is given (`adapt=lambda r:
+numpy.asarray(r, dtype=float)`), and returns the output. `run` prints
+every case outside its enclosure and a summary line, and returns a report
+whose `code` is nonzero when a case is outside; raise it as the exit status:
+
+```powershell
+uv run python -c "from rtp.vectors.check import run; from m import fn; raise SystemExit(run('artifacts/grpo/vectors.<hash>.json', fn).code)"
+```
+`docs/ARCHITECTURE.md` describes the layers.
 
 ## Build and check
 
@@ -50,12 +81,12 @@ stops at the first failure:
 | `workflows` | an actionlint or ShellCheck finding in `.github/workflows` (ShellCheck comes with the dev dependencies), or a zizmor finding in `.github`: template injection, persisted credentials, excessive permissions, an action not pinned to a commit; with `GH_TOKEN` set, also zizmor's online audits (known-vulnerable or impostor action commits) |
 | `lean-imports` | a module the library root never imports, so never builds |
 | `lean-build` | a failed build; a warning from any job, deprecations included; anything a job of this package logs; a `PANIC`, or a warning no job logged; a trace lake would not read; a dependency's info output, such as compiler messages about its native code, is shown, not judged |
-| `lean-check` | a declaration the kernel rejects when every module, library and executables, is replayed |
+| `lean-check` | a declaration the kernel rejects when every module, library and executables, is replayed; leanchecker runs with one worker thread, so it replays one module at a time and its memory is that of the largest module, not the sum over all of them |
 | `lean-axioms` | a declaration of the library or an executable depending on an axiom other than `propext`, `Classical.choice` and `Quot.sound` |
 | `lean-usage` | an executable that does not print its usage and exit 2 |
 | `lean-lint` | a finding of Batteries' environment linters (`lake lint`) |
-| `export` | a committed artifact that differs from a fresh export of `specs.json`, one not committed, or one no spec writes |
-| `gates` | a finding of any gate on a committed artifact: a document its model refuses, a part that does not belong or resolve, an axiom a record claims beyond the kernel's three or a pin this repository does not hold, a name or a hash that does not bind, or a committed gate report that is not the one a fresh run writes; the corpus report names the coverage values no spec carries yet and fails nothing |
+| `export` | a committed spec document, vector suite or `latest.json` that differs from what a fresh `rtp export` and `rtp vectors` of `specs.json` write, one they write that is not committed, or a committed file neither writes |
+| `gates` | a finding of any gate on a committed artifact: a document its model refuses, a part that does not belong or resolve, an axiom a record claims beyond the kernel's three or a pin this repository does not hold, a name or a hash that does not bind, a suite case whose enclosure is empty or misses its shape, whose ports are not the signature's at one size per dimension, or an exact suite that widens or is not at format exact, or a committed gate report that is not the one a fresh run writes; the corpus report names the coverage values no spec carries yet and fails nothing |
 | `mutation` | more than 20% of the substrate's mutants surviving its tests, or a mutant not tested; four workers, each a clone of the committed tree, test mutants in parallel, so uncommitted changes are refused |
 | `mutation-1` … `mutation-4` | the same for one of four groups of the substrate's modules, balanced by mutant count; run only when named |
 

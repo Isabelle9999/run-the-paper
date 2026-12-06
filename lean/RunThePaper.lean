@@ -11,3 +11,10 @@ import RunThePaper.Checks.Commands
 import RunThePaper.Checks.Export
 import RunThePaper.Spec.GRPO
 import RunThePaper.Checks.GRPO
+import RunThePaper.Vectors.Grid
+import RunThePaper.Checks.Grid
+import RunThePaper.Vectors.Exact
+import RunThePaper.Vectors.Enclosed
+import RunThePaper.Checks.Engines
+import RunThePaper.Vectors.Bind
+import RunThePaper.Checks.Vectors

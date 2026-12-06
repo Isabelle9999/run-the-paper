@@ -9,9 +9,10 @@ import RunThePaper.Artifact.Commands
 prints its `Spec` artifact as JSON: the records the spec's module added to the definition, each
 checked again against the environment, with their ids; the signature from the definition's type;
 the axioms of the definition and of each proved or refuted property's theorem, from
-`collectAxioms`; and the version pins, read from the toolchain file, the manifest and
-`pyproject.toml`. The exporter imports spec modules at run time, so it
-never links the tensor library.
+`collectAxioms`; the SHA-256 of the spec module's source text, so an edit to the module, a
+definition's body included, changes the spec's hash; and the version pins, read from the
+toolchain file, the manifest and `pyproject.toml`. The exporter imports spec modules at run time,
+so it never links the tensor library.
 -/
 
 open Lean Meta
@@ -19,7 +20,7 @@ open Lean Meta
 namespace RunThePaper.Artifact
 
 /-- the contract version of the artifacts written here, the contract's `SCHEMA_VERSION` -/
-def schemaVersion : String := "1.0.0"
+def schemaVersion : String := "1.1.0"
 
 /-- a spec's entry in `specs.json`: what the exporter reads from it -/
 structure SpecEntry where
@@ -47,10 +48,11 @@ structure Versions where
   /-- this package's version -/
   rtp : String
 
-/-- the `Spec` artifact of an entry, from the environment its module was imported into: the
-definition must be declared in that module, every field of its variants have a variant, and the
-paper's reading of the variants be declared, with a proved property about it -/
-def specJson (e : SpecEntry) (v : Versions) : MetaM Json := do
+/-- the `Spec` artifact of an entry, from the environment its module was imported into and the
+digest of the module's source text: the definition must be declared in that module, every field
+of its variants have a variant, and the paper's reading of the variants be declared, with a proved
+property about it -/
+def specJson (e : SpecEntry) (v : Versions) (source : String) : MetaM Json := do
   let env ← getEnv
   let some (.defnInfo _) := env.find? e.declaration | throwError "{e.declaration} is not a definition"
   unless (env.getModuleIdxFor? e.declaration).bind (env.header.moduleNames[·.toNat]?) == some e.module do
@@ -76,7 +78,7 @@ def specJson (e : SpecEntry) (v : Versions) : MetaM Json := do
     ("signature", (← signature e.declaration).1), ("variants", toJson variants),
     ("clauses", toJson clauses), ("properties", toJson properties),
     ("lean", Json.mkObj [("module", e.module.toString), ("declaration", e.declaration.toString),
-      ("axioms", toJson (← axiomsOf e.declaration))])]
+      ("axioms", toJson (← axiomsOf e.declaration)), ("source", source)])]
 
 /-- the entry of a spec id in the text of `specs.json` -/
 def findEntry (text id : String) : Except String (Option SpecEntry) := do
@@ -123,10 +125,11 @@ unsafe def exportSpec (id : String) : IO (Option Json) := do
   let some e ← IO.ofExcept ((findEntry (← IO.FS.readFile "../specs.json") id).mapError IO.userError)
     | return none
   let v ← versions
+  let source := Sha256.digest (← IO.FS.readFile (modToFilePath "." e.module "lean"))
   initSearchPath (← findSysroot)
   enableInitializersExecution
   let env ← importModules #[{ module := e.module }] {} (loadExts := true)
-  let (j, _) ← (specJson e v |>.run' {} {}).toIO { fileName := "<export>", fileMap := default }
+  let (j, _) ← (specJson e v source |>.run' {} {}).toIO { fileName := "<export>", fileMap := default }
     { env }
   return some j
 

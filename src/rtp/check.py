@@ -586,12 +586,50 @@ def recaptured(id: str, cap: graph.Capture | record.Run) -> str:
     return run([*cmd, "--ports", ports, "--format", cap.format, *more])[1]
 
 
+def alike(
+    e: contract.SpecEntry, r: Path, pair: list[Path], again: str, named: dict[Path, bytes]
+) -> str | bool:  # the pair's committed files in place
+    """A fresh run whose digits differ from its committed record's, judged in its place: true when
+    it gives exactly the committed verdicts, but for the hashes that name the run, else why not.
+    Floating point is not bitwise reproducible across processors; a verdict is."""
+    wrote = [
+        ROOT / line.removeprefix("wrote ")
+        for line in again.splitlines()
+        if line.startswith("wrote ") and f"/{bundle.CAPTURES}/run." in line
+    ]
+    if len(wrote) != 1:
+        return f"{len(wrote)} fresh run records to judge, not one\n"
+    fresh = wrote[0]
+    out = cli.judged(e.id, e.module, *[fresh if q == r else q for q in pair])
+    if isinstance(out, str):
+        return out + "\n"
+
+    def key(v: dict[str, object]) -> str:  # a verdict without the hashes that name its run
+        return json.dumps(
+            {k: x for k, x in v.items() if k not in ("inputsHash", "runHash")}, sort_keys=True
+        )
+
+    got = sorted(key(v.model_dump(mode="json")) for v in out)
+    want = sorted(key(json.loads(data)) for data in named.values())
+    if got != want:
+        return "its verdicts differ from the committed ones:\n" + "\n".join(got) + "\n"
+    was = migrate.load(r.read_text(encoding="utf-8"), record.Run).outputs or []  # committed
+    now = migrate.load(fresh.read_text(encoding="utf-8"), record.Run).outputs or []
+    for i, (x, y) in enumerate(zip(was, now, strict=False)):  # same verdicts, same cases
+        if x != y:
+            a, b = (json.dumps(o.model_dump(mode="json")) for o in (x, y))
+            print(f"{r.relative_to(ROOT).as_posix()}: case {i} committed {a}, fresh {b}")
+    print(f"{r.relative_to(ROOT).as_posix()}: a fresh run differs in its digits, not its verdict")
+    return True
+
+
 def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path]]:
     """Every committed capture and run record judged again, after a fresh export and suite run.
 
     A capture or a run record of a file of this repository is first made again (`recaptured`),
-    which must write that record byte for byte; one of a repository target is not made again
-    here, so it is refused. Each record is put back in place and
+    which must write that record byte for byte, or for a run record give exactly its committed
+    verdicts (`alike`); one of a repository target is not made again here, so it is refused.
+    Each record is put back in place and
     `rtp_conform` judges it as `rtp conform` did: the verdicts it prints are exactly the committed
     verdicts whose inputs
     hash names the record, byte for byte, and a record no committed verdict names is a finding.
@@ -663,7 +701,14 @@ def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path
             if it.target.commit.startswith("sha256:"):
                 again = recaptured(e.id, it)
                 if f"wrote {at}" not in again.splitlines():
-                    bad.append(f"{at}: a fresh {what} of its target does not write it\n{again}")
+                    for q in pair:
+                        q.write_bytes(before[q])
+                    same = isinstance(it, record.Run) and alike(e, r, pair, again, named)
+                    if same is not True:
+                        why = same if isinstance(same, str) else ""
+                        bad.append(
+                            f"{at}: a fresh {what} of its target does not write it\n{again}{why}"
+                        )
             elif named:  # one no verdict names is refused above
                 bad.append(
                     f"{at}: a {what} of a repository target is not made again here,"

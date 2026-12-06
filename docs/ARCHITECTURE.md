@@ -188,7 +188,13 @@ count is read from a shape. The `export` check runs `lake exe rtp_conform`
 again on every committed capture and run record, after the fresh export and
 suite run, and fails when the verdicts it prints are not exactly the
 committed verdicts whose inputs hash names the record, or when no committed
-verdict names a record.
+verdict names a record. Each capture and run record of a file target is first
+made again. A capture must come back byte for byte. A run record may not: the
+same code on another processor can differ in an output's last digits, since
+floating point is not bitwise reproducible across processors. A fresh run whose
+digits differ is judged in the committed record's place and must print exactly
+the committed verdicts but for the hashes that name the run; the check prints
+the cases that differ.
 
 ## Gates
 

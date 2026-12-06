@@ -15,6 +15,7 @@ import time
 import tomllib
 import urllib.request
 import zipfile
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, cast
 
@@ -1367,6 +1368,68 @@ def test_export_current_captures_a_file_target_again(
         what = p.name.split(".")[0]
         said = f"artifacts/a/captures/{p.name}: a fresh {what} of its target does not write it\n"
         assert said + torchless in out
+
+
+def test_export_current_judges_a_fresh_run_whose_digits_differ(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Floating point is not bitwise reproducible across processors: a fresh run whose last digit
+    differs passes when it gives exactly the committed verdicts, and fails when any differs."""
+    art, held = records(monkeypatch, tmp_path)
+    for p in held:
+        first = fixtures(p.name.split(".")[1])[0]
+        shutil.copy(first, art / store.STORE / first.name)
+        v = Verdict.model_validate_json(first.read_text(encoding="utf-8"))
+        if cli.variant(v) and v.tolerance:  # the suite it was judged by
+            shutil.copy(FIXTURES / f"vectors.{v.tolerance.id}.json", art)
+    run = next(p for p in held if p.name.startswith("run."))
+    doc = record.Run.model_validate_json(run.read_text(encoding="utf-8"))
+    outs = list(doc.outputs or [])
+    i, o = next((i, o) for i, o in enumerate(outs) if o.value)
+    assert o.value
+    x = Fraction(o.value.data[0])
+    data = [str(x + Fraction(1, x.denominator)), *o.value.data[1:]]  # one unit in the last place
+    outs[i] = o.model_copy(update={"value": o.value.model_copy(update={"data": data})})
+    fresh = doc.model_copy(update={"outputs": outs})
+    h = hash.hash_of(fresh)
+    path = art / "captures" / f"run.{h}.json"
+    base, made = cli.judged, check.recaptured
+    change: dict[str, object] = {}
+
+    def again(i: str, c: graph.Capture | record.Run) -> str:
+        if not isinstance(c, record.Run) or c != doc:
+            return made(i, c)
+        path.write_text(hash.canonical(fresh.model_dump(mode="json")) + "\n", encoding="utf-8")
+        return f"wrote artifacts/a/captures/{path.name}\n"
+
+    def judged(i: str, m: str, p: Path, q: Path | None = None) -> list[Verdict] | str:
+        out = base(i, m, run if p == path else p, run if q == path else q)
+        if path not in (p, q) or isinstance(out, str):
+            return out
+        ran = {"inputsHash": h} if p == path else {"runHash": h}
+        return [v.model_copy(update={**ran, **change}) for v in out]
+
+    monkeypatch.setattr(check, "recaptured", again)
+    monkeypatch.setattr(cli, "judged", judged)
+    assert check.export_current() is True
+    out = capsys.readouterr().out
+    assert f"artifacts/a/captures/{run.name}: case {i} committed" in out
+    assert (
+        f"artifacts/a/captures/{run.name}: a fresh run differs in its digits, not its verdict"
+        in out
+    )
+    t = Verdict.model_validate_json(fixtures(run.name.split(".")[1])[0].read_text()).target
+    change["target"] = t.model_copy(update={"version": "2.15.0"})  # any part of a verdict
+    assert check.export_current() is False
+    out = capsys.readouterr().out
+    said = f"artifacts/a/captures/{run.name}: a fresh run of its target does not write it\n"
+    assert said + f"wrote artifacts/a/captures/{path.name}\nits verdicts differ" in out
+    assert not path.exists()  # the gate leaves the tree as it was
+    monkeypatch.setattr(cli, "judged", lambda _i, _m, *_p: "rtp_conform rtp:a failed\nno run")
+    assert check.export_current() is False
+    assert said + f"wrote artifacts/a/captures/{path.name}\nrtp_conform rtp:a failed" in (
+        capsys.readouterr().out
+    )
 
 
 def test_export_current_makes_no_record_of_a_repository_target_again(

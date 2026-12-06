@@ -33,5 +33,20 @@
       }
     ],
     "tags": ["preferenceLoss", "pairwiseLoss", "sequenceLoss"]
+  },
+  {
+    "id": "rtp:ppo-clip",
+    "family": "ppoClip",
+    "title": "Proximal policy optimization with the clipped surrogate",
+    "module": "RunThePaper.Spec.PPO",
+    "declaration": "RunThePaper.PPO.ppoObjective",
+    "papers": [
+      {
+        "title": "Proximal Policy Optimization Algorithms",
+        "url": "https://arxiv.org/abs/1707.06347",
+        "version": "v2"
+      }
+    ],
+    "tags": ["policyGradient", "clippedSurrogate", "valueLoss"]
   }
 ]

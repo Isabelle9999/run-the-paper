@@ -15,6 +15,8 @@ import RunThePaper.Spec.Common
 import RunThePaper.Checks.Common
 import RunThePaper.Spec.DPO
 import RunThePaper.Checks.DPO
+import RunThePaper.Spec.PPO
+import RunThePaper.Checks.PPO
 import RunThePaper.Vectors.Grid
 import RunThePaper.Checks.Grid
 import RunThePaper.Vectors.Exact

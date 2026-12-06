@@ -4,6 +4,7 @@ import FloatLib.Numerics.Enclosure.Interval.Hyperbolic
 import RunThePaper.Vectors.Exact
 import RunThePaper.Spec.GRPO
 import RunThePaper.Spec.DPO
+import RunThePaper.Spec.PPO
 import RunThePaper.Spec.Common
 
 /-!
@@ -21,7 +22,8 @@ specification, one theorem per operation beside it, and one through the sum and 
 objectives are built from; the enclosure arithmetic and its soundness are the enclosure library's,
 this file only carries them through the carrier. `grpoSuite_encloses` is the theorem for the whole
 GRPO objective: every output the suite writes encloses the objective over the reals on its case;
-`dpoSuite_encloses` is the same theorem for the DPO loss.
+`dpoSuite_encloses` is the same theorem for the DPO loss, `ppoSuite_encloses` for the PPO-clip
+objective.
 -/
 
 open FloatLib.Numerics.Interval TorchLean
@@ -669,6 +671,67 @@ theorem dpoCase_encloses (opt : String → Option String) {a : List (String × D
 /-- info: 'RunThePaper.Vectors.Encl.dpoCase_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms dpoCase_encloses
 
+/-! the PPO-clip objective -/
+
+/-- the advantage as read, the surrogate and the value loss of every sample, at every assignment:
+inputs whose entries enclose real inputs give a value that encloses the objective over the reals -/
+theorem ppoObjective_encloses (v : PPO.Variants) {n : Nat} {a r vl vo rt : Tensor Encl [n]}
+    {aR rR vlR voR rtR : Tensor ℝ [n]} (h1 : ∀ i : Fin n, Encloses a[i] aR[i])
+    (h2 : ∀ i : Fin n, Encloses r[i] rR[i]) (h3 : ∀ i : Fin n, Encloses vl[i] vlR[i])
+    (h4 : ∀ i : Fin n, Encloses vo[i] voR[i]) (h5 : ∀ i : Fin n, Encloses rt[i] rtR[i]) :
+    Encloses (PPO.ppoObjective v a r vl vo rt).item (PPO.ppoObjective v aR rR vlR voR rtR).item := by
+  unfold PPO.ppoObjective PPO.batchMean
+  rw [Tensor.item_scalar, Tensor.item_scalar]
+  refine Common.mean_encloses (ofFn_encloses fun i => ?_)
+  have ha : Encloses (PPO.adv v.normAdv a i) (PPO.adv v.normAdv aR i) :=
+    ite_encloses _ (div_encloses (sub_encloses (h1 i) (Common.mean_encloses h1))
+      (add_encloses (Common.std_encloses true h1) (ratCast_encloses _))) (h1 i)
+  have hc := min_encloses (add_encloses one_encloses (ratCast_encloses v.clip))
+    (max_encloses (sub_encloses one_encloses (ratCast_encloses v.clip)) (h2 i))
+  have he := sub_encloses (h3 i) (h5 i)
+  have hd := sub_encloses (add_encloses (h4 i) (min_encloses (ratCast_encloses v.clip)
+    (max_encloses (neg_encloses (ratCast_encloses v.clip)) (sub_encloses (h3 i) (h4 i))))) (h5 i)
+  exact sub_encloses (min_encloses (mul_encloses (h2 i) ha) (mul_encloses hc ha))
+    (mul_encloses (ratCast_encloses v.vfCoef)
+      (ite_encloses _ (max_encloses (mul_encloses he he) (mul_encloses hd hd)) (mul_encloses he he)))
+
+/-- info: 'RunThePaper.Vectors.Encl.ppoObjective_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms ppoObjective_encloses
+
+/-- the PPO-clip objective on one case, as the vectors evaluate it: where the enclosed evaluation
+returns, the evaluation over the reals returns too, and the one encloses the other -/
+theorem ppoCase_encloses (opt : String → Option String) {a : List (String × Dense Encl)}
+    {x : List (String × Dense ℝ)}
+    (h : List.Forall₂ (fun p q => p.1 = q.1 ∧ DenseEncloses p.2 q.2) a x) {d : Dense Encl}
+    (hd : PPO.evalCase opt a = .ok d) : ∃ y, PPO.evalCase opt x = .ok y ∧ DenseEncloses d y := by
+  unfold PPO.evalCase PPO.onCase at hd ⊢
+  rw [shape_eq h] at hd
+  obtain ⟨v, hv, hd⟩ := bind_ok hd
+  rw [hv]
+  split at hd
+  · rename_i n hn
+    rw [hn]
+    obtain ⟨e1, he1, hd⟩ := bind_ok hd
+    obtain ⟨e2, he2, hd⟩ := bind_ok hd
+    obtain ⟨e3, he3, hd⟩ := bind_ok hd
+    obtain ⟨e4, he4, hd⟩ := bind_ok hd
+    obtain ⟨e5, he5, hd⟩ := bind_ok hd
+    obtain ⟨e1', he1', f1⟩ := Common.entries_encloses h _ _ he1
+    obtain ⟨e2', he2', f2⟩ := Common.entries_encloses h _ _ he2
+    obtain ⟨e3', he3', f3⟩ := Common.entries_encloses h _ _ he3
+    obtain ⟨e4', he4', f4⟩ := Common.entries_encloses h _ _ he4
+    obtain ⟨e5', he5', f5⟩ := Common.entries_encloses h _ _ he5
+    simp only [bind, Except.bind, he1', he2', he3', he4', he5'] at hd ⊢
+    cases hd
+    refine ⟨_, rfl, rfl, ?_⟩
+    simp only [List.forall₂_cons, List.Forall₂.nil, and_true]
+    exact ppoObjective_encloses v (Common.vec_encloses f1) (Common.vec_encloses f2)
+      (Common.vec_encloses f3) (Common.vec_encloses f4) (Common.vec_encloses f5)
+  · cases hd
+
+/-- info: 'RunThePaper.Vectors.Encl.ppoCase_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms ppoCase_encloses
+
 end Encl
 
 /-- a case's inputs at the enclosure carrier, every entry one point -/
@@ -811,6 +874,28 @@ theorem dpoSuite_encloses {a : List (String × String)} {s : Suite}
 
 /-- info: 'RunThePaper.Vectors.dpoSuite_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms dpoSuite_encloses
+
+/-- the PPO-clip vectors are sound: the enclosed evaluation of every case encloses its evaluation
+over the reals -/
+theorem ppo_sound : Sound PPO.vectors :=
+  fun _ c _ h => Encl.ppoCase_encloses _ (enclCase_encloses c) h
+
+/-- info: 'RunThePaper.Vectors.ppo_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms ppo_sound
+
+/-- the enclosure theorem for the PPO-clip objective: at every assignment, every output a suite of
+the PPO-clip vectors writes lies between its bounds around `ppoObjective` over the reals, evaluated
+on the case's inputs by the same `evalCase` the suite ran -/
+theorem ppoSuite_encloses {a : List (String × String)} {s : Suite}
+    (hs : enclosedSuite PPO.vectors a = .ok s) {r : Row} (hr : r ∈ s.cases)
+    {d : Dense (ℚ × ℚ)} (hd : r.out = some d) :
+    ∃ x, PPO.evalCase (List.lookup · a) (realCase r.inputs) = .ok x ∧ d.shape = x.shape ∧
+      List.Forall₂ (fun (b : ℚ × ℚ) (y : ℝ) => (b.1 : ℝ) ≤ y ∧ y ≤ b.2) d.data.toList
+        x.data.toList :=
+  enclosedSuite_encloses (ppo_sound a) hs hr hd
+
+/-- info: 'RunThePaper.Vectors.ppoSuite_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms ppoSuite_encloses
 
 /-- the greatest width of the enclosures a suite writes, and zero when it writes none -/
 def maxWidth (s : Suite) : ℚ :=

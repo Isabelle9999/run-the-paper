@@ -34,3 +34,10 @@
 - properties: 2; proved 2
 - suites: 4; lean_interval (enclosed)
 - conformed: 0 targets
+
+## Proximal policy optimization with the clipped surrogate (`rtp:ppo-clip`)
+
+- clauses: 8; paper_supported 8
+- properties: 2; proved 2
+- suites: 7; lean_interval (enclosed)
+- conformed: 0 targets

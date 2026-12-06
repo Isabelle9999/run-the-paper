@@ -3,6 +3,7 @@ import FloatLib.Numerics.Enclosure.Interval.OperationsProof
 import FloatLib.Numerics.Enclosure.Interval.Hyperbolic
 import RunThePaper.Vectors.Exact
 import RunThePaper.Spec.GRPO
+import RunThePaper.Spec.DPO
 import RunThePaper.Spec.Common
 
 /-!
@@ -19,7 +20,8 @@ computed, so a width is never zero and a number is never long. `Encloses` is the
 specification, one theorem per operation beside it, and one through the sum and `ofFn` the
 objectives are built from; the enclosure arithmetic and its soundness are the enclosure library's,
 this file only carries them through the carrier. `grpoSuite_encloses` is the theorem for the whole
-GRPO objective: every output the suite writes encloses the objective over the reals on its case.
+GRPO objective: every output the suite writes encloses the objective over the reals on its case;
+`dpoSuite_encloses` is the same theorem for the DPO loss.
 -/
 
 open FloatLib.Numerics.Interval TorchLean
@@ -594,7 +596,78 @@ theorem std_encloses (sample : Bool) {n : Nat} {a : Tensor Encl [n]} {x : Tensor
 /-- info: 'RunThePaper.Vectors.Encl.Common.std_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms std_encloses
 
+theorem perEntry_encloses {n : Nat} {f : Fin n → Encl} {g : Fin n → ℝ}
+    (h : ∀ i, Encloses (f i) (g i)) : DenseEncloses (Common.perEntry f) (Common.perEntry g) := by
+  refine ⟨rfl, ?_⟩
+  simp only [Common.perEntry, Array.toList_ofFn]
+  rw [List.forall₂_iff_get]
+  refine ⟨by simp, fun i _ _ => ?_⟩
+  simpa using h _
+
+/-- info: 'RunThePaper.Vectors.Encl.Common.perEntry_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms perEntry_encloses
+
 end Common
+
+/-! the DPO loss -/
+
+theorem sigmoid_encloses {a : Encl} {x : ℝ} (ha : Encloses a x) :
+    Encloses (DPO.sigmoid a) (DPO.sigmoid x) :=
+  div_encloses one_encloses (add_encloses one_encloses (exp_encloses (neg_encloses ha)))
+
+/-- info: 'RunThePaper.Vectors.Encl.sigmoid_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms sigmoid_encloses
+
+/-- the margin and the loss of every pair, at every assignment: inputs whose entries enclose real
+inputs give a loss that encloses the loss over the reals -/
+theorem dpoLoss_encloses (v : DPO.Variants) {b : Nat} {pc pr rc rr : Tensor Encl [b]}
+    {pcR prR rcR rrR : Tensor ℝ [b]} (h1 : ∀ i : Fin b, Encloses pc[i] pcR[i])
+    (h2 : ∀ i : Fin b, Encloses pr[i] prR[i]) (h3 : ∀ i : Fin b, Encloses rc[i] rcR[i])
+    (h4 : ∀ i : Fin b, Encloses rr[i] rrR[i]) (i : Fin b) :
+    Encloses (DPO.dpoLoss v pc pr rc rr)[i] (DPO.dpoLoss v pcR prR rcR rrR)[i] := by
+  refine ofFn_encloses (fun i => ?_) i
+  have hd := sub_encloses (h1 i) (h2 i)
+  have hh : Encloses (DPO.margin v.referenceFree pc[i] pr[i] rc[i] rr[i])
+      (DPO.margin v.referenceFree pcR[i] prR[i] rcR[i] rrR[i]) :=
+    ite_encloses _ hd (sub_encloses hd (sub_encloses (h3 i) (h4 i)))
+  have hb := mul_encloses (ratCast_encloses v.beta) hh
+  exact sub_encloses
+    (mul_encloses (neg_encloses (sub_encloses one_encloses (ratCast_encloses v.smoothing)))
+      (log_encloses (sigmoid_encloses hb)))
+    (mul_encloses (ratCast_encloses v.smoothing) (log_encloses (sigmoid_encloses (neg_encloses hb))))
+
+/-- info: 'RunThePaper.Vectors.Encl.dpoLoss_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms dpoLoss_encloses
+
+/-- the DPO loss on one case, as the vectors evaluate it: where the enclosed evaluation returns,
+the evaluation over the reals returns too, and the one encloses the other -/
+theorem dpoCase_encloses (opt : String → Option String) {a : List (String × Dense Encl)}
+    {x : List (String × Dense ℝ)}
+    (h : List.Forall₂ (fun p q => p.1 = q.1 ∧ DenseEncloses p.2 q.2) a x) {d : Dense Encl}
+    (hd : DPO.evalCase opt a = .ok d) : ∃ y, DPO.evalCase opt x = .ok y ∧ DenseEncloses d y := by
+  unfold DPO.evalCase DPO.onCase at hd ⊢
+  rw [shape_eq h] at hd
+  obtain ⟨v, hv, hd⟩ := bind_ok hd
+  rw [hv]
+  split at hd
+  · rename_i b hb
+    rw [hb]
+    obtain ⟨pc, hpc, hd⟩ := bind_ok hd
+    obtain ⟨pr, hpr, hd⟩ := bind_ok hd
+    obtain ⟨rc, hrc, hd⟩ := bind_ok hd
+    obtain ⟨rr, hrr, hd⟩ := bind_ok hd
+    obtain ⟨pc', hpc', f1⟩ := Common.entries_encloses h _ _ hpc
+    obtain ⟨pr', hpr', f2⟩ := Common.entries_encloses h _ _ hpr
+    obtain ⟨rc', hrc', f3⟩ := Common.entries_encloses h _ _ hrc
+    obtain ⟨rr', hrr', f4⟩ := Common.entries_encloses h _ _ hrr
+    simp only [bind, Except.bind, hpc', hpr', hrc', hrr'] at hd ⊢
+    cases hd
+    exact ⟨_, rfl, Common.perEntry_encloses (dpoLoss_encloses v (Common.vec_encloses f1)
+      (Common.vec_encloses f2) (Common.vec_encloses f3) (Common.vec_encloses f4))⟩
+  · cases hd
+
+/-- info: 'RunThePaper.Vectors.Encl.dpoCase_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms dpoCase_encloses
 
 end Encl
 
@@ -716,6 +789,28 @@ theorem grpoSuite_encloses {a : List (String × String)} {s : Suite}
 
 /-- info: 'RunThePaper.Vectors.grpoSuite_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms grpoSuite_encloses
+
+/-- the DPO vectors are sound: the enclosed evaluation of every case encloses its evaluation over
+the reals -/
+theorem dpo_sound : Sound DPO.vectors :=
+  fun _ c _ h => Encl.dpoCase_encloses _ (enclCase_encloses c) h
+
+/-- info: 'RunThePaper.Vectors.dpo_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms dpo_sound
+
+/-- the enclosure theorem for the DPO loss: at every assignment, every output a suite of the DPO
+vectors writes lies between its bounds around `dpoLoss` over the reals, evaluated on the case's
+inputs by the same `evalCase` the suite ran -/
+theorem dpoSuite_encloses {a : List (String × String)} {s : Suite}
+    (hs : enclosedSuite DPO.vectors a = .ok s) {r : Row} (hr : r ∈ s.cases)
+    {d : Dense (ℚ × ℚ)} (hd : r.out = some d) :
+    ∃ x, DPO.evalCase (List.lookup · a) (realCase r.inputs) = .ok x ∧ d.shape = x.shape ∧
+      List.Forall₂ (fun (b : ℚ × ℚ) (y : ℝ) => (b.1 : ℝ) ≤ y ∧ y ≤ b.2) d.data.toList
+        x.data.toList :=
+  enclosedSuite_encloses (dpo_sound a) hs hr hd
+
+/-- info: 'RunThePaper.Vectors.dpoSuite_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms dpoSuite_encloses
 
 /-- the greatest width of the enclosures a suite writes, and zero when it writes none -/
 def maxWidth (s : Suite) : ℚ :=

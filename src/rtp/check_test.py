@@ -1025,6 +1025,23 @@ def test_serve_refuses_a_busy_port_and_waits_for_every_worker(
     assert killed == [7]  # no process group on windows
 
 
+class Terminated(Workers):
+    def __init__(self) -> None:
+        super().__init__()
+        self.terminated = False
+
+    def terminate(self) -> None:
+        self.terminated = True
+
+
+def test_stop_terminates_the_workers_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    w = Terminated()
+    monkeypatch.setattr(sys, "platform", "win32")
+    check.stop(cast("subprocess.Popen[bytes]", w))
+    assert w.terminated
+    assert w.waited
+
+
 def test_dump_reads_one_json_line_per_mutant(monkeypatch: pytest.MonkeyPatch) -> None:
     line = [{"mutations": [{"module_path": "a.py"}]}, None]
 

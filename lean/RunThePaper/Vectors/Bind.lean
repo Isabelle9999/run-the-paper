@@ -1,6 +1,7 @@
 import RunThePaper.Artifact.Export
 import RunThePaper.Conform.Map
 import RunThePaper.Spec.GRPO
+import RunThePaper.Spec.DPO
 import RunThePaper.Vectors.Enclosed
 
 /-!
@@ -81,7 +82,8 @@ syntax (name := linkedTerm) "linked% " ident ident ident : term
 
 /-- the specs the executables link, by spec id -/
 def registry : List (String × Linked) :=
-  [("rtp:grpo", linked% GRPO.grpoObjective GRPO.reading grpo_sound)]
+  [("rtp:grpo", linked% GRPO.grpoObjective GRPO.reading grpo_sound),
+    ("rtp:dpo", linked% DPO.dpoLoss DPO.reading dpo_sound)]
 
 /-- refuse a reading that gives some recorded option another value: each option is read at the
 assignment `base` with that variant at that option -/

@@ -18,5 +18,20 @@
       }
     ],
     "tags": ["policyGradient", "groupStatistics", "sequenceLoss"]
+  },
+  {
+    "id": "rtp:dpo",
+    "family": "dpo",
+    "title": "Direct preference optimization",
+    "module": "RunThePaper.Spec.DPO",
+    "declaration": "RunThePaper.DPO.dpoLoss",
+    "papers": [
+      {
+        "title": "Direct Preference Optimization: Your Language Model is Secretly a Reward Model",
+        "url": "https://arxiv.org/abs/2305.18290",
+        "version": "v3"
+      }
+    ],
+    "tags": ["preferenceLoss", "pairwiseLoss", "sequenceLoss"]
   }
 ]

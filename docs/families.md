@@ -27,3 +27,10 @@
   - `benchmark/targets/grpo/probes.py::self_sub`: white consistent
   - `benchmark/targets/grpo/probes.py::upper`: white structural rtp:grpo:c6
   - `benchmark/targets/grpo/reference.py::grpo_loss`: black consistent; black unsupported; white consistent
+
+## Direct preference optimization (`rtp:dpo`)
+
+- clauses: 4; paper_supported 3, delegated 1
+- properties: 2; proved 2
+- suites: 4; lean_interval (enclosed)
+- conformed: 0 targets

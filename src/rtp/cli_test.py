@@ -390,7 +390,7 @@ def tamper(folder: Path) -> None:
 def test_gate_writes_a_report_whose_spec_hash_is_the_spec_s_content_hash(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    project(tmp_path, monkeypatch, *listed())
+    project(tmp_path, monkeypatch, listed()[0])
     folder = copied(tmp_path)
     assert cli.gate([]) == 0
     named = json.loads((folder / "latest.json").read_text(encoding="utf-8"))["spec"]
@@ -408,7 +408,7 @@ def test_gate_writes_a_report_whose_spec_hash_is_the_spec_s_content_hash(
 def test_gate_prints_a_repair_hint_for_every_finding(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    project(tmp_path, monkeypatch, *listed())
+    project(tmp_path, monkeypatch, listed()[0])
     tamper(copied(tmp_path))
     assert cli.gate([]) == 1
     lines = capsys.readouterr().out.splitlines()
@@ -422,7 +422,7 @@ def test_gate_prints_a_repair_hint_for_every_finding(
 def test_gate_fails_on_a_tampered_spec_artifact_with_binding_findings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    project(tmp_path, monkeypatch, *listed())
+    project(tmp_path, monkeypatch, listed()[0])
     folder = copied(tmp_path)
     assert cli.main(["gate"]) == 0
     before = report(folder)
@@ -443,7 +443,7 @@ def test_gate_fails_on_a_tampered_spec_artifact_with_binding_findings(
 def test_gate_fails_on_a_latest_document_with_no_canonical_form(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    project(tmp_path, monkeypatch, *listed())
+    project(tmp_path, monkeypatch, listed()[0])
     folder = copied(tmp_path)
     named = json.loads((folder / "latest.json").read_text(encoding="utf-8"))["spec"]
     for text in ('{"spec":1.5}', f'{{"card":0.5,"spec":"{named}"}}', '{"spec":"\\ud800"}'):
@@ -465,7 +465,7 @@ def test_gate_judges_only_the_named_specs(tmp_path: Path, monkeypatch: pytest.Mo
 def test_gate_reports_the_corpus_without_failing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    project(tmp_path, monkeypatch, *listed())
+    project(tmp_path, monkeypatch, listed()[0])
     copied(tmp_path)
     assert cli.gate([]) == 0
     out = capsys.readouterr().out

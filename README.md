@@ -55,7 +55,9 @@ stops at the first failure:
 | `lean-usage` | an executable that does not print its usage and exit 2 |
 | `lean-lint` | a finding of Batteries' environment linters (`lake lint`) |
 | `export` | a committed artifact that differs from a fresh export of `specs.json`, one not committed, or one no spec writes |
-| `mutation` | more than 20% of the substrate's mutants surviving its tests |
+| `gates` | a finding of any gate on a committed artifact: a document its model refuses, a part that does not belong or resolve, an axiom a record claims beyond the kernel's three or a pin this repository does not hold, a name or a hash that does not bind, or a committed gate report that is not the one a fresh run writes; the corpus report names the coverage values no spec carries yet and fails nothing |
+| `mutation` | more than 20% of the substrate's mutants surviving its tests, or a mutant not tested; four workers, each a clone of the committed tree, test mutants in parallel, so uncommitted changes are refused |
+| `mutation-1` … `mutation-4` | the same for one of four groups of the substrate's modules, balanced by mutant count; run only when named |
 
 `uv run check nanoda`, run only when named, has a second kernel, nanoda,
 check every module root as lean4export writes it, one root at a time, both
@@ -75,7 +77,8 @@ nothing but `uv run check` with its gates: `lock`, `lint`, `types`, `tests`,
 `schema`, `policy`, `secrets`, `licenses`, `audit`, `spelling`, `workflows`,
 `lean-imports`, `lean` (the six gates that build Lean: `lean-build`,
 `lean-check`, `lean-axioms`, `lean-usage`, `lean-lint`, `export`),
-`mutation`, `other gates` (every gate the others do not name, so a new gate
+`mutation 1` to `mutation 4` (one group each, so each finishes well inside
+the job's time limit), `other gates` (every gate the others do not name, so a new gate
 runs in CI as soon as it exists), and `windows` (every gate but mutation and
 the six that build Lean, on Windows: the typed-tensor library the specs build
 on does not support native Windows). Only the `workflows` check is given

@@ -50,6 +50,29 @@ spec's earlier artifact removed. The
 executable imports the module rather than linking it, so it links neither
 the tensor library nor its native code.
 
+## Gates
+
+`src/rtp/gates/` holds one module per gate, each a function from one spec's
+folder, as `bundle.load` read it, to findings: a code, the file the finding
+is in, and what is wrong. `schema` reads every document with its model
+through `migrate.load`, `structure` checks that the spec declares a clause
+and that the parts belong and resolve, `provenance` judges what a spec
+claims about the kernel's axioms and about the spec and the declaration its
+entry names, and re-reads the version pins from the three
+files the exporter read them from, `binding` rehashes every document and
+every name. `corpus` is the fifth and reads the whole corpus at once: one
+report per coverage value no spec carries yet.
+
+`uv run rtp gate [<id>]` runs the four per-spec gates in that order, prints
+each finding with the repair hint `store.hint` gives for its code, and
+writes the run to `artifacts/<name>/verdicts/gate.<hash>.json`: the report
+names every top-level file of the folder by the hash of what it holds, and
+is itself named by the hash of that list, so a run over an edited artifact
+is a different file. The corpus report prints after the findings and fails
+nothing. A judged spec with a finding exits 1. The `gates` check runs it
+over every spec, puts each store back as it was, and fails on a committed
+report a fresh run does not write.
+
 ## Checks
 
 `uv run check` runs every gate; README lists them. The Lean gates run on

@@ -1,8 +1,8 @@
 [cosmic-ray]
-module-path = "src/rtp"
+module-path = ["src/rtp/contract.py", "src/rtp/hash.py", "src/rtp/migrate.py", "src/rtp/gates"]
 timeout = 60.0
-excluded-modules = ["src/rtp/*_test.py", "src/rtp/cli.py", "src/rtp/check.py", "src/rtp/__init__.py"]
-test-command = "uv run pytest --no-cov -p no:hypothesispytest src/rtp/contract_test.py src/rtp/hash_test.py src/rtp/migrate_test.py src/rtp/gates"
+excluded-modules = ["src/rtp/**/*_test.py"]
+test-command = "uv run pytest --no-cov -x -p no:hypothesispytest src/rtp/contract_test.py src/rtp/hash_test.py src/rtp/migrate_test.py src/rtp/gates"
 
 [cosmic-ray.distributor]
 name = "local"

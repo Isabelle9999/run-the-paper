@@ -15,6 +15,8 @@ import os
 import platform
 import re
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tarfile
@@ -28,6 +30,7 @@ from pathlib import Path
 from typing import IO, cast
 
 from rtp import cli, contract
+from rtp.gates import store
 
 ROOT = Path(__file__).resolve().parents[2]
 LEAN = ROOT / "lean"
@@ -336,6 +339,7 @@ def workflows() -> bool:
     if exe is None or shellcheck is None or run([str(exe), f"-shellcheck={shellcheck}"])[0] != 0:
         return False
     if not os.environ.get("GH_TOKEN"):
+        os.environ.pop("GH_TOKEN", None)  # zizmor refuses an empty one
         print("zizmor: offline audits only; GH_TOKEN enables the online ones")
         return run(["uv", "run", "zizmor", "--offline", ".github"])[0] == 0
     return run(["uv", "run", "zizmor", ".github"])[0] == 0
@@ -554,7 +558,7 @@ def export_current() -> bool:
     folders = {p for p in art.rglob("*") if p.is_dir()}
     try:
         code = cli.export([])
-    except (OSError, ValueError, TypeError) as x:
+    except (OSError, ValueError, TypeError, KeyError) as x:
         print(f"export: rtp export did not run\n{x}")
         code = 1
     finally:
@@ -582,10 +586,56 @@ def export_current() -> bool:
     bad += [
         f"{p.relative_to(ROOT).as_posix()}: no spec exports it"
         for p in sorted(before.keys() - written)
+        if not (
+            p.parent.name == store.STORE
+            and p.parent.parent.parent == art
+            and p.name.startswith("gate.")
+        )  # a run's report
     ]
     for line in bad:
         print(line)
     return not bad
+
+
+def gates_current() -> bool:
+    """Every gate on every committed artifact, and each store holds the report of that run.
+
+    The run writes into the stores; what it changed is put back, so the gate leaves the tree as it
+    was and a committed report that is not the one a fresh run writes is a finding of its own.
+    """
+    art = ROOT / "artifacts"
+    reports = f"*/{store.STORE}/gate.*.json"
+    before = {p: p.read_bytes() for p in art.glob(reports)}
+    folders = {p for p in art.rglob("*") if p.is_dir()}
+    try:
+        code = cli.gate([])
+    except (OSError, ValueError, TypeError, KeyError) as x:
+        print(f"gates: rtp gate did not run\n{x}")
+        code = 1
+    finally:
+        after = {p: p.read_bytes() for p in art.glob(reports)}
+        for p in after.keys() - before.keys():
+            p.unlink()
+        for p in sorted({p for p in art.rglob("*") if p.is_dir()} - folders, reverse=True):
+            p.rmdir()
+        for p, data in before.items():
+            p.write_bytes(data)
+    bad = [
+        f"{p.relative_to(ROOT).as_posix()}: not committed"
+        for p in sorted(after.keys() - before.keys())
+    ]
+    bad += [
+        f"{p.relative_to(ROOT).as_posix()}: no run of the gates writes it"
+        for p in sorted(before.keys() - after.keys())
+    ]
+    bad += [
+        f"{p.relative_to(ROOT).as_posix()}: differs from a fresh run"
+        for p in sorted(before.keys() & after.keys())
+        if before[p] != after[p]
+    ]
+    for line in bad:
+        print(line)
+    return code == 0 and not bad
 
 
 NANODA = (  # a second kernel and its exporter, at pinned commits, fetched once into .tools
@@ -708,27 +758,123 @@ def nanoda() -> bool:
 
 
 MUTATION_SURVIVAL_LIMIT = "20"  # percent; a score of 80 or more
+MUTATION_SHARDS = 4  # one ci check each, so each finishes inside the job limit
+WORKERS = 4  # parallel clones per run; a public ci runner has four cores
+PORT = 9876  # first worker port
 
 
-def mutation() -> bool:
+def shards(counts: dict[str, int], n: int) -> list[list[str]]:
+    groups: list[list[str]] = [[] for _ in range(n)]
+    load = [0] * n
+    for module, count in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
+        i = load.index(min(load))  # largest first, into the lightest group
+        groups[i].append(module)
+        load[i] += count
+    return groups
+
+
+def toml(config: dict[str, object], prefix: str = "") -> str:
+    plain = [f"{k} = {json.dumps(v)}" for k, v in config.items() if not isinstance(v, dict)]
+    head = [f"[{prefix}]"] if prefix else []
+    tables = [
+        toml(cast("dict[str, object]", v), f"{prefix}.{k}" if prefix else k)
+        for k, v in config.items()
+        if isinstance(v, dict)
+    ]
+    return "\n".join(head + plain) + "\n" + "".join("\n" + s for s in tables)
+
+
+def dump(db: Path) -> list[list[dict[str, object]]]:
+    out = subprocess.run(  # not printed: one line per mutant
+        ["uv", "run", "cosmic-ray", "dump", db.name],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return [json.loads(line) for line in out.splitlines()]
+
+
+def serve(config: Path) -> subprocess.Popen[bytes] | None:
+    def up(port: int) -> bool:
+        with contextlib.suppress(OSError), socket.create_connection(("localhost", port), 1):
+            return True
+        return False
+
+    if any(up(PORT + i) for i in range(WORKERS)):
+        print(f"a port from {PORT} is in use: a worker of another run would answer")
+        return None
+    workers = subprocess.Popen(
+        ["uv", "run", "cr-http-workers", str(config), "."],
+        cwd=ROOT,
+        start_new_session=True,  # its workers stop with it
+    )
+    deadline = time.monotonic() + 300
+    while not all(up(PORT + i) for i in range(WORKERS)):
+        if workers.poll() is not None or time.monotonic() > deadline:
+            stop(workers)
+            print("mutation workers did not start")
+            return None
+        time.sleep(1)
+    return workers
+
+
+def stop(workers: subprocess.Popen[bytes]) -> None:
+    if sys.platform == "win32":  # mutation runs on linux; windows has no process groups
+        workers.terminate()
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(workers.pid, signal.SIGTERM)
+    workers.wait()
+
+
+def mutation(shard: int = 0) -> bool:
+    if run(["git", "status", "--porcelain"])[1].strip():
+        print("mutation tests committed code (each worker is a clone): commit or stash first")
+        return False
+    base = tomllib.loads((ROOT / "cosmic-ray.toml").read_text(encoding="utf-8"))
+    cfg = cast("dict[str, object]", base["cosmic-ray"])
     db = ROOT / ".cosmic-ray.sqlite"
-    db.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        config = Path(tmp) / "cosmic-ray.toml"
+        init = ["uv", "run", "cosmic-ray", "init", str(config), db.name]
+        if shard:
+            config.write_text(toml(base), encoding="utf-8")
+            db.unlink(missing_ok=True)
+            if run(init)[0] != 0:
+                return False
+            counts: dict[str, int] = {}
+            for item, _ in dump(db):
+                module = cast("list[dict[str, str]]", item["mutations"])[0]["module_path"]
+                counts[module] = counts.get(module, 0) + 1
+            cfg["module-path"] = shards(counts, MUTATION_SHARDS)[shard - 1]
+        urls = [f"http://localhost:{PORT + i}" for i in range(WORKERS)]
+        cfg["distributor"] = {"name": "http", "http": {"worker-urls": urls}}
+        config.write_text(toml(base), encoding="utf-8")
+        print(f"mutating {cfg['module-path']} with {WORKERS} workers")
+        db.unlink(missing_ok=True)
+        if run(init)[0] != 0 or (workers := serve(config)) is None:
+            return False
+        try:  # the baseline runs on a worker too
+            ok = all(
+                run(["uv", "run", "cosmic-ray", *step])[0] == 0
+                for step in (["baseline", str(config)], ["exec", str(config), db.name])
+            )
+        finally:
+            stop(workers)
     steps = [
-        ["uv", "run", "cosmic-ray", "init", "cosmic-ray.toml", db.name],
-        ["uv", "run", "cosmic-ray", "baseline", "cosmic-ray.toml"],
-        ["uv", "run", "cosmic-ray", "exec", "cosmic-ray.toml", db.name],
         ["uv", "run", "cr-report", "--surviving-only", db.name],
         ["uv", "run", "cr-rate", "--fail-over", MUTATION_SURVIVAL_LIMIT, db.name],
     ]
-    sources = {p: p.read_bytes() for p in (ROOT / "src" / "rtp").rglob("*.py")}  # mutated in place
-    try:
-        ok = all(run(step)[0] == 0 for step in steps)
-    finally:
-        left = [p for p, data in sources.items() if p.read_bytes() != data]
-        for p in left:
-            p.write_bytes(sources[p])
-            print(f"restored {p.name}: a mutant was left in place")
-    return ok and not left
+    if not (ok and all(run(step)[0] == 0 for step in steps)):
+        return False
+    bad = [
+        r for _, r in dump(db) if not r or r["worker_outcome"] != "normal"
+    ]  # cr-rate counts them killed
+    for r in bad[:5]:
+        print(f"not tested: {str(r)[-300:]}")
+    print(f"{len(bad)} mutant(s) not tested")
+    return not bad
 
 
 GATES: list[tuple[str, Callable[[], bool]]] = [
@@ -750,11 +896,16 @@ GATES: list[tuple[str, Callable[[], bool]]] = [
     ("lean-usage", lean_usage),
     ("lean-lint", lean_lint),
     ("export", export_current),
+    ("gates", gates_current),
     ("nanoda", nanoda),
     ("mutation", mutation),
+    *[(f"mutation-{k}", lambda k=k: mutation(k)) for k in range(1, MUTATION_SHARDS + 1)],
 ]
 
-OPT_IN = {"nanoda"}  # run only when named
+OPT_IN = {
+    "nanoda",
+    *(f"mutation-{k}" for k in range(1, MUTATION_SHARDS + 1)),
+}  # run only when named
 
 
 def main(argv: list[str] | None = None) -> int:

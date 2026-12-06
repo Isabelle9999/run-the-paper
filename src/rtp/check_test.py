@@ -7,17 +7,21 @@ import os
 import platform
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
+import time
 import tomllib
 import urllib.request
 import zipfile
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
 from rtp import check, cli
+from rtp.gates import provenance, store
 
 
 def test_run_returns_code_and_output() -> None:
@@ -123,6 +127,9 @@ def test_the_ci_matrix_runs_every_gate_that_is_not_opt_in() -> None:
         got = want - set(names[1:]) if names[:1] == ["--skip"] else set(names)
         ran.setdefault(row["os"], set()).update(got)
     linux, windows = ran.get("ubuntu-latest", set()), ran.get("windows-latest", set())
+    shards = {f"mutation-{k}" for k in range(1, check.MUTATION_SHARDS + 1)}
+    if shards <= linux:  # every shard together is the mutation gate
+        linux = linux - shards | {"mutation"}
     assert linux == want, f"linux: missing {sorted(want - linux)}, extra {sorted(linux - want)}"
     assert windows == want - LEAN_GATES - {"mutation"}, f"windows runs {sorted(windows)}"
 
@@ -277,6 +284,11 @@ def test_audit_and_workflows_run_their_tools(
         ["uv", "run", "zizmor", "--offline", ".github"],
     ]
     assert "offline audits only" in capsys.readouterr().out
+    commands.clear()
+    monkeypatch.setenv("GH_TOKEN", "")  # as ci sets it without the token
+    assert check.workflows() is True
+    assert commands[-1] == ["uv", "run", "zizmor", "--offline", ".github"]
+    assert "GH_TOKEN" not in os.environ
     commands.clear()
     monkeypatch.setenv("GH_TOKEN", "t")
     assert check.workflows() is True
@@ -889,57 +901,155 @@ def test_lean_usage_needs_exit_two(monkeypatch: pytest.MonkeyPatch) -> None:
     assert check.lean_usage() is True
 
 
-def test_mutation_runs_every_step_and_stops_at_a_failure(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_shards_split_modules_once_each_and_evenly() -> None:
+    counts = {"a": 705, "b": 635, "c": 224, "d": 195, "e": 172, "f": 152, "g": 31}
+    groups = check.shards(counts, 4)
+    assert sorted(m for g in groups for m in g) == sorted(counts)
+    loads = [sum(counts[m] for m in g) for g in groups]
+    assert max(loads) == 705  # no group above the largest module
+    assert groups == check.shards(dict(reversed(counts.items())), 4)  # input order does not matter
+
+
+def test_toml_writes_what_tomllib_reads() -> None:
+    config: dict[str, object] = {
+        "cosmic-ray": {"module-path": ["a.py"], "timeout": 60.0, "distributor": {"name": "http"}}
+    }
+    assert tomllib.loads(check.toml(config)) == config
+
+
+class Workers:
+    def __init__(self, dead: bool = False) -> None:
+        self.pid, self.dead, self.waited = 7, dead, False
+
+    def poll(self) -> int | None:
+        return 1 if self.dead else None
+
+    def wait(self) -> int:
+        self.waited = True
+        return 0
+
+    def terminate(self) -> None:
+        self.dead = True
+
+
+def test_serve_refuses_a_busy_port_and_waits_for_every_worker(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    listening: set[int] = {check.PORT + 1}
+    started: list[Workers] = []
+    killed: list[int] = []
+
+    def connect(address: tuple[str, int], _timeout: float) -> io.StringIO:
+        if address[1] not in listening:
+            raise ConnectionRefusedError
+        return io.StringIO()
+
+    def popen(dead: bool) -> object:
+        def start(*_args: object, **_kwargs: object) -> Workers:
+            started.append(Workers(dead))
+            return started[-1]
+
+        return start
+
+    def sleep(_s: float) -> None:
+        listening.update(check.PORT + i for i in range(check.WORKERS))  # the workers come up
+
+    def killpg(pid: int, _sig: int) -> None:
+        killed.append(pid)
+        raise ProcessLookupError
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(socket, "create_connection", connect)
+    monkeypatch.setattr(time, "sleep", sleep)
+    monkeypatch.setattr(os, "killpg", killpg, raising=False)  # windows has none
+    monkeypatch.setattr(subprocess, "Popen", popen(False))
+    assert check.serve(Path("c.toml")) is None
+    assert started == []
+    assert "is in use" in capsys.readouterr().out
+    listening.clear()
+    assert check.serve(Path("c.toml")) is not None
+    assert len(started) == 1
+    monkeypatch.setattr(subprocess, "Popen", popen(True))
+    listening.clear()
+    assert check.serve(Path("c.toml")) is None
+    assert started[1].waited
+    assert killed == [7]
+    assert "did not start" in capsys.readouterr().out
+    monkeypatch.setattr(sys, "platform", "win32")
+    check.stop(cast("subprocess.Popen[bytes]", started[0]))
+    assert started[0].dead
+    assert started[0].waited
+    assert killed == [7]  # no process group on windows
+
+
+def test_dump_reads_one_json_line_per_mutant(monkeypatch: pytest.MonkeyPatch) -> None:
+    line = [{"mutations": [{"module_path": "a.py"}]}, None]
+
+    def fake(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert cmd[-2:] == ["dump", "s.sqlite"]
+        return subprocess.CompletedProcess(
+            cmd, 0, json.dumps(line) + "\n" + json.dumps(line) + "\n", ""
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake)
+    assert check.dump(Path("s.sqlite")) == [line, line]
+
+
+def test_mutation_refuses_uncommitted_code_and_untested_mutants(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(check, "ROOT", tmp_path)
-    (tmp_path / "src" / "rtp").mkdir(parents=True)
-    seen: list[str] = []
+    (tmp_path / "cosmic-ray.toml").write_text(
+        '[cosmic-ray]\nmodule-path = ["a.py", "b.py"]\n[cosmic-ray.distributor]\nname = "local"\n'
+    )
+    seen: list[list[str]] = []
+    configs: list[dict[str, Any]] = []
+    state = {"dirty": "", "fail": "", "outcome": "normal"}
 
-    def fake(fail: str) -> object:
-        def run(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
-            step = cmd[3] if cmd[2] == "cosmic-ray" else cmd[2]
-            seen.append(step)
-            return (1 if step == fail else 0), ""
+    def run(cmd: list[str], _cwd: Path = tmp_path) -> tuple[int, str]:
+        seen.append(cmd)
+        if cmd[:2] == ["git", "status"]:
+            return 0, state["dirty"]
+        if cmd[3:4] == ["init"]:
+            configs.append(tomllib.loads(Path(cmd[4]).read_text()))
+        return (1 if state["fail"] in cmd else 0), ""
 
-        return run
+    def dump(_db: Path) -> list[list[dict[str, object]]]:
+        mutants = [("a.py", "normal"), ("b.py", state["outcome"]), ("b.py", "normal")]
+        return [[{"mutations": [{"module_path": m}]}, {"worker_outcome": o}] for m, o in mutants]
 
-    monkeypatch.setattr(check, "run", fake("baseline"))
+    stopped: list[object] = []
+    monkeypatch.setattr(check, "run", run)
+    monkeypatch.setattr(check, "dump", dump)
+    monkeypatch.setattr(check, "serve", lambda _c: "workers")
+    monkeypatch.setattr(check, "stop", stopped.append)
+    monkeypatch.setattr(check, "MUTATION_SHARDS", 2)
+    state["dirty"] = " M src/rtp/hash.py"
     assert check.mutation() is False
-    assert seen == ["init", "baseline"]
+    assert "commit or stash" in capsys.readouterr().out
+    state["dirty"] = ""
+    assert check.mutation(2) is True
+    assert [c["cosmic-ray"]["module-path"] for c in configs] == [["a.py", "b.py"], ["a.py"]]
+    assert configs[1]["cosmic-ray"]["distributor"]["name"] == "http"
+    assert [c[3] for c in seen if c[2] == "cosmic-ray"] == ["init", "init", "baseline", "exec"]
+    assert stopped == ["workers"]
     seen.clear()
-    monkeypatch.setattr(check, "run", fake("none"))
+    configs.clear()
     assert check.mutation() is True
-    assert seen == ["init", "baseline", "exec", "cr-report", "cr-rate"]
-
-
-def test_mutation_restores_a_mutant_left_in_place(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setattr(check, "ROOT", tmp_path)
-    module = tmp_path / "src" / "rtp" / "gates" / "schema.py"
-    module.parent.mkdir(parents=True)
-    module.write_bytes(b"x = 1\n")
-
-    def mutant_left(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
-        if cmd[3:4] == ["exec"]:
-            module.write_bytes(b"x = 2\n")
-        return 0, ""
-
-    monkeypatch.setattr(check, "run", mutant_left)
+    assert [c["cosmic-ray"]["module-path"] for c in configs] == [["a.py", "b.py"]]
+    state["outcome"] = "abnormal"
+    assert check.mutation(1) is False
+    assert "1 mutant(s) not tested" in capsys.readouterr().out
+    state["outcome"] = "normal"
+    for step in ("baseline", "cr-rate"):
+        state["fail"] = step
+        assert check.mutation() is False
+    state["fail"] = "init"
+    assert check.mutation(1) is False
     assert check.mutation() is False
-    assert module.read_bytes() == b"x = 1\n"
-
-    def interrupted(cmd: list[str], _cwd: Path | None = None) -> tuple[int, str]:
-        if cmd[3:4] == ["exec"]:
-            module.write_bytes(b"x = 3\n")
-            raise KeyboardInterrupt
-        return 0, ""
-
-    monkeypatch.setattr(check, "run", interrupted)
-    with pytest.raises(KeyboardInterrupt):
-        check.mutation()
-    assert module.read_bytes() == b"x = 1\n"
+    state["fail"] = ""
+    monkeypatch.setattr(check, "serve", lambda _c: None)
+    assert check.mutation() is False
 
 
 def test_main_runs_an_opt_in_gate_only_when_named(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1011,6 +1121,134 @@ def test_export_current_refuses_what_a_fresh_export_would_not_write(
         monkeypatch.setattr(cli, "export", fails)
         assert check.export_current() is False
         assert f"export: rtp export did not run\n{x}" in capsys.readouterr().out
+
+    (art / "verdicts").mkdir()
+    (art / "verdicts" / "gate.h.json").write_text("a run\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "export", fresh)
+    assert check.export_current() is True  # a run's report under verdicts/ no export writes
+
+
+def test_export_current_refuses_a_stray_file_under_the_store(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Only the gate's own reports are exempt: a verdict or a note under verdicts/ is judged."""
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    (tmp_path / "specs.json").write_text(json.dumps([SPEC_ENTRY]), encoding="utf-8")
+    art = tmp_path / "artifacts" / "a"
+
+    def fresh(_ids: list[str]) -> int:
+        art.mkdir(parents=True, exist_ok=True)
+        (art / "spec.h.json").write_text("spec\n", encoding="utf-8")
+        (art / "latest.json").write_text('{"spec":"spec.h.json"}\n', encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(cli, "export", fresh)
+    fresh([])
+    (art / store.STORE).mkdir()
+    (art / store.STORE / "gate.h.json").write_text("a run\n", encoding="utf-8")
+    assert check.export_current() is True
+    for stray in ("notes.json", f"verdict.{'d' * 64}.json"):
+        (art / store.STORE / stray).write_text("{}\n", encoding="utf-8")
+        assert check.export_current() is False
+        out = capsys.readouterr().out
+        assert f"artifacts/a/{store.STORE}/{stray}: no spec exports it" in out
+        assert "gate.h.json" not in out
+        (art / store.STORE / stray).unlink()
+
+
+def manifest_without_floatlib(root: Path) -> None:
+    """A lean/ whose lake-manifest.json locks every pinned package but floatlib."""
+    (root / "lean").mkdir()
+    (root / "lean" / "lean-toolchain").write_text("leanprover/lean4:v9.9.9\n", encoding="utf-8")
+    packages = [{"name": "TorchLean", "rev": "t"}]
+    (root / "lean" / "lake-manifest.json").write_text(
+        json.dumps({"packages": packages}), encoding="utf-8"
+    )
+    (root / "pyproject.toml").write_text('[project]\nversion = "9.0.1"\n', encoding="utf-8")
+
+
+def test_a_missing_lean_pin_fails_the_gates_gate_without_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The provenance gate reads the pins; a package the manifest lacks fails the run, named."""
+    shutil.copytree(check.ROOT / "artifacts", tmp_path / "artifacts")
+    shutil.copy(check.ROOT / "specs.json", tmp_path / "specs.json")
+    manifest_without_floatlib(tmp_path)
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    monkeypatch.setattr(cli, "ROOT", tmp_path)
+    monkeypatch.setattr(provenance, "ROOT", tmp_path)
+    before = {p: p.read_bytes() for p in (tmp_path / "artifacts").rglob("*") if p.is_file()}
+    assert check.gates_current() is False
+    assert "gates: rtp gate did not run\n'floatlib'" in capsys.readouterr().out
+    after = {p: p.read_bytes() for p in (tmp_path / "artifacts").rglob("*") if p.is_file()}
+    assert after == before  # the stores are put back
+
+
+def test_a_missing_lean_pin_fails_the_export_gate_without_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest_without_floatlib(tmp_path)
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    (tmp_path / "artifacts").mkdir()
+
+    def reads_the_pins(_ids: list[str]) -> int:
+        provenance.pins(tmp_path)
+        return 0
+
+    monkeypatch.setattr(cli, "export", reads_the_pins)
+    assert check.export_current() is False
+    assert "export: rtp export did not run\n'floatlib'" in capsys.readouterr().out
+
+
+def test_the_gates_gate_runs_rtp_gate_on_every_spec_and_judges_the_committed_report(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    art = tmp_path / "artifacts" / "a"
+    report = art / store.STORE / "gate.h.json"
+    calls: list[list[str]] = []
+
+    def gate(ids: list[str]) -> int:
+        calls.append(ids)
+        report.parent.mkdir(parents=True, exist_ok=True)
+        for old in report.parent.glob("gate.*.json"):
+            old.unlink()  # the store replaces the spec's earlier report
+        report.write_text("a run\n", encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(cli, "gate", gate)
+    assert check.gates_current() is False
+    assert "artifacts/a/verdicts/gate.h.json: not committed" in capsys.readouterr().out
+    assert not art.exists()  # what the run wrote is removed again, its folders too
+    report.parent.mkdir(parents=True)
+    report.write_text("a run\n", encoding="utf-8")
+    assert check.gates_current() is True
+    report.write_text("tampered\n", encoding="utf-8")
+    assert check.gates_current() is False
+    assert "artifacts/a/verdicts/gate.h.json: differs from a fresh run" in capsys.readouterr().out
+    assert report.read_text(encoding="utf-8") == "tampered\n"  # left as it was
+    stale = report.with_name("gate.old.json")
+    stale.write_text("a run\n", encoding="utf-8")
+    report.write_text("a run\n", encoding="utf-8")
+    assert check.gates_current() is False
+    out = capsys.readouterr().out
+    assert "artifacts/a/verdicts/gate.old.json: no run of the gates writes it" in out
+    stale.unlink()
+    assert calls == [[]] * 4  # every spec of specs.json, never a subset
+
+    def found(_ids: list[str]) -> int:
+        return 1  # a finding of a gate, with the committed report the one it writes
+
+    monkeypatch.setattr(cli, "gate", found)
+    assert check.gates_current() is False
+
+    def unreadable(_ids: list[str]) -> int:
+        raise ValueError("specs.json is not JSON")
+
+    monkeypatch.setattr(cli, "gate", unreadable)
+    assert check.gates_current() is False
+    assert "gates: rtp gate did not run\nspecs.json is not JSON" in capsys.readouterr().out
+    assert report.read_text(encoding="utf-8") == "a run\n"
 
 
 def test_fetched_keeps_a_tree_at_its_pin_and_refetches_any_other(

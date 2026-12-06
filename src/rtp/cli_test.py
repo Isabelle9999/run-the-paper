@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 import tomllib
 from pathlib import Path
@@ -7,6 +8,9 @@ import pytest
 
 from rtp import cli, contract, hash
 from rtp.contract_test import spec
+from rtp.gates import store
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_no_args_prints_usage(capsys: pytest.CaptureFixture[str]) -> None:
@@ -138,6 +142,116 @@ def test_export_writes_nothing_when_a_step_fails(
     monkeypatch.setattr(cli, "lake", lake([], build, exe))
     assert cli.main(["export"]) == 1
     assert why in capsys.readouterr().out
+    assert not out.exists()
+
+
+def listed() -> list[dict[str, object]]:
+    """The entries of the committed specs.json, as the gate command reads them."""
+    entries: list[dict[str, object]] = json.loads((ROOT / "specs.json").read_text(encoding="utf-8"))
+    return entries
+
+
+def copied(tmp_path: Path) -> Path:
+    """The committed artifacts of the first spec, in a tree of their own: a bundle that gates."""
+    name = str(listed()[0]["id"]).removeprefix("rtp:")
+    folder = tmp_path / "artifacts" / name
+    shutil.copytree(ROOT / "artifacts" / name, folder)
+    return folder
+
+
+def report(folder: Path) -> store.Report:
+    p = next((folder / store.STORE).glob("gate.*.json"))
+    return store.Report.model_validate_json(p.read_text(encoding="utf-8"))
+
+
+def tamper(folder: Path) -> None:
+    """One character of the committed spec document: the file no longer names its content."""
+    p = next(folder.glob("spec.*.json"))
+    p.write_text(p.read_text(encoding="utf-8").replace("Group", "group", 1), encoding="utf-8")
+
+
+def test_gate_writes_a_report_whose_spec_hash_is_the_spec_s_content_hash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project(tmp_path, monkeypatch, *listed())
+    folder = copied(tmp_path)
+    assert cli.gate([]) == 0
+    named = json.loads((folder / "latest.json").read_text(encoding="utf-8"))["spec"]
+    r = report(folder)
+    assert r.specHash == named.split(".")[1]
+    assert set(r.judged) == {"latest.json", named}
+    assert r.findings == []
+
+
+def test_gate_prints_a_repair_hint_for_every_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project(tmp_path, monkeypatch, *listed())
+    tamper(copied(tmp_path))
+    assert cli.gate([]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    heads = [i for i, line in enumerate(lines) if not line.startswith(("  hint: ", "wrote "))]
+    for i in heads:
+        code = lines[i].removeprefix("report ").split(" ")[0]
+        assert lines[i + 1] == f"  hint: {store.hint(code)}"
+    assert len(heads) * 2 + 1 == len(lines)  # every finding its hint, and the one report written
+
+
+def test_gate_fails_on_a_tampered_spec_artifact_with_binding_findings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project(tmp_path, monkeypatch, *listed())
+    folder = copied(tmp_path)
+    assert cli.main(["gate"]) == 0
+    before = report(folder)
+    capsys.readouterr()
+    tamper(folder)
+    assert cli.main(["gate"]) == 1
+    assert "binding/content" in capsys.readouterr().out
+    r = report(folder)
+    assert {f.code for f in r.findings} == {"binding/content"}
+    assert r.inputsHash != before.inputsHash  # the run is bound to what it judged
+    assert all(f.path.startswith("artifacts/") and f.hint for f in r.findings)
+
+
+def test_gate_fails_on_a_latest_document_with_no_canonical_form(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project(tmp_path, monkeypatch, *listed())
+    folder = copied(tmp_path)
+    named = json.loads((folder / "latest.json").read_text(encoding="utf-8"))["spec"]
+    for text in ('{"spec":1.5}', f'{{"card":0.5,"spec":"{named}"}}', '{"spec":"\\ud800"}'):
+        (folder / "latest.json").write_text(text + "\n", encoding="utf-8", newline="\n")
+        assert cli.main(["gate"]) == 1
+        assert f"schema/invalid artifacts/{folder.name}/latest.json" in capsys.readouterr().out
+        assert {f.code for f in report(folder).findings} >= {"schema/invalid"}
+
+
+def test_gate_judges_only_the_named_specs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    out = project(tmp_path, monkeypatch, *listed(), entry("rtp:a", "RunThePaper.Spec.A"))
+    folder = copied(tmp_path)
+    assert cli.gate([str(listed()[0]["id"])]) == 0
+    assert sorted(p.name for p in out.iterdir()) == [folder.name]  # rtp:a was not judged
+    assert cli.gate([]) == 1  # rtp:a has no artifacts folder
+    assert {f.code for f in report(out / "a").findings} == {"schema/missing"}
+
+
+def test_gate_reports_the_corpus_without_failing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project(tmp_path, monkeypatch, *listed())
+    copied(tmp_path)
+    assert cli.gate([]) == 0
+    out = capsys.readouterr().out
+    assert "report corpus/missing specs.json: no spec covers" in out
+
+
+def test_gate_refuses_an_unknown_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = project(tmp_path, monkeypatch, *listed())
+    assert cli.main(["gate", "rtp:nope"]) == 2
+    assert "specs.json lists no spec rtp:nope" in capsys.readouterr().out
     assert not out.exists()
 
 

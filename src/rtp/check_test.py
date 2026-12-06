@@ -15,13 +15,17 @@ import time
 import tomllib
 import urllib.request
 import zipfile
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
-from rtp import check, cli
+from rtp import check, cli, hash
+from rtp.capture import graph
+from rtp.contract import Vectors, Verdict
 from rtp.gates import provenance, store
+from rtp.run import record
 
 
 def test_run_returns_code_and_output() -> None:
@@ -1225,6 +1229,406 @@ def test_export_current_refuses_a_stray_file_under_the_store(
         assert f"artifacts/a/{store.STORE}/{stray}: no spec exports it" in out
         assert "gate.h.json" not in out
         (art / store.STORE / stray).unlink()
+
+
+def test_export_current_does_not_count_a_capture_as_an_export(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A capture or a run record under captures/ is a conformance run's, as a report the gate's."""
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    art = tmp_path / "artifacts" / "a"
+    producers(monkeypatch, art)
+    committed()
+    (art / "captures").mkdir()
+    names = [f"capture.{'c' * 64}.json", f"run.{'d' * 64}.json"]
+    for name in names:
+        (art / "captures" / name).write_text("{}\n", encoding="utf-8")
+    assert check.export_current() is True
+    assert sorted(p.name for p in (art / "captures").iterdir()) == names  # put back
+    for stray in ("captures.json", "nested/captures/capture.json"):  # only a spec's own folder
+        (art / stray).parent.mkdir(parents=True, exist_ok=True)
+        (art / stray).write_text("{}\n", encoding="utf-8")
+        assert check.export_current() is False
+        assert f"artifacts/a/{stray}: no spec exports it" in capsys.readouterr().out
+        (art / stray).unlink()
+
+
+FIXTURES = check.ROOT / "schema" / "fixtures" / "verdicts"
+
+
+def fixtures(h: str) -> list[Path]:
+    """the fixture verdicts whose inputs hash is `h`"""
+    return [
+        p
+        for p in sorted(FIXTURES.glob("verdict.*.json"))
+        if json.loads(p.read_text(encoding="utf-8"))["inputsHash"] == h
+    ]
+
+
+def kind(doc: graph.Capture | record.Run) -> str:
+    return "run" if isinstance(doc, record.Run) else "capture"
+
+
+def records(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, list[Path]]:
+    """A committed export with the fixtures' judged capture and run record under `captures/`, a
+    stub of `rtp_conform` that prints the first fixture verdict of each, its path put back, and
+    one of `rtp_vectors` that writes the fixture suite a variant names."""
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    (tmp_path / "specs.json").write_text(json.dumps([SPEC_ENTRY]), encoding="utf-8")
+    art = tmp_path / "artifacts" / "a"
+    producers(monkeypatch, art)
+    committed()
+    (art / "captures").mkdir()
+    (art / store.STORE).mkdir()
+    held = []
+    for p in FIXTURES.glob("*.json"):
+        if p.name.split(".")[0] in ("capture", "run") and len(fixtures(p.name.split(".")[1])) > 1:
+            shutil.copy(p, art / "captures" / p.name)
+            held.append(art / "captures" / p.name)
+
+    def judged(id: str, module: str, path: Path, run: Path | None = None) -> list[Verdict]:
+        assert (id, module) == ("rtp:a", "RunThePaper.Spec.M")
+        for p in [path] + ([run] if run else []):  # put back to be judged
+            assert p.read_bytes() == (FIXTURES / p.name).read_bytes()
+        first = fixtures(path.name.split(".")[1])[0]
+        v = Verdict.model_validate_json(first.read_text(encoding="utf-8"))
+        assert (run.name if run else None) == (f"run.{v.runHash}.json" if v.runHash else None)
+        return [v]
+
+    def assigned(_i: str, v: Verdict) -> Vectors:
+        named = FIXTURES / f"vectors.{v.tolerance.id if v.tolerance else ''}.json"
+        return Vectors.model_validate_json(named.read_text(encoding="utf-8"))
+
+    monkeypatch.setattr(cli, "judged", judged)
+    monkeypatch.setattr(cli, "assigned", assigned)  # the suite the variant names
+    monkeypatch.setattr(  # a fresh capture or run of a file target writes the committed one
+        check,
+        "recaptured",
+        lambda _i, c: f"wrote artifacts/a/captures/{kind(c)}.{hash.hash_of(c)}.json\n",
+    )
+    return art, sorted(held)
+
+
+def test_export_current_refuses_a_verdict_a_fresh_conform_does_not_print(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    art, held = records(monkeypatch, tmp_path)
+    for p in held:
+        first = fixtures(p.name.split(".")[1])[0]
+        shutil.copy(first, art / store.STORE / first.name)
+        v = Verdict.model_validate_json(first.read_text(encoding="utf-8"))
+        if cli.variant(v) and v.tolerance:  # the suite it was judged by
+            shutil.copy(FIXTURES / f"vectors.{v.tolerance.id}.json", art)
+    assert check.export_current() is True
+    assert all(p.read_bytes() == (FIXTURES / p.name).read_bytes() for p in held)
+    cap = held[0]
+    first, second = fixtures(cap.name.split(".")[1])[:2]
+    of = f"a fresh rtp_conform of artifacts/a/captures/{cap.name}"
+    shutil.copy(second, art / store.STORE / second.name)
+    assert check.export_current() is False
+    out = capsys.readouterr().out
+    assert f"artifacts/a/{store.STORE}/{second.name}: no {of.removeprefix('a ')} prints it" in out
+    assert "no spec exports it" not in out
+    (art / store.STORE / second.name).unlink()
+    (art / store.STORE / first.name).write_text(
+        json.dumps(json.loads(first.read_text(encoding="utf-8")), indent=1), encoding="utf-8"
+    )
+    assert check.export_current() is False
+    assert f"{store.STORE}/{first.name}: differs from what {of} prints" in capsys.readouterr().out
+    (art / store.STORE / first.name).unlink()
+    (art / store.STORE / second.name).write_bytes(second.read_bytes())
+    assert check.export_current() is False
+    out = capsys.readouterr().out
+    assert f"artifacts/a/{store.STORE}/{first.name}: {of} prints it, not committed" in out
+    monkeypatch.setattr(cli, "judged", lambda _i, _m, *_p: "rtp_conform rtp:a failed\nno graph")
+    assert check.export_current() is False
+    said = f"artifacts/a/captures/{cap.name}: rtp_conform did not judge it\nrtp_conform rtp:a"
+    assert said in capsys.readouterr().out
+    (tmp_path / "specs.json").write_text("[", encoding="utf-8")
+    assert check.export_current() is False
+    assert "export: rtp conform did not run\n" in capsys.readouterr().out
+
+
+def test_export_current_captures_a_file_target_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    art, held = records(monkeypatch, tmp_path)
+    for p in held:
+        first = fixtures(p.name.split(".")[1])[0]
+        shutil.copy(first, art / store.STORE / first.name)
+        v = Verdict.model_validate_json(first.read_text(encoding="utf-8"))
+        if cli.variant(v) and v.tolerance:  # the suite it was judged by
+            shutil.copy(FIXTURES / f"vectors.{v.tolerance.id}.json", art)
+    assert check.export_current() is True
+    torchless = "rtp capture: torch is not installed; run uv sync --group capture\n"
+    monkeypatch.setattr(check, "recaptured", lambda _i, _c: torchless)
+    assert check.export_current() is False
+    out = capsys.readouterr().out
+    for p in held:  # a capture and a run record
+        what = p.name.split(".")[0]
+        said = f"artifacts/a/captures/{p.name}: a fresh {what} of its target does not write it\n"
+        assert said + torchless in out
+
+
+def test_export_current_judges_a_fresh_run_whose_digits_differ(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Floating point is not bitwise reproducible across processors: a fresh run whose last digit
+    differs passes when it gives exactly the committed verdicts, and fails when any differs."""
+    art, held = records(monkeypatch, tmp_path)
+    for p in held:
+        first = fixtures(p.name.split(".")[1])[0]
+        shutil.copy(first, art / store.STORE / first.name)
+        v = Verdict.model_validate_json(first.read_text(encoding="utf-8"))
+        if cli.variant(v) and v.tolerance:  # the suite it was judged by
+            shutil.copy(FIXTURES / f"vectors.{v.tolerance.id}.json", art)
+    run = next(p for p in held if p.name.startswith("run."))
+    doc = record.Run.model_validate_json(run.read_text(encoding="utf-8"))
+    outs = list(doc.outputs or [])
+    i, o = next((i, o) for i, o in enumerate(outs) if o.value)
+    assert o.value
+    x = Fraction(o.value.data[0])
+    data = [str(x + Fraction(1, x.denominator)), *o.value.data[1:]]  # one unit in the last place
+    outs[i] = o.model_copy(update={"value": o.value.model_copy(update={"data": data})})
+    fresh = doc.model_copy(update={"outputs": outs})
+    h = hash.hash_of(fresh)
+    path = art / "captures" / f"run.{h}.json"
+    base, made = cli.judged, check.recaptured
+    change: dict[str, object] = {}
+
+    def again(i: str, c: graph.Capture | record.Run) -> str:
+        if not isinstance(c, record.Run) or c != doc:
+            return made(i, c)
+        path.write_text(hash.canonical(fresh.model_dump(mode="json")) + "\n", encoding="utf-8")
+        return f"wrote artifacts/a/captures/{path.name}\n"
+
+    def judged(i: str, m: str, p: Path, q: Path | None = None) -> list[Verdict] | str:
+        out = base(i, m, run if p == path else p, run if q == path else q)
+        if path not in (p, q) or isinstance(out, str):
+            return out
+        ran = {"inputsHash": h} if p == path else {"runHash": h}
+        return [v.model_copy(update={**ran, **change}) for v in out]
+
+    monkeypatch.setattr(check, "recaptured", again)
+    monkeypatch.setattr(cli, "judged", judged)
+    assert check.export_current() is True
+    out = capsys.readouterr().out
+    assert f"artifacts/a/captures/{run.name}: case {i} committed" in out
+    assert (
+        f"artifacts/a/captures/{run.name}: a fresh run differs in its digits, not its verdict"
+        in out
+    )
+    t = Verdict.model_validate_json(fixtures(run.name.split(".")[1])[0].read_text()).target
+    change["target"] = t.model_copy(update={"version": "2.15.0"})  # any part of a verdict
+    assert check.export_current() is False
+    out = capsys.readouterr().out
+    said = f"artifacts/a/captures/{run.name}: a fresh run of its target does not write it\n"
+    assert said + f"wrote artifacts/a/captures/{path.name}\nits verdicts differ" in out
+    assert not path.exists()  # the gate leaves the tree as it was
+    monkeypatch.setattr(cli, "judged", lambda _i, _m, *_p: "rtp_conform rtp:a failed\nno run")
+    assert check.export_current() is False
+    assert said + f"wrote artifacts/a/captures/{path.name}\nrtp_conform rtp:a failed" in (
+        capsys.readouterr().out
+    )
+
+
+def test_export_current_makes_no_record_of_a_repository_target_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    art, held = records(monkeypatch, tmp_path)
+    made: list[object] = []
+
+    def again(_i: str, c: object) -> str:
+        made.append(c)
+        return ""
+
+    monkeypatch.setattr(check, "recaptured", again)
+    monkeypatch.setattr(cli, "judged", lambda _i, _m, *_p: [])
+    models: list[type[graph.Capture | record.Run]] = [graph.Capture, record.Run]
+    for h, model in zip(held, models, strict=True):  # a capture, a run
+        doc = model.model_validate_json(h.read_text(encoding="utf-8"))
+        t = doc.target.model_copy(update={"commit": "0" * 40})
+        doc = doc.model_copy(update={"target": t})
+        p = art / "captures" / f"{kind(doc)}.{hash.hash_of(doc)}.json"
+        p.write_text(hash.canonical(doc.model_dump(mode="json")) + "\n", encoding="utf-8")
+        bad, _ = check.conformed(tmp_path / "artifacts", {p: p.read_bytes()})
+        assert made == []  # not made again
+        assert bad == [f"artifacts/a/captures/{p.name}: no committed verdict names it"]
+
+
+def test_a_committed_capture_of_a_repository_target_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A graph and a run record no code here makes again, each with its verdict, fail."""
+    art, held = records(monkeypatch, tmp_path)
+    printed: dict[str, Verdict] = {}
+    moved: dict[str, str] = {}  # each record's hash, before and after
+    for p in held:  # a capture and a run record
+        model = record.Run if p.name.startswith("run.") else graph.Capture
+        doc = model.model_validate_json(p.read_text(encoding="utf-8"))
+        t = doc.target.model_copy(update={"repository": "https://example.invalid/grpo.git"})
+        doc = doc.model_copy(update={"target": t.model_copy(update={"commit": "a" * 40})})
+        p.unlink()
+        h = moved[p.name.split(".")[1]] = hash.hash_of(doc)
+        (art / "captures" / f"{kind(doc)}.{h}.json").write_text(
+            hash.canonical(doc.model_dump(mode="json")) + "\n", encoding="utf-8"
+        )
+    for was, h in moved.items():
+        v = Verdict.model_validate_json(fixtures(was)[0].read_text(encoding="utf-8"))
+        if cli.variant(v) and v.tolerance:  # the suite it was judged by
+            shutil.copy(FIXTURES / f"vectors.{v.tolerance.id}.json", art)
+        v = v.model_copy(update={"inputsHash": h, "runHash": v.runHash and moved[v.runHash]})
+        (art / store.STORE / f"verdict.{hash.hash_of(v)}.json").write_text(
+            hash.canonical(v.model_dump(mode="json")) + "\n", encoding="utf-8"
+        )
+        printed[h] = v
+    made: list[object] = []
+
+    def again(_i: str, c: object) -> str:
+        made.append(c)
+        return ""
+
+    monkeypatch.setattr(check, "recaptured", again)
+    monkeypatch.setattr(cli, "judged", lambda _i, _m, p, *_r: [printed[p.name.split(".")[1]]])
+    assert check.export_current() is False
+    out = capsys.readouterr().out
+    assert made == []  # not made again
+    for h, v in printed.items():
+        what = "run" if v.mode == "black" else "capture"
+        said = f"artifacts/a/captures/{what}.{h}.json: a {what} of a repository target"
+        assert f"{said} is not made again here, so it cannot be committed\n" in out
+    assert out.count("artifacts/a/") == 2  # nothing else is wrong
+
+
+def test_recaptured_runs_rtp_capture_with_torch(monkeypatch: pytest.MonkeyPatch) -> None:
+    (p,) = [p for p in sorted(FIXTURES.glob("capture.*.json")) if fixtures(p.name.split(".")[1])][
+        :1
+    ]
+    cap = graph.Capture.model_validate_json(p.read_text(encoding="utf-8"))
+    cap = cap.model_copy(update={"lowered": ["log_softmax"]})
+    seen: list[list[str]] = []
+
+    def run(cmd: list[str]) -> tuple[int, str]:
+        seen.append(cmd)
+        return 0, "wrote it\n"
+
+    monkeypatch.setattr(check, "run", run)
+    assert check.recaptured("rtp:a", cap) == "wrote it\n"
+    ports = ",".join(f"{k}={a}" for k, a in cap.ports.items())
+    target = f"{cap.target.repository}::{cap.target.entry}"
+    uv = ["uv", "run", "--locked", "--group", "capture", "rtp", "capture", "rtp:a", target]
+    assert seen == [[*uv, "--ports", ports, "--format", cap.format, "--lower", "log_softmax"]]
+
+
+def test_recaptured_runs_a_black_rtp_conform_of_a_run_with_torch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (p,) = sorted(FIXTURES.glob("run.*.json"))[:1]
+    r = record.Run.model_validate_json(p.read_text(encoding="utf-8"))
+    seen: list[list[str]] = []
+
+    def run(cmd: list[str]) -> tuple[int, str]:
+        seen.append(cmd)
+        return 0, "wrote it\n"
+
+    monkeypatch.setattr(check, "run", run)
+    assert check.recaptured("rtp:a", r) == "wrote it\n"
+    ports = ",".join(f"{k}={a}" for k, a in r.ports.items())
+    target = f"{r.target.repository}::{r.target.entry}"
+    uv = ["uv", "run", "--locked", "--group", "capture", "rtp", "conform", "rtp:a", target]
+    assert seen == [[*uv, "--ports", ports, "--format", r.format, "--black"]]
+
+
+def test_export_current_judges_the_suite_of_each_variant_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    art, held = records(monkeypatch, tmp_path)
+    cap, rec = (next(p for p in held if p.name.startswith(k)) for k in ("capture.", "run."))
+    variant = next(
+        p
+        for p in fixtures(cap.name.split(".")[1])
+        if json.loads(p.read_text(encoding="utf-8"))["outcome"] == "variant"
+    )
+    first = fixtures(rec.name.split(".")[1])[0]
+    for v in (variant, first):
+        shutil.copy(v, art / store.STORE / v.name)
+        w = Verdict.model_validate_json(v.read_text(encoding="utf-8"))
+        if cli.variant(w) and w.tolerance:  # the suite it was judged by
+            shutil.copy(FIXTURES / f"vectors.{w.tolerance.id}.json", art)
+    tol = json.loads(variant.read_text(encoding="utf-8"))["tolerance"]["id"]
+    suite = FIXTURES / f"vectors.{tol}.json"
+
+    def judged(_i: str, _m: str, path: Path, _run: Path | None = None) -> list[Verdict]:
+        pick = variant if path.name.startswith("capture.") else first
+        return [Verdict.model_validate_json(pick.read_text(encoding="utf-8"))]
+
+    monkeypatch.setattr(cli, "judged", judged)  # records' assigned: the suite each names
+    assert check.export_current() is True  # the variant's suite is no export's, and judged
+    (art / suite.name).write_text("tampered\n", encoding="utf-8")
+    assert check.export_current() is False
+    said = f"artifacts/a/{suite.name}: is not the suite rtp_vectors writes for the variant"
+    assert said in capsys.readouterr().out
+    monkeypatch.setattr(cli, "assigned", lambda _i, _v: "rtp_vectors rtp:a failed")
+    assert check.export_current() is False
+    assert said + "\nrtp_vectors rtp:a failed" in capsys.readouterr().out
+
+
+def test_export_current_refuses_a_capture_no_verdict_names(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    art, held = records(monkeypatch, tmp_path)
+    assert [p.name.split(".")[0] for p in held] == ["capture", "run"]
+    (art / store.STORE / "verdict.json").write_text("not json\n", encoding="utf-8")
+    assert check.export_current() is False
+    out = capsys.readouterr().out
+    for p in held:
+        assert f"artifacts/a/captures/{p.name}: no committed verdict names it" in out
+    other = tmp_path / "artifacts" / "b" / "captures" / held[0].name
+    other.parent.mkdir(parents=True)
+    shutil.copy(held[0], other)
+    assert check.export_current() is False
+    out = capsys.readouterr().out
+    assert f"artifacts/b/captures/{other.name}: no committed verdict names it" in out
+    assert f"artifacts/b/captures/{other.name}: specs.json lists no spec of b" in out
+    assert other.read_bytes() == held[0].read_bytes()  # put back
+
+
+def test_a_white_capture_is_judged_beside_the_committed_run_its_verdict_names(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The run no black verdict names is no record of its own, and is made again; missing, it is
+    a finding and the capture is not judged."""
+    art, held = records(monkeypatch, tmp_path)
+    cap, run = held
+    for v in fixtures(cap.name.split(".")[1])[:1]:  # a white verdict alone, the one judged
+        shutil.copy(v, art / store.STORE / v.name)
+        w = Verdict.model_validate_json(v.read_text(encoding="utf-8"))
+        assert run.name == f"run.{w.runHash}.json"
+        if cli.variant(w) and w.tolerance:
+            shutil.copy(FIXTURES / f"vectors.{w.tolerance.id}.json", art)
+    made: list[str] = []
+    beside: list[Path | None] = []
+
+    def again(_i: str, c: graph.Capture | record.Run) -> str:
+        made.append(kind(c))
+        return f"wrote artifacts/a/captures/{kind(c)}.{hash.hash_of(c)}.json\n"
+
+    def judged(_i: str, _m: str, path: Path, r: Path | None = None) -> list[Verdict]:
+        beside.append(r)
+        first = fixtures(path.name.split(".")[1])[0]
+        return [Verdict.model_validate_json(first.read_text(encoding="utf-8"))]
+
+    monkeypatch.setattr(check, "recaptured", again)
+    monkeypatch.setattr(cli, "judged", judged)
+    assert check.export_current() is True
+    assert (made, beside) == (["capture", "run"], [run])
+    run.unlink()
+    made.clear()
+    beside.clear()
+    assert check.export_current() is False
+    said = f"artifacts/a/captures/{cap.name}: its verdicts name the run record {run.name},"
+    assert f"{said} which is not committed\n" in capsys.readouterr().out
+    assert (made, beside) == ([], [])  # nothing judged without it
 
 
 def manifest_without_floatlib(root: Path) -> None:

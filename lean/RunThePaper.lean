@@ -16,5 +16,11 @@ import RunThePaper.Checks.Grid
 import RunThePaper.Vectors.Exact
 import RunThePaper.Vectors.Enclosed
 import RunThePaper.Checks.Engines
-import RunThePaper.Vectors.Bind
 import RunThePaper.Checks.Vectors
+import RunThePaper.Conform.Ieee
+import RunThePaper.Conform.Graph
+import RunThePaper.Conform.Map
+import RunThePaper.Checks.Conform
+import RunThePaper.Vectors.Bind
+import RunThePaper.Conform.Classify
+import RunThePaper.Checks.Classify

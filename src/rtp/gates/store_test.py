@@ -3,7 +3,17 @@ import shutil
 from pathlib import Path
 
 from rtp import contract, hash
-from rtp.gates import binding, bundle, corpus, provenance, schema, store, structure, vectors
+from rtp.gates import (
+    binding,
+    bundle,
+    conformance,
+    corpus,
+    provenance,
+    schema,
+    store,
+    structure,
+    vectors,
+)
 from rtp.gates.bundle import Finding
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -48,10 +58,19 @@ def test_the_report_binds_to_the_hash_of_every_file_it_judged(tmp_path: Path) ->
     beside.write_text("{}\n", encoding="utf-8", newline="\n")
     r = store.report(bundle.load(tmp_path, entry()), [])
     assert (r.schemaVersion, r.id, r.findings) == (contract.SCHEMA_VERSION, entry().id, [])
-    assert set(r.judged) == {p.name for p in folder.iterdir() if p.is_file()}
+    stored = f"{store.STORE}/{beside.name}"
+    files = [
+        p for d in (folder, folder / store.STORE, folder / bundle.CAPTURES) for p in d.iterdir()
+    ]
+    files = [
+        p
+        for p in files
+        if p.is_file() and not (p.parent.name == store.STORE and p.name.startswith("gate."))
+    ]
+    assert set(r.judged) == {p.relative_to(folder).as_posix() for p in files} | {stored}
     assert "latest.json" in r.judged
     assert store.STORE not in r.judged  # a subfolder is no file of the spec
-    assert beside.name not in r.judged
+    assert stored in r.judged  # a verdict of the store is judged
     for name, digest in r.judged.items():
         assert digest == hashlib.sha256((folder / name).read_bytes()).hexdigest()
     assert r.inputsHash == hash.sha256(hash.canonical(r.judged))
@@ -100,7 +119,11 @@ def test_writing_a_report_replaces_the_earlier_one_and_keeps_its_neighbours(
     retitle(folder)
     second = store.write(bundle.load(tmp_path, entry()), [])
     assert not first.exists()
-    assert sorted(p.name for p in second.parent.iterdir()) == sorted([beside.name, second.name])
+    kept = [p.name for p in (ROOT / "artifacts" / folder.name / store.STORE).iterdir()]
+    kept = [n for n in kept if not n.startswith("gate.")]  # the committed report is replaced
+    assert sorted(p.name for p in second.parent.iterdir()) == sorted(
+        [*kept, beside.name, second.name]
+    )
 
 
 def test_a_report_without_a_spec_document_names_no_spec_hash(tmp_path: Path) -> None:
@@ -132,6 +155,7 @@ MODULES = {
     "provenance": provenance.HINTS,
     "binding": binding.HINTS,
     "vectors": vectors.HINTS,
+    "conformance": conformance.HINTS,
     "corpus": corpus.HINTS,
 }
 
@@ -143,5 +167,31 @@ def test_every_code_of_every_gate_has_one_hint() -> None:
         for code, text in hints.items():
             assert code.partition("/")[0] == name
             assert store.hint(code) == text
-    per_spec = (schema.gate, structure.gate, provenance.gate, binding.gate, vectors.gate)
+    per_spec = (
+        schema.gate,
+        structure.gate,
+        provenance.gate,
+        binding.gate,
+        vectors.gate,
+        conformance.gate,
+    )
     assert per_spec == store.GATES  # the corpus reads every spec at once, so it runs beside them
+
+
+def test_the_report_binds_to_the_verdicts_and_captures_it_judged(tmp_path: Path) -> None:
+    folder = copied(tmp_path)
+    store_folder(folder)
+    (folder / bundle.CAPTURES).mkdir(exist_ok=True)
+    judged = [f"{store.STORE}/verdict.{HEX}.json", f"{bundle.CAPTURES}/capture.{HEX}.json"]
+    judged.append(f"{bundle.CAPTURES}/run.{HEX}.json")
+    for name in judged:
+        (folder / name).write_text("{}\n", encoding="utf-8", newline="\n")
+    first = store.write(bundle.load(tmp_path, entry()), [])
+    r = store.report(bundle.load(tmp_path, entry()), [])
+    assert set(judged) <= set(r.judged)
+    assert first.relative_to(folder).as_posix() not in r.judged  # a report does not judge itself
+    for name in judged:
+        assert r.judged[name] == hashlib.sha256((folder / name).read_bytes()).hexdigest()
+    (folder / judged[1]).write_text("[]\n", encoding="utf-8", newline="\n")
+    again = store.report(bundle.load(tmp_path, entry()), [])
+    assert again.inputsHash != r.inputsHash  # an edited capture moves the report

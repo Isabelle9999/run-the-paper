@@ -1,13 +1,15 @@
 import NN.Spec.Core.Context
 import NN.Tensor
 import RunThePaper.Artifact.Commands
+import RunThePaper.Conform.Map
 import RunThePaper.Vectors.Grid
 
 /-!
 # Checks of the `rtp_*` commands
 
 A fixture definition over tensors records three variants, the paper's reading of them, the inputs
-of its vectors, three clauses and four properties, pinned through `#rtp_entries`; each rule a
+of its vectors, three clauses, its clause map and four properties, pinned through `#rtp_entries`,
+which leaves the inputs and the clause map out; each rule a
 command enforces refuses one case, and a refused command records nothing. A record no command
 added is checked when the records are read: `forged` names a theorem that does not mention it,
 `forgedValue` has an ill-typed option, and `unquoted` has a paper-supported clause that quotes
@@ -89,6 +91,18 @@ def fixtureInputs : Vectors.Inputs where
     let _ := @fixture 1
     .error "the fixture evaluates nothing"
 
+/-- the clause map of the fixture: its first clause -/
+def fixtureMap : Conform.ClauseMap :=
+  ⟨[⟨1, [], fun {_} [_] _ _ => .error "the fixture probes nothing"⟩]⟩
+
+/-- a clause map naming a fourth clause -/
+def farMap : Conform.ClauseMap :=
+  ⟨[⟨4, [], fun {_} [_] _ _ => .error "the fixture probes nothing"⟩]⟩
+
+/-- a clause map naming the first clause twice -/
+def twiceMap : Conform.ClauseMap :=
+  ⟨[⟨1, [], fun {_} [_] _ _ => .error "the fixture probes nothing"⟩,
+    ⟨1, [], fun {_} [_] _ _ => .error "the fixture probes nothing"⟩]⟩
 /-- a definition with an instance argument that carries a tensor of a fixed shape -/
 @[nolint unusedArguments]
 def boxed {α : Type} [Inhabited (Tensor α [3])] {g : Nat} (x : Tensor α [g]) : Tensor α [g] := x
@@ -163,6 +177,7 @@ rtp_clause fixture "nothing settles the clip" (kind := step) (source := "sec. 2"
   (quote := "") (evidence := unresolved)
 rtp_clause fixture "the step keeps the input" (kind := step) (source := "alg. 1, line 2")
   (quote := "keep x") (evidence := paper_supported) (lean := keep)
+rtp_clause_map fixture fixtureMap
 rtp_property fixture (status := proved) (lean := fixture_eq)
 rtp_property fixture (status := proved) (lean := fixture_paper)
 rtp_property fixture (status := stated) (statement := ∀ (v : Fixture.Variants) (x : Tensor ℚ [2]), fixture v x = keep x)
@@ -227,6 +242,22 @@ rtp_clause poly "a type and an instance on it" (kind := step) (source := "s") (q
 #guard_msgs in rtp_vectors_inputs unproved Nat.add
 /-- error: RunThePaper.Checks.fixtureInputs does not evaluate RunThePaper.Checks.unproved -/
 #guard_msgs in rtp_vectors_inputs unproved fixtureInputs
+/-- error: the clause map of RunThePaper.Checks.fixture is already declared -/
+#guard_msgs in rtp_clause_map fixture fixtureMap
+/-- error: RunThePaper.Checks.fixturePaper is not a value of RunThePaper.Conform.ClauseMap -/
+#guard_msgs in rtp_clause_map unproved fixturePaper
+/-- error: RunThePaper.Checks.fixture_eq is not a definition -/
+#guard_msgs in rtp_clause_map unproved fixture_eq
+/-- error: RunThePaper.Checks.unsafePaper is not a safe definition -/
+#guard_msgs in rtp_clause_map unproved unsafePaper
+/-- error: Nat.add is not declared in the module of RunThePaper.Checks.unproved -/
+#guard_msgs in rtp_clause_map unproved Nat.add
+/-- error: clause 1 of RunThePaper.Checks.unproved is not declared before its map -/
+#guard_msgs in rtp_clause_map unproved fixtureMap
+/-- error: clause 4 of RunThePaper.Checks.poly is not declared before its map -/
+#guard_msgs in rtp_clause_map poly farMap
+/-- error: clause 1 is mapped twice -/
+#guard_msgs in rtp_clause_map poly twiceMap
 /-- error: remark is not a kind -/
 #guard_msgs in rtp_clause fixture "x" (kind := remark) (source := "s") (quote := "q") (evidence := paper_supported)
 /-- error: obvious is not an evidence status -/

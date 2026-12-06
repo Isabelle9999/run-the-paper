@@ -120,14 +120,42 @@ def test_load_ignores_a_subfolder_and_a_missing_folder(tmp_path: Path) -> None:
     folder = copied(tmp_path)
     (folder / "verdicts").mkdir(exist_ok=True)  # the committed artifacts hold the gate's store
     (folder / "verdicts" / f"verdict.{HEX}.json").write_text("{}\n", encoding="utf-8", newline="\n")
+    (folder / "captures").mkdir(exist_ok=True)  # read by the conformance gate alone
+    (folder / "captures" / f"verdict.{HEX}.json").write_text("{}\n", encoding="utf-8", newline="\n")
     (folder / f"card.{HEX}.json").mkdir()  # a folder named like a document
     b = bundle.load(tmp_path, entry())
     suites = [p.name for p in folder.glob("vectors.*.json")]
     assert suites  # the committed suites
-    assert sorted(b.texts) == sorted(["latest.json", spec_path(folder).name, *suites])
+    stored = f"verdicts/verdict.{HEX}.json"  # the store's verdicts are read
+    store = ROOT / "artifacts" / folder.name / "verdicts"
+    committed = [f"verdicts/{p.name}" for p in store.glob("verdict.*.json")]
+    expected = ["latest.json", spec_path(folder).name, *suites, *committed, stored]
+    assert sorted(b.texts) == sorted(expected)
     assert b.unknown == []
     gone = bundle.load(tmp_path / "elsewhere", entry())
     assert (gone.texts, gone.docs, gone.unknown) == ({}, {}, [])
+
+
+def test_load_reads_the_verdicts_of_the_store_and_skips_its_report(tmp_path: Path) -> None:
+    folder = copied(tmp_path)
+    store = folder / "verdicts"
+    reports = sorted(p.name for p in store.glob("gate.*.json"))
+    assert reports  # the committed report
+    verdict = f"verdict.{HEX}.json"
+    for name in (verdict, "notes.json", f"spec.{HEX}.json"):
+        (store / name).write_text('{"a": 1}\r\n', encoding="utf-8", newline="")
+    (store / f"verdict.{'b' * 64}.json").mkdir()  # a folder named like a verdict
+    b = bundle.load(tmp_path, entry())
+    assert b.texts[f"verdicts/{verdict}"] == '{"a": 1}\r\n'
+    assert b.docs[f"verdicts/{verdict}"] == {"a": 1}
+    assert bundle.kind(f"verdicts/{verdict}") == "verdict"
+    committed = ROOT / "artifacts" / folder.name / "verdicts"
+    kept = {f"verdicts/{p.name}" for p in committed.glob("verdict.*.json")}
+    assert {n for n in b.texts if n.startswith("verdicts/")} == kept | {f"verdicts/{verdict}"}
+    assert b.unknown == ["verdicts/notes.json", f"verdicts/spec.{HEX}.json"]  # no kind there
+    assert bundle.at(b, f"verdicts/{verdict}") == f"artifacts/{folder.name}/verdicts/{verdict}"
+    assert bundle.kind(f"verdicts/{reports[0]}") is None
+    assert bundle.kind(f"captures/{verdict}") is None
 
 
 def test_load_keeps_a_document_it_cannot_parse_as_text(tmp_path: Path) -> None:

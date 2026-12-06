@@ -4,9 +4,17 @@
       "additionalProperties": false,
       "properties": {
         "clause": {
-          "pattern": "^rtp:[a-z0-9]+(-[a-z0-9]+)*:c[0-9]+$",
-          "title": "Clause",
-          "type": "string"
+          "anyOf": [
+            {
+              "pattern": "^rtp:[a-z0-9]+(-[a-z0-9]+)*:c[0-9]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Clause"
         },
         "code": {
           "title": "Code",
@@ -21,7 +29,6 @@
       },
       "required": [
         "node",
-        "clause",
         "code"
       ],
       "title": "Localization",
@@ -75,6 +82,32 @@
           ],
           "title": "Source",
           "type": "string"
+        },
+        "theorem": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_']*(\\.[A-Za-z_][A-Za-z0-9_']*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Theorem"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "pattern": "^-?(0|[1-9][0-9]{0,4299})(/[1-9][0-9]{0,4299})?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Width"
         }
       },
       "required": [
@@ -150,6 +183,31 @@
       "title": "Outcome",
       "type": "string"
     },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reason"
+    },
+    "runHash": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Runhash"
+    },
     "schemaVersion": {
       "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
       "title": "Schemaversion",
@@ -164,7 +222,14 @@
       "$ref": "#/$defs/Target"
     },
     "tolerance": {
-      "$ref": "#/$defs/Tolerance"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Tolerance"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "vectorsHash": {
       "anyOf": [

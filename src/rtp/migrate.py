@@ -2,7 +2,9 @@
 
 `SCHEMA_VERSION` is semver. A reader accepts the current major and the one
 before it; a document from the previous major is migrated through the chain
-before validation. Migrations are code, in order, one per major bump.
+before validation. Migrations are code, in order, one per major bump. A minor bump only adds, so
+its migration is none: a document of an earlier minor of the current major validates as written,
+such as a white verdict of 1.2.0, which names no run beside its capture.
 """
 
 import json

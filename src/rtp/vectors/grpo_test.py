@@ -123,11 +123,11 @@ def spec() -> contract.Spec:
 
 
 def test_every_committed_suite_passes_the_reference_implementation() -> None:
-    assert len(suites()) == 6
+    assert len(suites()) == 8  # the default, its five deviations, the two variant verdicts' suites
     for p, a in suites().items():
         r = check.run(p, partial(reference, at=a))
         assert r.code == 0, p.name
-        assert {j.status for j in r.cases} == {"inside", "unjudged"}
+        assert {j.status for j in r.cases} - {"unjudged"} == {"inside"}  # which: the next test
     assert check.run(default(), reference).code == 0  # the default reading needs no assignment
 
 
@@ -203,7 +203,7 @@ def test_the_suites_are_the_default_assignment_and_each_single_variant_deviation
         if o != v.default
     ]
     got = list(suites().values())
-    assert len(got) == len(want)
+    assert len(got) == len(want) + 2  # and the suites the two variant verdicts name
     assert all(a in got for a in want)
     assert {check.load(p).specHash for p in suites()} == {hash.hash_of(s)}
 

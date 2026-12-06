@@ -1,27 +1,30 @@
 import RunThePaper.Artifact.Export
+import RunThePaper.Conform.Map
 import RunThePaper.Spec.GRPO
 import RunThePaper.Vectors.Enclosed
 
 /-!
-# Binding a linked spec to its document
+# Binding a linked spec to its documents
 
-What `rtp_vectors` links and how a suite answers to the spec document: the specs it links, each
-read out of its definition's records when this file is built, the spec document `latest.json`
-names, and the suite of one assignment. A linked spec's inputs are the constant
-`rtp_vectors_inputs` names, and every option `rtp_variant` records comes with a check that the
-spec's reading of the option's spelling gives that option's value, run before a suite is made.
+What `rtp_vectors` and `rtp_conform` share: the specs they link, each read out of its definition's
+records when this file is built, and the documents `latest.json` names. A linked spec's inputs are
+the constant `rtp_vectors_inputs` names, its clause map the one `rtp_clause_map` names, and every
+option `rtp_variant` records comes with a check that the spec's reading of the option's spelling
+gives that option's value, run before a suite is made.
 
-A spec document is bound when the hash its file name says is the digest of its text and the source
-digest it records is the digest of the module it names. A suite is the enclosed engine's at one
-assignment, and a linked spec carries the proof that its enclosed evaluation encloses its
-evaluation over the reals, so `enclosedSuite_encloses` covers every bound it writes.
+A spec document is bound when the hash its file name says is the digest of its text, the source
+digest it records is the digest of the module it names, it is the linked definition's and it
+records the linked variants; a suite file when its name says the digest of its text. A suite is the
+enclosed engine's at one assignment, and a linked spec carries the proof that its enclosed
+evaluation encloses its evaluation over the reals, so `enclosedSuite_encloses` covers every bound
+it writes.
 -/
 
 open Lean Elab Meta RunThePaper.Artifact
 
 namespace RunThePaper.Vectors
 
-/-- a spec as this executable links it, read out of its definition's records -/
+/-- a spec as the executables link it, read out of its definition's records -/
 structure Linked where
   /-- the definition -/
   decl : Name
@@ -34,6 +37,8 @@ structure Linked where
   options : List (String × String × ((String → Option String) → Except String Bool))
   /-- the enclosed evaluation of the inputs encloses their evaluation over the reals -/
   sound : Sound inputs
+  /-- the clause map `rtp_clause_map` names -/
+  map : Conform.ClauseMap
 
 /-- `linked% decl reading sound`: the spec of a definition, with the reading the inputs evaluate
 at and the proof that their enclosed evaluation is sound -/
@@ -46,6 +51,8 @@ syntax (name := linkedTerm) "linked% " ident ident ident : term
     let es := declared (← getEnv) decl
     let some n := es.findSome? (fun | .inputs n => some n | _ => none)
       | throwErrorAt d "{decl} has no rtp_vectors_inputs"
+    let some m := es.findSome? (fun | .clauseMap m => some m | _ => none)
+      | throwErrorAt d "{decl} has no rtp_clause_map"
     let some s := (← signature decl).2 | throwErrorAt d "{decl} has no structure of variants"
     let optTy := mkApp (mkConst ``Option [0]) (mkConst ``String)
     let fn ← mkArrow (← mkArrow (mkConst ``String) optTy)
@@ -68,11 +75,11 @@ syntax (name := linkedTerm) "linked% " ident ident ident : term
     let want := mkApp (mkConst ``Sound) (mkConst n)
     let sound ← instantiateMVars (← Term.elabTermEnsuringType p want <*
       Term.synthesizeSyntheticMVarsNoPostponing)
-    return mkApp5 (mkConst ``Linked.mk) (toExpr decl) (toExpr n) (mkConst n)
-      (← mkListLit ty options.toList) sound
+    return mkAppN (mkConst ``Linked.mk) #[toExpr decl, toExpr n, mkConst n,
+      ← mkListLit ty options.toList, sound, mkConst m]
   | _, _ => throwUnsupportedSyntax
 
-/-- the specs this executable links, by spec id -/
+/-- the specs the executables link, by spec id -/
 def registry : List (String × Linked) :=
   [("rtp:grpo", linked% GRPO.grpoObjective GRPO.reading grpo_sound)]
 
@@ -140,17 +147,31 @@ def checked (ps : List String) (s : Suite) : Except String Suite := do
       throw s!"a case names the inputs {ns}, not the signature's {ps}"
   return s
 
-/-- the spec document `latest.json` names, with the hash its file name says: the name must say
-the digest of the document's text, which is the canonical form and one newline -/
-def document (id : String) : IO (String × Json) := do
-  let dir : System.FilePath := "../artifacts" / (id.dropPrefix "rtp:").toString
-  let latest ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "latest.json")))
-  let name ← IO.ofExcept (latest.getObjValAs? String "spec")
-  let text ← IO.FS.readFile (dir / name)
+/-- a suite as a `Vectors` document of the spec of hash `h` -/
+def vectorsDoc (h : String) (s : Suite) : Json :=
+  (toJson s).mergeObj (Json.mkObj [("schemaVersion", toJson schemaVersion), ("specHash", toJson h)])
+
+/-- the folder of a spec's artifacts, `lean/` being the working directory -/
+def folder (id : String) : System.FilePath := "../artifacts" / (id.dropPrefix "rtp:").toString
+
+/-- the file `latest.json` names under a key, with the hash its name says: the name must say the
+digest of the file's text, which is the canonical form and one newline -/
+def latestFile (id key : String) : IO (String × String) := do
+  let latest ← IO.ofExcept (Json.parse (← IO.FS.readFile (folder id / "latest.json")))
+  let name ← IO.ofExcept (latest.getObjValAs? String key)
+  let text ← IO.FS.readFile (folder id / name)
   let digest := Sha256.digest (text.dropSuffix "\n").toString
   unless (name.splitOn ".").getD 1 "" == digest do
     throw (IO.userError s!"{name} holds the document of {digest}")
+  return (digest, text)
+
+/-- the spec document `latest.json` names, with its hash -/
+def document (id : String) : IO (String × Json) := do
+  let (digest, text) ← latestFile id "spec"
   return (digest, ← IO.ofExcept (Json.parse text))
+
+/-- the hash of the suite `latest.json` names, the default assignment's -/
+def committed (id : String) : IO String := return (← latestFile id "vectors").1
 
 /-- the spec document was exported from `text`, the text of the module it names: the source
 digest it records is the digest of that text -/
@@ -161,5 +182,33 @@ def current (doc : Json) (text : String) : Except String Unit := do
     | throw s!"the spec document records no source of {m}; run rtp export"
   unless s == Sha256.digest text do
     throw s!"the spec document's source is not the text of {m}; run rtp export"
+
+/-- the document `latest.json` names, as a linked spec is bound to it -/
+structure Bound where
+  /-- the document's hash -/
+  hash : String
+  /-- the document -/
+  doc : Json
+  /-- its variants, in its order -/
+  vars : List Var
+  /-- its signature's input ports, in its order -/
+  ports : List String
+
+/-- bind the spec `exe` links under `id` to its document, refusing a document of another text of
+the module, of another definition or of other variants, and a reading that disagrees with the
+records -/
+def bound (exe id : String) (l : Linked) : IO Bound := do
+  let (h, d) ← document id
+  let lift {α : Type} (x : Except String α) : IO α := IO.ofExcept (x.mapError IO.userError)
+  let m ← lift (d.getObjVal? "lean" >>= (·.getObjValAs? String "module"))
+  lift (current d (← IO.FS.readFile (modToFilePath "." m.toName "lean")))
+  let decl ← lift (d.getObjVal? "lean" >>= (·.getObjValAs? String "declaration"))
+  unless decl == l.decl.toString do
+    throw (IO.userError s!"{exe} links the inputs of {l.decl}, the document is {decl}'s")
+  let vs ← lift (vars d)
+  unless vs.map (fun v => (v.name, v.options)) == recorded l do
+    throw (IO.userError s!"the document's variants are not the ones {l.decl} records")
+  lift (agrees l ((← lift (defaults vs)).map fun (v, o) => (v.name, o)))
+  return { hash := h, doc := d, vars := vs, ports := ← lift (ports d) }
 
 end RunThePaper.Vectors

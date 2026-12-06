@@ -98,15 +98,109 @@ document and the default assignment's suite. The `export` gate runs the
 export and then the suites on the tree cleared of its files, so every file
 the run leaves is one it wrote, and refuses a written file that is not
 committed or differs, and a committed one the run did not write; the gate's
-reports under `verdicts/` are exempt. `src/rtp/vectors/grpo_test.py` holds
+reports under `verdicts/` and the captures and run records under
+`captures/` are exempt. `src/rtp/vectors/grpo_test.py` holds
 a reference implementation of the objective over floats, which lies inside
 every judged case of every suite, and one mutant per reading, which fails the
 default suite and passes the suite of its own reading.
 
+## Conformance
+
+`uv run rtp conform <id> <target>` judges one implementation against a spec.
+A target is `<file.py>::<function>` or
+`<path-or-url>@<commit>::<module>:<function>`, the same as for
+`uv run rtp capture`; `--ports port=param,...` maps a port to a parameter of
+another name and `--format binary32|binary64` sets the format the inputs are
+fed in.
+
+- Capture (white mode). The function is exported with `torch.export` in the
+  sandbox of ADR 0006, once per shape of the default suite's judged cases,
+  offered node by node to the tensor library's adapter and lowered to its IR,
+  `log_softmax` as `log` of `softmax` only with `--lower log_softmax`. The
+  capture, `captures/capture.<hash>.json`, names the spec, the default suite,
+  the target with its framework and version, and either its graphs or the one
+  rejection that stopped it.
+- Run (black mode, `--black`). The function is called in the same sandbox
+  on every case of the default suite, and the run record,
+  `captures/run.<hash>.json`, holds each output as the exact rationals of its
+  floats, or the reason there is none. In white mode the function is run so
+  too, and the white verdict is `unsupported` unless that run's outputs lie
+  in the graph's enclosure: a check of the graph against the code's own
+  outputs, not of good faith, since the target runs in the process that
+  writes each record (ADR 0006).
+- Judgment. The spec's module is built and `lake exe rtp_conform <id>
+  <record>` evaluates the graph node by node under the two carriers of
+  ADR 0007: the enclosure engine, and IEEE arithmetic in the capture's format
+  with every node rounded outward. A run's values are points at both. The
+  outcome is decided in order: `unsupported` with its reason (a rejection, a
+  port the spec does not have, a kind the evaluator does not evaluate, a run
+  with no outputs or one whose target raised on a judged case), and no
+  tolerance; `consistent` when on every judged case
+  the output's enclosure at both carriers, over the reals and in every
+  execution of the format, meets the suite's enclosure and is no wider, the
+  tolerance that suite under `within_sound` (the output within twice the
+  suite's width of the spec's value), with the width it used, the suite's
+  widest enclosure; `unsupported`, no proved bound for the IEEE execution
+  at the format, when it meets only the spec evaluated at the same IEEE
+  carrier, since no theorem bounds that comparison (`Ieee.eval_contains`
+  bounds the graph's evaluation, not its distance from the spec), so
+  `numerical` is not emitted; `variant`, once per other assignment of the
+  variants whose suite encloses it as `consistent` requires, with that
+  assignment and that suite under `within_sound` at that suite's width;
+  `unsupported`, no proved bound, naming the
+  assignment, when no other suite encloses it and it meets the spec at the
+  IEEE carrier at another assignment; `structural` when on some judged case an enclosure
+  of the output at either carrier is disjoint from the suite's, the tolerance
+  `apart_sound` (disjoint enclosures hold different values), for a graph only: a run, with no graph to tell a
+  numerical difference from a structural one, is `unsupported` there; and
+  otherwise `unsupported`, the graph's enclosure too wide to judge at its
+  output. An enclosure with no bounds, an overflow, is never disjoint.
+- Localization. A white `structural` verdict names the first entry of the
+  clause map declared next to the definition (`rtp_clause_map`) that no node
+  of the graph realizes, and among the nodes of that entry's shape that
+  realize nothing and descend from the realizers of the entries it uses, the
+  one whose value, replaced by the clause's probe, brings the output into
+  accord with the spec: the node that changed. The verdict carries the node,
+  the clause and the code the node came from. When no replacement does, a
+  node that reads another port than the clause does among them, the verdict
+  names the clause and its first separated node, the first such node apart
+  from the clause's probe. A structural verdict always names its clause:
+  where none is placed the verdict is `unsupported`, the separating node
+  covered by no clause, and the gate refuses a white `structural` verdict
+  that names none. A black verdict has no graph, so it is not localized.
+
+Every line `rtp_conform` prints is loaded as a `Verdict` and written to
+`verdicts/verdict.<hash>.json` beside the gate's reports; nothing is written
+when a step fails. The verdict's `inputsHash` is the digest of the capture or
+run record it judged, which stays under `captures/`, so the evidence of a
+verdict is in the repository beside it. An export that changes the spec's
+hash removes the verdicts, captures and run records of the earlier one.
+
+The benchmark targets under `benchmark/targets/grpo/` are GRPO written as a
+library would write it: `reference.py`, `mutants.py` with one function `c<k>`
+per clause it breaks, `drgrpo.py` without length or standard deviation
+normalization and without the KL term, and `log_softmax.py`, the reference
+with a `log_softmax` that changes no value. Their committed runs are the
+evidence of the conformance checker. A capture is judged only when its graph
+is the same at every judged shape, so each target keeps it so: the advantage
+meets the per-token tensors through a broadcast that changes rank, and no
+count is read from a shape. The `export` check runs `lake exe rtp_conform`
+again on every committed capture and run record, after the fresh export and
+suite run, and fails when the verdicts it prints are not exactly the
+committed verdicts whose inputs hash names the record, or when no committed
+verdict names a record. Each capture and run record of a file target is first
+made again. A capture must come back byte for byte. A run record may not: the
+same code on another processor can differ in an output's last digits, since
+floating point is not bitwise reproducible across processors. A fresh run whose
+digits differ is judged in the committed record's place and must print exactly
+the committed verdicts but for the hashes that name the run; the check prints
+the cases that differ.
+
 ## Gates
 
 `src/rtp/gates/` holds one module per gate, each a function from one spec's
-folder, as `bundle.load` read it, to findings: a code, the file the finding
+folder, as `bundle.load` read it (its top-level documents and the verdicts of
+its store), to findings: a code, the file the finding
 is in, and what is wrong. `schema` reads every document with its model
 through `migrate.load`, `structure` checks that the spec declares a clause
 and that the parts belong and resolve, `provenance` judges what a spec
@@ -116,14 +210,28 @@ files the exporter read them from, `binding` rehashes every document and
 every name, and `vectors` checks every case of a suite: each enclosure
 ordered and filling its shape, the case's ports the signature's inputs and
 parameters (and all of its outputs or none) at one size per symbolic
-dimension, and an exact suite at format exact with points only. `corpus`
-is the sixth and reads the whole corpus at once: one report per coverage
-value no spec carries yet.
+dimension, and an exact suite at format exact with points only.
+`conformance` reads every verdict with the capture or run record it names: the
+record is under `captures/` for the verdict's mode, hashes to that name, and
+is of the verdict's spec, suite and target, and every file of `captures/` is
+such a record that a verdict names; a judged outcome names its suite
+and was not judged on a record that rejects, a black one is never
+`structural`, an unsupported one names its
+reason and no tolerance; a variant pins every variant at an assignment other
+than the default; a localization is a node of every graph of the capture,
+with that node's code; `consistent` is the suite's enclosure, `structural`
+`apart_sound`, a `variant` the enclosure of the committed suite of its own
+assignment, every enclosure under `within_sound` with the width recomputed
+from the suite it names, and `numerical` is refused: no
+theorem bounds the IEEE comparison, and `rtp_conform` prints none. `corpus` is the
+seventh and reads the whole corpus at once: one report per coverage value no
+spec carries yet.
 
-`uv run rtp gate [<id>]` runs the five per-spec gates in that order, prints
+`uv run rtp gate [<id>]` runs the six per-spec gates in that order, prints
 each finding with the repair hint `store.hint` gives for its code, and
 writes the run to `artifacts/<name>/verdicts/gate.<hash>.json`: the report
-names every top-level file of the folder by the hash of what it holds, and
+names every top-level file of the folder, every verdict of its store and
+every file of `captures/` by the hash of what it holds, and
 is itself named by the hash of that list, so a run over an edited artifact
 is a different file. The corpus report prints after the findings and fails
 nothing. A judged spec with a finding exits 1. The `gates` check runs it

@@ -9,12 +9,11 @@ suite of the assignment the argument names, or the suite of the default assignme
 per single-variant deviation from it. The spec modules are linked, so the inputs evaluated are
 the ones the definitions declare and no module is read at run time.
 
-A suite is bound to the spec document `latest.json` names: the hash the document's file name says
-is checked against the digest of its text, the source digest it records against the digest of the
-module it names, so a module edited since the export refuses its suites, and the variants and the
-signature's input ports the suite answers to are read out of that document, so a suite states what
-the exported spec says and not what the definition alone would say. The enclosed engine writes every suite, and a linked spec
-carries the proof that its enclosed evaluation encloses its evaluation over the reals, so
+A suite is bound to the spec document `latest.json` names (`bound`): a module edited since the
+export refuses its suites, and the variants and the signature's input ports the suite answers to
+are read out of that document, so a suite states what the exported spec says and not what the
+definition alone would say. The enclosed engine writes every suite, and a linked spec carries the
+proof that its enclosed evaluation encloses its evaluation over the reals, so
 `enclosedSuite_encloses` covers every bound it writes; the exact engine has no suite-level theorem
 and writes none. A drawn case the engine does not determine refuses the suite.
 
@@ -49,23 +48,11 @@ def deviations (vs : List Var) : Except String (List Choice) := do
 default assignment and each single-variant deviation -/
 def documents (id : String) (arg : Option String) : IO (List Json) := do
   let some l := registry.lookup id | throw (IO.userError s!"rtp_vectors links no spec {id}")
-  let (h, d) ← document id
+  let b ← bound "rtp_vectors" id l
   let lift {α : Type} (x : Except String α) : IO α := IO.ofExcept (x.mapError IO.userError)
-  let m ← lift (d.getObjVal? "lean" >>= (·.getObjValAs? String "module"))
-  lift (current d (← IO.FS.readFile (modToFilePath "." m.toName "lean")))
-  let decl ← lift (d.getObjVal? "lean" >>= (·.getObjValAs? String "declaration"))
-  unless decl == l.decl.toString do
-    throw (IO.userError s!"rtp_vectors links the inputs of {l.decl}, the document is {decl}'s")
-  let vs ← lift (vars d)
-  unless vs.map (fun v => (v.name, v.options)) == recorded l do
-    throw (IO.userError s!"the document's variants are not the ones {l.decl} records")
-  lift (agrees l ((← lift (defaults vs)).map fun (v, o) => (v.name, o)))
-  let ps ← lift (ports d)
-  let cs ← lift (match arg with | some a => (named vs a).map ([·]) | none => deviations vs)
+  let cs ← lift (match arg with | some a => (named b.vars a).map ([·]) | none => deviations b.vars)
   cs.mapM fun c => do
-    let s ← lift (suite l.inputs c >>= checked ps)
-    return (toJson s).mergeObj
-      (Json.mkObj [("schemaVersion", toJson schemaVersion), ("specHash", toJson h)])
+    return vectorsDoc b.hash (← lift (suite l.inputs c >>= checked b.ports))
 
 /-- print one document per line, or the reason on standard error -/
 def run (id : String) (arg : Option String) : IO UInt32 := do

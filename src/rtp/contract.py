@@ -21,7 +21,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 from rtp import hash
 
-SCHEMA_VERSION = "1.1.0"
+SCHEMA_VERSION = "1.4.0"
 
 
 def lowest_terms(s: str) -> str:
@@ -48,6 +48,7 @@ ClauseId = Annotated[str, Field(pattern=f"^{CLAUSE}$")]
 PropId = Annotated[str, Field(pattern=f"^{PROP}$")]
 VariantId = Annotated[str, Field(pattern=f"^{VARIANT}$")]
 Name = Annotated[str, Field(pattern=r"^[a-z][a-zA-Z0-9]*$")]
+LeanName = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*$")]
 AXIOMS = {"propext", "Classical.choice", "Quot.sound"}  # the kernel's standard three
 Closed = Field(json_schema_extra={"additionalProperties": False})  # the schema refuses other keys
 ByVariant = Annotated[dict[VariantId, str], Closed]
@@ -276,13 +277,17 @@ class Target(Base):
 
 class Localization(Base):
     node: Nat
-    clause: ClauseId
+    # none when no clause is placed, from 1.2.0
+    clause: ClauseId | None = Field(default=None, exclude_if=lambda s: s is None)
     code: str
 
 
 class Tolerance(Base):
     source: Literal["proved_bound", "enclosure"]
     id: str
+    # the theorem an enclosure's comparison rests on and the suite's widest enclosure, from 1.4.0
+    theorem: LeanName | None = Field(default=None, exclude_if=lambda s: s is None)
+    width: Rat | None = Field(default=None, exclude_if=lambda s: s is None)
 
 
 class Verdict(Artifact):
@@ -293,12 +298,20 @@ class Verdict(Artifact):
     outcome: Outcome
     assignment: ByVariant | None
     localization: Localization | None
-    tolerance: Tolerance
+    tolerance: Tolerance | None
     inputsHash: Hex64
     captureHash: Hex64 | None
+    # why nothing is judged, from 1.1.0
+    reason: str | None = Field(default=None, exclude_if=lambda s: s is None)
+    # the run of the target a white capture is judged beside, from 1.3.0
+    runHash: Hex64 | None = Field(default=None, exclude_if=lambda s: s is None)
 
     @model_validator(mode="after")
     def outcome_matches_fields(self) -> Self:
+        if (self.outcome == "unsupported") != (self.reason is not None):
+            raise ValueError("an unsupported verdict names its reason, and only it")
+        if (self.outcome == "unsupported") != (self.tolerance is None):
+            raise ValueError("every verdict but an unsupported one names its tolerance")
         if self.mode == "black" and (self.captureHash is not None or self.localization is not None):
             raise ValueError("a black-box verdict has no capture and no localization")
         if self.mode == "white" and self.captureHash is None:
@@ -311,6 +324,18 @@ class Verdict(Artifact):
             raise ValueError("a variant verdict names the assignment the code matches")
         if self.outcome != "variant" and self.assignment is not None:
             raise ValueError("only a variant verdict carries an assignment")
+        if self.mode == "black" and self.runHash is not None:
+            raise ValueError("a black-box verdict is its run's, and names no other")
+        since = tuple(int(x) for x in self.schemaVersion.split("."))
+        if self.mode == "white" and self.runHash is None and since >= (1, 3, 0):
+            raise ValueError("a white-box verdict names the run its capture is judged beside")
+        t = self.tolerance
+        if t is not None and t.source == "proved_bound" and (t.theorem, t.width) != (None, None):
+            raise ValueError("a proved bound is the theorem its id names, with no width")
+        if t is not None and t.source == "enclosure" and (t.theorem is None) != (t.width is None):
+            raise ValueError("an enclosure names its theorem and its width together")
+        if t is not None and t.source == "enclosure" and t.width is None and since >= (1, 4, 0):
+            raise ValueError("an enclosure names the theorem it rests on, and its width")
         return self
 
 
@@ -335,9 +360,6 @@ class Card(Artifact):
                 "human-reviewed prose carries the reviewed hash, unreviewed prose none"
             )
         return self
-
-
-LeanName = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*$")]
 
 
 class SpecEntry(Base):

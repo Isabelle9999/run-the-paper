@@ -2,6 +2,7 @@ import NN.Tensor
 import NN.Spec.Core.Context.Real
 import NN.Spec.Core.TensorReductionShape.Reductions
 import RunThePaper.Artifact.Commands
+import RunThePaper.Conform.Map
 import RunThePaper.Vectors.Grid
 
 /-!
@@ -72,14 +73,19 @@ def tokenTerm (v : Variants) (logp logpOld logpRef a : α) : α :=
   | some β => surrogate v.clip (ratio logp logpOld) a - (β : α) * klEstimate logp logpRef
   | none => surrogate v.clip (ratio logp logpOld) a
 
-/-- the GRPO objective of one group: each output's masked token terms, summed and divided by the
-output's length when `lengthNorm`, averaged over the group -/
+/-- output `i`'s term: its masked token terms, summed and divided by its length when
+`lengthNorm` -/
+def outputTerm (v : Variants) {g t : Nat} (logp logpOld logpRef : Tensor α [g, t])
+    (reward : Tensor α [g]) (mask : Tensor α [g, t]) (i : Fin g) : α :=
+  let s := Tensor.sumSpec (Tensor.ofFn fun j : Fin t =>
+    mask[(i, j)] * tokenTerm v logp[(i, j)] logpOld[(i, j)] logpRef[(i, j)] (advantage v reward i))
+  if v.lengthNorm then s / Tensor.sumSpec (Tensor.ofFn fun j : Fin t => mask[(i, j)]) else s
+
+/-- the GRPO objective of one group: each output's term averaged over the group -/
 def grpoObjective (v : Variants) {g t : Nat} (logp logpOld logpRef : Tensor α [g, t])
     (reward : Tensor α [g]) (mask : Tensor α [g, t]) : Tensor α [] :=
-  Tensor.scalar <| Tensor.sumSpec (Tensor.ofFn fun i : Fin g =>
-    let s := Tensor.sumSpec (Tensor.ofFn fun j : Fin t =>
-      mask[(i, j)] * tokenTerm v logp[(i, j)] logpOld[(i, j)] logpRef[(i, j)] (advantage v reward i))
-    if v.lengthNorm then s / Tensor.sumSpec (Tensor.ofFn fun j : Fin t => mask[(i, j)]) else s) / (g : α)
+  Tensor.scalar <| Tensor.sumSpec (Tensor.ofFn (outputTerm v logp logpOld logpRef reward mask)) /
+    (g : α)
 
 /-- equation 3 as the paper writes it, with the clipping `ε` it leaves open, at the reading of the
 other variants `paper` takes: population standard deviation and `β = 1/25` -/
@@ -202,8 +208,10 @@ def evalCase (opt : String → Option String) (ins : List (String × Vectors.Den
     (Tensor.ofFn fun i : Fin g => reward.getD i.val default) (mat mask))]⟩
 
 /-- the inputs the vectors use: a grid of small groups over short sequences, every token present,
-the degenerate cases the paper leaves open, and one output with a masked token, the only case
-where the mask's sum is not the sequence length -/
+the degenerate cases the paper leaves open, one output with a masked token, the only case
+where the mask's sum is not the sequence length, and a ratio past `1 + ε` with an advantage past
+it at either standard deviation, `√3` at the population's and `3 / 2` at the sample's, the only
+case where clipping the advantage instead of the ratio is seen -/
 def vectors : Vectors.Inputs where
   grid := {
     name := "small groups"
@@ -230,7 +238,11 @@ def vectors : Vectors.Inputs where
       ("reward", ⟨[2], #[0, 3]⟩), ("mask", ⟨[2, 2], #[1, 1, 1, 1]⟩)]),
     ("partial mask", [("logp", ⟨[2, 2], #[-1, -1, -1, -1]⟩),
       ("logpOld", ⟨[2, 2], #[-1, -2, -1, -2]⟩), ("logpRef", ⟨[2, 2], #[-2, -1, -2, -1]⟩),
-      ("reward", ⟨[2], #[1, 2]⟩), ("mask", ⟨[2, 2], #[1, 0, 1, 1]⟩)])]
+      ("reward", ⟨[2], #[1, 2]⟩), ("mask", ⟨[2, 2], #[1, 0, 1, 1]⟩)]),
+    ("advantage past the clip", [("logp", ⟨[4, 1], #[0, 0, 0, 0]⟩),
+      ("logpOld", ⟨[4, 1], #[-1 / 2, -1 / 2, -1 / 2, -1 / 2]⟩),
+      ("logpRef", ⟨[4, 1], #[0, 0, 0, 0]⟩), ("reward", ⟨[4], #[0, 0, 0, 4]⟩),
+      ("mask", ⟨[4, 1], #[1, 1, 1, 1]⟩)])]
   eval := fun {_} [_] => evalCase
 
 rtp_variant grpoObjective lengthNorm (options := [false, true]) (reason := implementation)
@@ -284,6 +296,79 @@ rtp_clause grpoObjective "the advantage of a group whose rewards are all equal, 
   (kind := constraint) (source := "sec. 4.1.2")
   (quote := "these rewards are normalized by subtracting the group average and dividing by the group standard deviation")
   (evidence := unresolved)
+
+/-- one case read as `evalCase` reads it, at the reading of an assignment, and a part of the
+objective on it -/
+def onCase (opt : String → Option String) (ins : List (String × Vectors.Dense α))
+    (part : Variants → (g t : Nat) → Tensor α [g, t] → Tensor α [g, t] → Tensor α [g, t] →
+      Tensor α [g] → Tensor α [g, t] → Except String (Vectors.Dense α)) :
+    Except String (Vectors.Dense α) := do
+  let v ← reading opt
+  let some [g] := (List.lookup "reward" ins).map (·.shape)
+    | .error "the case has no input reward of one dimension"
+  let some [_, t] := (List.lookup "logp" ins).map (·.shape)
+    | .error "the case has no input logp of two dimensions"
+  let logp ← entries ins "logp" [g, t]
+  let logpOld ← entries ins "logpOld" [g, t]
+  let logpRef ← entries ins "logpRef" [g, t]
+  let reward ← entries ins "reward" [g]
+  let mask ← entries ins "mask" [g, t]
+  let mat (a : Array α) : Tensor α [g, t] :=
+    Tensor.matrix fun i j => a.getD (i.val * t + j.val) default
+  part v g t (mat logp) (mat logpOld) (mat logpRef)
+    (Tensor.ofFn fun i : Fin g => reward.getD i.val default) (mat mask)
+
+/-- a value per output -/
+def perOutput {g : Nat} (x : Fin g → α) : Vectors.Dense α := ⟨[g], Array.ofFn x⟩
+
+/-- a value per token of each output, in row-major order -/
+def perToken {g t : Nat} (x : Fin g → Fin t → α) : Vectors.Dense α :=
+  ⟨[g, t], (Array.ofFn fun i => Array.ofFn (x i)).flatten⟩
+
+/-- the sub-computations of the objective, each with the clause it realizes and the clauses it
+consumes, each evaluated by the definition's own functions -/
+def clauses : Conform.ClauseMap where
+  entries := [
+    ⟨1, [], fun {_} [_] opt ins => onCase opt ins fun _ _ _ _ _ _ reward _ =>
+      .ok ⟨[], #[groupMean reward]⟩⟩,
+    ⟨2, [1], fun {_} [_] opt ins => onCase opt ins fun v _ _ _ _ _ reward _ =>
+      if v.stdNorm then .ok ⟨[], #[groupStd v.stdSample reward]⟩
+      else .error "the assignment divides by no standard deviation"⟩,
+    ⟨3, [1, 2], fun {_} [_] opt ins => onCase opt ins fun v _ _ _ _ _ reward _ =>
+      .ok (perOutput (advantage v reward))⟩,
+    ⟨4, [], fun {_} [_] opt ins => onCase opt ins fun _ g t logp logpOld _ _ _ =>
+      .ok (perToken fun (i : Fin g) (j : Fin t) => ratio logp[(i, j)] logpOld[(i, j)])⟩,
+    ⟨6, [4], fun {_} [_] opt ins => onCase opt ins fun v g t logp logpOld _ _ _ =>
+      match v.clip with
+      | some ε => .ok (perToken fun (i : Fin g) (j : Fin t) =>
+        clipRatio ε (ratio logp[(i, j)] logpOld[(i, j)]))
+      | none => .error "the assignment clips no ratio"⟩,
+    ⟨5, [4, 6, 3], fun {_} [_] opt ins => onCase opt ins fun v g t logp logpOld _ reward _ =>
+      .ok (perToken fun (i : Fin g) (j : Fin t) =>
+        surrogate v.clip (ratio logp[(i, j)] logpOld[(i, j)]) (advantage v reward i))⟩,
+    ⟨7, [], fun {_} [_] opt ins => onCase opt ins fun v g t logp _ logpRef _ _ =>
+      match v.kl with
+      | some _ => .ok (perToken fun (i : Fin g) (j : Fin t) =>
+        klEstimate logp[(i, j)] logpRef[(i, j)])
+      | none => .error "the assignment has no KL term"⟩,
+    ⟨9, [7], fun {α} [_] opt ins => onCase opt ins fun v g t logp _ logpRef _ _ =>
+      match v.kl with
+      | some β => .ok (perToken fun (i : Fin g) (j : Fin t) =>
+        (β : α) * klEstimate logp[(i, j)] logpRef[(i, j)])
+      | none => .error "the assignment has no KL term"⟩,
+    ⟨8, [5, 9], fun {_} [_] opt ins => onCase opt ins fun v g t logp logpOld logpRef reward _ =>
+      .ok (perToken fun (i : Fin g) (j : Fin t) =>
+        tokenTerm v logp[(i, j)] logpOld[(i, j)] logpRef[(i, j)] (advantage v reward i))⟩,
+    ⟨12, [], fun {_} [_] opt ins => onCase opt ins fun v g t _ _ _ _ mask =>
+      if v.lengthNorm then .ok (perOutput fun i : Fin g =>
+        Tensor.sumSpec (Tensor.ofFn fun j : Fin t => mask[(i, j)]))
+      else .error "the assignment divides by no length"⟩,
+    ⟨10, [8, 12], fun {_} [_] opt ins => onCase opt ins fun v _ _ logp logpOld logpRef reward mask =>
+      .ok (perOutput (outputTerm v logp logpOld logpRef reward mask))⟩,
+    ⟨11, [10], fun {_} [_] opt ins => onCase opt ins fun v _ _ logp logpOld logpRef reward mask =>
+      .ok ⟨[], #[Tensor.item (grpoObjective v logp logpOld logpRef reward mask)]⟩⟩]
+
+rtp_clause_map grpoObjective clauses
 
 rtp_property grpoObjective (status := proved) (lean := paper_eq)
 rtp_property grpoObjective (status := proved) (lean := drGrpo_eq)

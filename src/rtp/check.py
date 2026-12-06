@@ -29,8 +29,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import IO, cast
 
-from rtp import cli, contract
-from rtp.gates import store
+from rtp import cli, contract, hash, migrate
+from rtp.capture import graph
+from rtp.gates import bundle, store
+from rtp.run import record
 
 ROOT = Path(__file__).resolve().parents[2]
 LEAN = ROOT / "lean"
@@ -561,18 +563,205 @@ def lean_lint() -> bool:
     return lean_build() and run(["lake", "lint"], LEAN)[0] == 0
 
 
+def inputs(data: bytes, key: str = "inputsHash") -> str | None:
+    """the inputs hash a stored verdict names, or the hash at `key`, none when it is no JSON or
+    names none"""
+    try:
+        return bundle.txt(json.loads(data), key)
+    except ValueError:
+        return None
+
+
+def recaptured(id: str, cap: graph.Capture | record.Run) -> str:
+    """what a fresh `rtp capture` of a committed capture's target prints, or a fresh black
+    `rtp conform` of a committed run record's, torch synced for it"""
+    t = cap.target
+    ports = ",".join(f"{p}={a}" for p, a in cap.ports.items())
+    target = f"{t.repository}::{t.entry}"
+    if isinstance(cap, record.Run):
+        verb, more = "conform", ["--black"]
+    else:
+        verb, more = "capture", [a for x in cap.lowered for a in ("--lower", x)]
+    cmd = ["uv", "run", "--locked", "--group", "capture", "rtp", verb, id, target]
+    return run([*cmd, "--ports", ports, "--format", cap.format, *more])[1]
+
+
+def alike(
+    e: contract.SpecEntry, r: Path, pair: list[Path], again: str, named: dict[Path, bytes]
+) -> str | bool:  # the pair's committed files in place
+    """A fresh run whose digits differ from its committed record's, judged in its place: true when
+    it gives exactly the committed verdicts, but for the hashes that name the run, else why not.
+    Floating point is not bitwise reproducible across processors; a verdict is."""
+    wrote = [
+        ROOT / line.removeprefix("wrote ")
+        for line in again.splitlines()
+        if line.startswith("wrote ") and f"/{bundle.CAPTURES}/run." in line
+    ]
+    if len(wrote) != 1:
+        return f"{len(wrote)} fresh run records to judge, not one\n"
+    fresh = wrote[0]
+    out = cli.judged(e.id, e.module, *[fresh if q == r else q for q in pair])
+    if isinstance(out, str):
+        return out + "\n"
+
+    def key(v: dict[str, object]) -> str:  # a verdict without the hashes that name its run
+        return json.dumps(
+            {k: x for k, x in v.items() if k not in ("inputsHash", "runHash")}, sort_keys=True
+        )
+
+    got = sorted(key(v.model_dump(mode="json")) for v in out)
+    want = sorted(key(json.loads(data)) for data in named.values())
+    if got != want:
+        return "its verdicts differ from the committed ones:\n" + "\n".join(got) + "\n"
+    was = migrate.load(r.read_text(encoding="utf-8"), record.Run).outputs or []  # committed
+    now = migrate.load(fresh.read_text(encoding="utf-8"), record.Run).outputs or []
+    for i, (x, y) in enumerate(zip(was, now, strict=False)):  # same verdicts, same cases
+        if x != y:
+            a, b = (json.dumps(o.model_dump(mode="json")) for o in (x, y))
+            print(f"{r.relative_to(ROOT).as_posix()}: case {i} committed {a}, fresh {b}")
+    print(f"{r.relative_to(ROOT).as_posix()}: a fresh run differs in its digits, not its verdict")
+    return True
+
+
+def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path]]:
+    """Every committed capture and run record judged again, after a fresh export and suite run.
+
+    A capture or a run record of a file of this repository is first made again (`recaptured`),
+    which must write that record byte for byte, or for a run record give exactly its committed
+    verdicts (`alike`); one of a repository target is not made again here, so it is refused.
+    Each record is put back in place and
+    `rtp_conform` judges it as `rtp conform` did: the verdicts it prints are exactly the committed
+    verdicts whose inputs
+    hash names the record, byte for byte, and a record no committed verdict names is a finding.
+    A capture is judged beside the one run record its verdicts name, which must be committed and
+    is made again as a black run of the same target; such a run is no record of its own unless a
+    verdict's inputs hash names it.
+    The suite of each variant it prints is the one `rtp_vectors` writes for its assignment. A file
+    of `captures/` that reads as neither a capture nor a run record is no record. Gives what is
+    wrong, and the committed verdicts and suites judged here.
+    """
+    models: dict[str, type[graph.Capture | record.Run]] = {
+        "capture": graph.Capture,
+        "run": record.Run,
+    }
+    held: list[tuple[Path, graph.Capture | record.Run]] = []
+    for p in sorted(before):
+        kind = p.name.split(".")[0]
+        if p.parent.name != bundle.CAPTURES or p.parent.parent.parent != art or kind not in models:
+            continue
+        with contextlib.suppress(ValueError, TypeError):  # no record
+            held.append((p, migrate.load(before[p].decode("utf-8"), models[kind])))
+    if not held:
+        return [], set()
+    entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
+    specs = {e.id.removeprefix("rtp:"): e for e in entries}
+    bad: list[str] = []
+    judged: set[Path] = set()
+    docs = dict(held)
+    verdicts = [
+        (q, data.replace(b"\r\n", b"\n"))  # git stores lf
+        for q, data in before.items()
+        if q.parent.name == store.STORE and q.name.startswith("verdict.")
+    ]
+    beside = {(q.parent.parent, inputs(data, "runHash")) for q, data in verdicts}
+    own = {(q.parent.parent, inputs(data)) for q, data in verdicts}
+    for p, doc in held:
+        folder, rel = p.parent.parent, p.relative_to(ROOT).as_posix()
+        named = {
+            q: data
+            for q, data in verdicts
+            if q.parent == folder / store.STORE and inputs(data) == p.name.split(".")[1]
+        }
+        if not named and (folder, p.name.split(".")[1]) in beside:
+            continue  # judged with the capture it is beside
+        judged |= named.keys()
+        if not named:
+            bad.append(f"{rel}: no committed verdict names it")
+        e = specs.get(folder.name)
+        if e is None:
+            bad.append(f"{rel}: specs.json lists no spec of {folder.name}")
+            continue
+        runs = sorted({inputs(data, "runHash") or "" for data in named.values()})
+        pair = [p]
+        if isinstance(doc, graph.Capture):
+            if not named:
+                continue  # no run to judge it beside, and refused above
+            q = folder / bundle.CAPTURES / f"run.{runs[0]}.json"
+            if len(runs) != 1 or q not in docs:
+                says = f"{len(runs)} run records, not one" if len(runs) != 1 else ""
+                says = says or f"the run record {q.name}, which is not committed"
+                bad.append(f"{rel}: its verdicts name {says}")
+                continue
+            pair.append(q)
+        for r in pair:
+            if r != p and (folder, r.name.split(".")[1]) in own:
+                continue  # made again as a record of its own
+            at, it = r.relative_to(ROOT).as_posix(), docs[r]
+            what = "run" if isinstance(it, record.Run) else "capture"
+            if it.target.commit.startswith("sha256:"):
+                again = recaptured(e.id, it)
+                if f"wrote {at}" not in again.splitlines():
+                    for q in pair:
+                        q.write_bytes(before[q])
+                    same = isinstance(it, record.Run) and alike(e, r, pair, again, named)
+                    if same is not True:
+                        why = same if isinstance(same, str) else ""
+                        bad.append(
+                            f"{at}: a fresh {what} of its target does not write it\n{again}{why}"
+                        )
+            elif named:  # one no verdict names is refused above
+                bad.append(
+                    f"{at}: a {what} of a repository target is not made again here,"
+                    " so it cannot be committed"
+                )
+        for r in pair:
+            r.write_bytes(before[r])
+        out = cli.judged(e.id, e.module, *pair)
+        if isinstance(out, str):
+            bad.append(f"{rel}: rtp_conform did not judge it\n{out}")
+            continue
+        for v in filter(cli.variant, out):
+            s = cli.assigned(e.id, v)
+            q = folder / f"vectors.{v.tolerance.id if v.tolerance else ''}.json"
+            judged.add(q)
+            text = s if isinstance(s, str) else hash.canonical(s.model_dump(mode="json")) + "\n"
+            if before.get(q, b"").replace(b"\r\n", b"\n") != text.encode("utf-8"):  # git stores lf
+                at = q.relative_to(ROOT).as_posix()
+                bad.append(f"{at}: is not the suite rtp_vectors writes for the variant\n{text}")
+        printed = {
+            folder / store.STORE / f"verdict.{hash.hash_of(v)}.json": (
+                hash.canonical(v.model_dump(mode="json")) + "\n"
+            ).encode("utf-8")
+            for v in out
+        }
+        for q in sorted(printed.keys() | named.keys()):
+            at = q.relative_to(ROOT).as_posix()
+            if q not in named:
+                bad.append(f"{at}: a fresh rtp_conform of {rel} prints it, not committed")
+            elif q not in printed:
+                bad.append(f"{at}: no fresh rtp_conform of {rel} prints it")
+            elif named[q] != printed[q]:
+                bad.append(f"{at}: differs from what a fresh rtp_conform of {rel} prints")
+    return bad, judged
+
+
 def export_current() -> bool:
-    """`artifacts/` holds exactly what a fresh export and suite run write, byte for byte.
+    """`artifacts/` holds exactly what a fresh export, suite run and conformance run write.
 
     The export and then the suites run in place, on the tree cleared of its files, so every file
-    the run leaves is one it wrote; the tree is put back after, so the gate leaves it as it was. A
+    the run leaves is one it wrote; then `rtp_conform` judges every committed capture and run
+    record again (`conformed`). The tree is put back after, so the gate leaves it as it was. A
     run that cannot start (a `specs.json` it cannot open or read, a `lake` it cannot start) fails
-    the gate with its reason.
+    the gate with its reason. The gate's reports and every file of a spec's `captures/` are no
+    export's, and a committed verdict is one only when it names a record judged again.
     """
     art = ROOT / "artifacts"
     before = {p: p.read_bytes() for p in art.rglob("*") if p.is_file()}
     folders = {p for p in art.rglob("*") if p.is_dir()}
     step = "export"
+    fresh: dict[Path, bytes] = {}  # what the export and the suites wrote
+    found: list[str] = []
+    judged: set[Path] = set()
     try:
         for p in before:
             p.unlink()
@@ -580,6 +769,10 @@ def export_current() -> bool:
         if code == 0:
             step = "vectors"
             code = cli.vectors([])
+        fresh = {p: p.read_bytes() for p in art.rglob("*") if p.is_file()}
+        if code == 0:
+            step = "conform"
+            found, judged = conformed(art, before)
     except (OSError, ValueError, TypeError, KeyError) as x:
         print(f"export: rtp {step} did not run\n{x}")
         code = 1
@@ -593,24 +786,28 @@ def export_current() -> bool:
             p.write_bytes(data)
     if code != 0:
         return False
-    written = set(after)
+    written = set(fresh)
     bad = [
         f"{p.relative_to(ROOT).as_posix()}: not committed" for p in sorted(written - before.keys())
     ]
     bad += [
         f"{p.relative_to(ROOT).as_posix()}: differs from a fresh export"
         for p in sorted(written & before.keys())
-        if before[p] != after[p]
+        if before[p] != fresh[p]
     ]
     bad += [
         f"{p.relative_to(ROOT).as_posix()}: no spec exports it"
         for p in sorted(before.keys() - written)
         if not (
-            p.parent.name == store.STORE
-            and p.parent.parent.parent == art
-            and p.name.startswith("gate.")
-        )  # a run's report
+            p.parent.parent.parent == art
+            and (
+                (p.parent.name == store.STORE and p.name.startswith("gate."))  # a run's report
+                or p.parent.name == bundle.CAPTURES  # what a conformance run judged
+            )
+        )
+        and p not in judged  # a verdict of a record judged again
     ]
+    bad += found
     for line in bad:
         print(line)
     return not bad

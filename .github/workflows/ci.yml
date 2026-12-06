@@ -57,6 +57,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - name: unprivileged user namespaces for the target sandbox, where the runner restricts them
+        run: if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi
       - name: elan at a pinned release, then the toolchain lean/lean-toolchain names
         if: matrix.lean
         run: |

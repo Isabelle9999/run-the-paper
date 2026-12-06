@@ -149,7 +149,7 @@ def request(tmp_path: Path, target: str = TARGET, **over: object) -> dict[str, A
         "root": str(tmp_path),
         "ports": {"x": "a", "y": "b"},
         "format": "binary64",
-        "graphs": [one, two],
+        "graphs": [{"case": 1, "inputs": one}, {"case": 2, "inputs": two}],
         "later": [[], []],
         "lower": [],
         "adapter": str(tmp_path / "adapter.py"),
@@ -318,7 +318,7 @@ def test_the_child_refuses_an_export_that_does_not_compute_what_the_function_doe
 ) -> None:
     """a program that differs from the call in one entry, its dtype, its shape or one bit, as a
     target that asks whether it is traced gives"""
-    why = "the exported graph does not compute what the function does on the case's inputs"
+    why = "the exported graph does not compute what the function does on the inputs of case 1"
     drifts: list[Callable[[Any], object]] = [
         lambda y: Tensor([v + 1 for v in y.data], y.shape),
         lambda y: Tensor(y.data, y.shape, "torch.float32"),
@@ -398,6 +398,10 @@ def test_the_child_compares_the_export_with_the_call_on_every_later_case_of_a_sh
     }
     assert capsys.readouterr().err == "the target prints\n" * 5  # case 6 and the wide shape never
     assert len([s for s in seen if s[0] == "export"]) == 3
+    first = request(tmp_path, PROBE, later=[[], []])
+    first["graphs"][1] = {"case": 4, "inputs": case(4, "7", "1")["inputs"]}
+    why = "the exported graph does not compute what the function does on the inputs of case 4"
+    assert run(first)["rejection"]["reason"] == why  # the first case of a shape, by its number
     unpaired = request(tmp_path, PROBE, later=later[:1])  # a shape without its later cases
     assert run(unpaired)["rejection"]["reason"].startswith("ValueError: zip()")
 

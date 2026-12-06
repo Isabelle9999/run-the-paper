@@ -196,6 +196,62 @@ digits differ is judged in the committed record's place and must print exactly
 the committed verdicts but for the hashes that name the run; the check prints
 the cases that differ.
 
+## Benchmark
+
+A committed verdict is evidence only while what it is expected to say is
+frozen apart from it. `benchmark/cases/<name>.json` is one
+`contract.BenchCase`, its canonical text and one newline: the spec, the
+target as `rtp conform` takes it and the commit its verdicts record, the
+mode, the format, the ports and the lowering, and what the verdicts are
+expected to say, the outcome, the clause and the node for a white
+structural case only, the distinct assignments for a variant case only, the
+reason for an unsupported case only, one tolerance per expected verdict in
+the order of the assignments and none for an unsupported case, and the
+source of the case (`reference`, `mutant`, or a row of the public
+discrepancy dataset). The node, the reason and the tolerances are required
+from schema 1.5.0, so a case of an earlier minor validates and is judged as
+written; `schema/case.schema.json` is its schema, though a case is no kind
+`latest.json` names. A clause or a variant of another
+spec, and a black case that lowers, are refused. `benchmark/manifest.json`
+pins every case file by the digest `rtp_conform` takes of a record, the
+SHA-256 of its text without the final newline, and is written only by
+`rtp bench --freeze`.
+
+`uv run rtp bench` reads the manifest and the cases first and stops on any
+problem: a case file the manifest does not name, a name with no file, a
+digest that differs, a file that is not its canonical case. Then each case,
+in file name order, is judged. Where the record a fresh run of it is made on
+is committed, a file of `captures/` of its mode naming the spec, the default
+suite, the target, the format, the ports and the lowering, its verdicts are
+the committed verdicts whose inputs hash names that record, a white
+verdict's run is the committed run record its run hash names, and each
+variant's suite is the committed suite its tolerance names; a second such
+record, a file of `captures/` or `verdicts/` that does not read, no verdict
+naming the record, a run or a variant suite not committed fails the case. Lean and
+the sandbox are not needed there, so the check runs on Windows, and the
+`export` check, which makes every committed record and its verdicts again,
+is what holds them to a fresh run; `rtp bench --fresh` reads no committed
+record and so holds every case to one. Where no record is committed, or
+under `--fresh`, the case is
+captured or run through the same steps as `rtp conform`, a capture beside a
+black run of its target, the records written
+into a temporary folder and judged there by `rtp_conform`, so a run leaves
+`artifacts/` as it was; the suite of each variant verdict is asked of
+`rtp_vectors` and refused, as `rtp conform` refuses it, unless it is the
+suite the verdict's tolerance names, and it is not written. Either way each
+verdict is held to the six rules the conformance gate applies to a verdict:
+evidence, outcome, assignment, localization, tolerance and contradiction,
+the outcome rule refusing every black structural verdict. A
+case matches when the summaries of the verdicts printed, the outcome, the
+localization's clause and the assignment as `name=option`, the whole reason
+where the case is unsupported, the localization's node and the tolerance in
+canonical form where the case pins them, with the mode or the target commit where it
+is not the case's, equal the expected ones in any order, so an unsupported
+case matches no failure but the one it names; a failed step is a summary of
+its own and never matches. Each row ends with `(committed)` where its
+observed verdicts were read from committed records and `(fresh)` where they
+were made by this run.
+
 ## Gates
 
 `src/rtp/gates/` holds one module per gate, each a function from one spec's

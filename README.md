@@ -108,6 +108,54 @@ a judged case is `unsupported`. The export check makes every committed
 capture and run record of a file target again, runs `rtp_conform` on each
 again and fails on a verdict it no longer prints.
 
+The benchmark freezes what those runs are expected to say, apart from the
+runs themselves: one case per target and options under `benchmark/cases/`,
+pinned by `benchmark/manifest.json`:
+
+```powershell
+uv run rtp bench            # every case judged, expected against observed
+uv run rtp bench --fresh    # every case captured or run and judged again; no committed record read
+uv run rtp bench --freeze   # benchmark/manifest.json from the case files; runs no case
+```
+
+`rtp bench` reads a case whose record is committed under `captures/` (the
+record of its mode that names the spec, the default suite, the target, the
+format, the ports and the lowering a fresh run names) from that record, the
+committed verdicts that name it, the committed run a white verdict is judged
+beside and the committed suite each variant names,
+with neither Lean nor the sandbox. Such a read only checks the committed
+verdicts against the conformance rules: a verdict is held to a fresh run
+only by the `export` check, which makes each such record and its verdicts
+again, or by `--fresh`. A case with no committed record, or every case under
+`--fresh`, is captured or run
+as `rtp conform` would, judged by `rtp_conform` in a temporary folder, and
+a variant is refused whose tolerance does not name the suite `rtp_vectors`
+writes for its assignment. Either way every verdict is held to the
+conformance gate's evidence, outcome, assignment, localization, tolerance and
+contradiction rules over the records it names, nothing is
+written under `artifacts/`, and one row per case is printed:
+its name, the verdicts it
+expects (the outcome, the clause and the node a white structural verdict is
+localized at, each assignment a variant matches, the reason an unsupported
+verdict names, in full, and each judged verdict's tolerance in canonical
+form), `==` or `!=`, and the verdicts observed, with the mode or target
+commit when it is not the case's, or the step that failed, and `(committed)`
+or `(fresh)`, where the observed verdicts came from. It exits 1 when any case differs, and before any case runs when a
+case file is not its canonical case or the manifest does not pin exactly
+the case files by their digests. A case is evidence: it changes only in a
+commit that says why and names the digest it replaces, with the manifest
+written again by `--freeze`.
+
+`uv run python benchmark/import/scicoqa.py` imports the executable subset of
+the public discrepancy dataset `UKPLab/scicoqa`, downloaded by hand into
+`private/scicoqa/` and never committed: a row whose human finding is a
+computable change of a method a spec states, with a curated entry point and
+expectation in `benchmark/import/scicoqa.json`, becomes a case expecting the
+code to depart from the paper; every other row is printed with each reason
+it is not one, and then the subset's size and the file's digest.
+`docs/adr/0008-benchmark-subset.md` gives the rules and the record: 0 of the
+real file's 92 rows, since no row's paper is one a spec cites.
+
 The client `rtp.vectors.check.run` judges one suite against one function
 and needs no Lean. The function takes one keyword argument per input port,
 as nested lists unless an adapter is given (`adapt=lambda r:
@@ -156,6 +204,7 @@ stops at the first failure:
 | `lean-lint` | a finding of Batteries' environment linters (`lake lint`) |
 | `export` | a committed spec document, vector suite or `latest.json` that differs from what a fresh `rtp export` and `rtp vectors` of `specs.json` write, one they write that is not committed, or a committed file neither writes, but for the gate's reports and what `rtp conform` captured under `captures/` |
 | `gates` | a finding of any gate on a committed artifact: a document its model refuses, a part that does not belong or resolve, an axiom a record claims beyond the kernel's three or a pin this repository does not hold, a name or a hash that does not bind, a suite case whose enclosure is empty or misses its shape, whose ports are not the signature's at one size per dimension, or an exact suite that widens or is not at format exact, a verdict whose capture or run record is not under `captures/` for its mode, does not hash to its name or names another spec, suite or target, a file of `captures/` that is no capture or run record a verdict names, a judged outcome with no suite, on a record that rejects or on a run whose target raised on a judged case, a black `structural` one, an unsupported one without a reason or with a tolerance, a variant that leaves a variant open or sits at the default assignment, a localization at a node the capture's graphs lack or with another node's code, a `consistent` tolerance that is not the suite's enclosure, a `consistent` or `variant` enclosure that does not rest on `within_sound` or whose width is not the widest enclosure of the suite it names, a `structural` one that is not `apart_sound` or a `numerical` one that is not the theorem of a property the spec proves, or a committed gate report that is not the one a fresh run writes; the corpus report names the coverage values no spec carries yet and fails nothing |
+| `bench` | a frozen benchmark case whose `rtp bench` verdicts differ from what it expects, a case file that is not its canonical case, or a manifest that does not pin exactly the case files by their digests; it runs `rtp bench` with the `capture` group synced, so it needs torch, and a Lean build only for a case whose record is not committed |
 | `mutation` | more than 20% of the substrate's mutants surviving its tests, or a mutant not tested; four workers, each a clone of the committed tree, test mutants in parallel, so uncommitted changes are refused |
 | `mutation-1` … `mutation-4` | the same for one of four groups of the substrate's modules, balanced by mutant count; run only when named |
 

@@ -21,7 +21,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 from rtp import hash
 
-SCHEMA_VERSION = "1.4.0"
+SCHEMA_VERSION = "1.5.0"
 
 
 def lowest_terms(s: str) -> str:
@@ -326,16 +326,88 @@ class Verdict(Artifact):
             raise ValueError("only a variant verdict carries an assignment")
         if self.mode == "black" and self.runHash is not None:
             raise ValueError("a black-box verdict is its run's, and names no other")
-        since = tuple(int(x) for x in self.schemaVersion.split("."))
+        since = semver(self.schemaVersion)
         if self.mode == "white" and self.runHash is None and since >= (1, 3, 0):
             raise ValueError("a white-box verdict names the run its capture is judged beside")
-        t = self.tolerance
-        if t is not None and t.source == "proved_bound" and (t.theorem, t.width) != (None, None):
-            raise ValueError("a proved bound is the theorem its id names, with no width")
-        if t is not None and t.source == "enclosure" and (t.theorem is None) != (t.width is None):
-            raise ValueError("an enclosure names its theorem and its width together")
-        if t is not None and t.source == "enclosure" and t.width is None and since >= (1, 4, 0):
-            raise ValueError("an enclosure names the theorem it rests on, and its width")
+        if self.tolerance is not None:
+            holds(self.tolerance, since)
+        return self
+
+
+def semver(version: str) -> tuple[int, ...]:
+    """a version as it is compared"""
+    return tuple(int(x) for x in version.split("."))
+
+
+def holds(t: Tolerance, since: tuple[int, ...]) -> None:
+    """a tolerance names what its source needs, or raises"""
+    if t.source == "proved_bound" and (t.theorem, t.width) != (None, None):
+        raise ValueError("a proved bound is the theorem its id names, with no width")
+    if t.source == "enclosure" and (t.theorem is None) != (t.width is None):
+        raise ValueError("an enclosure names its theorem and its width together")
+    if t.source == "enclosure" and t.width is None and since >= (1, 4, 0):
+        raise ValueError("an enclosure names the theorem it rests on, and its width")
+
+
+class BenchCase(Artifact):
+    """One target of `rtp conform` and the verdicts a run of it is expected to print."""
+
+    spec: SpecId
+    target: str
+    commit: str
+    mode: Literal["white", "black"]
+    format: Literal["binary32", "binary64"]
+    ports: dict[Name, str]
+    lower: list[Literal["log_softmax"]]
+    outcome: Outcome
+    clause: ClauseId | None
+    assignments: list[ByVariant]
+    source: Annotated[str, Field(pattern=r"^(reference|mutant|scicoqa:[0-9a-f]{8})$")]
+    # required of an unsupported case from 1.5.0
+    reason: str | None = Field(default=None, exclude_if=lambda s: s is None)
+    # the node of a white structural verdict, from 1.5.0
+    node: Nat | None = Field(default=None, exclude_if=lambda s: s is None)
+    # one per expected verdict, none of an unsupported one, from 1.5.0
+    tolerances: list[Tolerance] | None = Field(default=None, exclude_if=lambda s: s is None)
+
+    @model_validator(mode="after")
+    def expects_what_a_verdict_says(self) -> Self:
+        since = semver(self.schemaVersion)
+        unsupported = self.outcome == "unsupported"
+        if (self.reason is not None and not unsupported) or (
+            unsupported and self.reason is None and since >= (1, 5, 0)
+        ):
+            raise ValueError("an unsupported case names the reason it expects, and only it")
+        localized = self.outcome == "structural" and self.mode == "white"
+        if (self.clause is not None) != localized:
+            raise ValueError("a case names a clause exactly when it is white and structural")
+        if (self.node is not None and self.clause is None) or (
+            self.clause is not None and self.node is None and since >= (1, 5, 0)
+        ):
+            raise ValueError("a case names a node exactly when it names a clause")
+        if self.mode == "black" and self.outcome == "structural":
+            raise ValueError("a black case is never structural: no verdict over a run can be")
+        if self.outcome != "variant" and self.assignments:
+            raise ValueError("only a variant case names assignments")
+        if self.outcome == "variant" and not all(self.assignments or [{}]):
+            raise ValueError("a variant case names every assignment it expects, none empty")
+        seen = [hash.canonical(a) for a in self.assignments]
+        if len(set(seen)) != len(seen):
+            raise ValueError("an assignment repeats")
+        ids = [k for a in self.assignments for k in a] + ([self.clause] if self.clause else [])
+        if not all(i.startswith(self.spec + ":") for i in ids):
+            raise ValueError(f"a clause or a variant is not of {self.spec}")
+        if self.mode == "black" and self.lower:
+            raise ValueError("a black case runs the code, so it lowers nothing")
+        n = 0 if unsupported else len(self.assignments or [{}])
+        if (self.tolerances is None and since >= (1, 5, 0)) or (
+            self.tolerances is not None and len(self.tolerances) != n
+        ):
+            raise ValueError(
+                "a case names one tolerance per verdict it expects, none if unsupported"
+            )
+        for t in self.tolerances or []:
+            holds(t, since)
         return self
 
 
@@ -401,8 +473,9 @@ MODELS: dict[str, type[Artifact]] = {
     "verdict": Verdict,
     "card": Card,
 }
+SCHEMAS: dict[str, type[Artifact]] = {**MODELS, "case": BenchCase}  # a case is no artifact kind
 
 
 def json_schema(name: str) -> str:
-    """The JSON Schema of one artifact model, as deterministic text."""
-    return json.dumps(MODELS[name].model_json_schema(), indent=2, sort_keys=True) + "\n"
+    """The JSON Schema of one model of `SCHEMAS`, as deterministic text."""
+    return json.dumps(SCHEMAS[name].model_json_schema(), indent=2, sort_keys=True) + "\n"

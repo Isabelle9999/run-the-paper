@@ -20,6 +20,9 @@ enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in th
   have or lacks, a kind the evaluator does not evaluate, graphs that differ across shapes, more
   than 1024 assignments, a case with no graph or a graph that does not evaluate, an output whose
   shape on a judged case is not the suite's;
+- `unsupported`, `the run records <m> outputs for the suite's <n> cases`: the run of the same
+  target beside the capture, a short one or one with no outputs, records another number of outputs
+  than the suite has cases, checked before any output is compared;
 - `unsupported`, `the target's outputs do not lie in its captured graph's enclosure at case <n>`:
   the run of the same target beside the capture, its outputs as a black box, has on judged case
   `n`, counted from 1, no finite value of the output's shape, or one outside the output's
@@ -478,6 +481,8 @@ the IEEE carrier on every judged case: a finite value of its shape, every entry 
 bounds. A graph judged white gives at least what the code returns, which catches a lowering that
 differs from the eager kernel; the target writes both records, so this is no check of good faith -/
 def ran (j : Judge) (r : Run) (vals : List Values) (out : Nat) : Except String Unit := do
+  unless r.outputs.length == j.base.cases.length do
+    throw s!"the run records {r.outputs.length} outputs for the suite's {j.base.cases.length} cases"
   for ((c, v), k) in (j.base.cases.zip vals).zipIdx do
     let e := v.ieee.getD out none'
     let inside := match r.outputs[k]? with
@@ -486,8 +491,6 @@ def ran (j : Judge) (r : Run) (vals : List Values) (out : Nat) : Except String U
       | _ => false
     if c.out.isSome && !inside then
       throw s!"the target's outputs do not lie in its captured graph's enclosure at case {k + 1}"
-  unless r.outputs.length == j.base.cases.length do
-    throw s!"the run records {r.outputs.length} outputs for the suite's {j.base.cases.length} cases"
 
 /-- a verdict over inputs of digest `h`: the target, the mode, the capture, an outcome with its
 fields -/

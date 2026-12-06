@@ -162,6 +162,23 @@ def test_command_gates_follow_the_exit_code(
     assert not any(gate() for gate in simple)
 
 
+def test_bench_runs_rtp_bench_with_torch(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[list[str]] = []
+
+    def run(cmd: list[str], code: int) -> tuple[int, str]:
+        seen.append(cmd)
+        return code, ""
+
+    for code in (0, 1):
+        monkeypatch.setattr(check, "run", lambda cmd, _cwd=None, c=code: run(cmd, c))
+        assert check.bench() is (code == 0)
+    uv = ["uv", "run", "--locked", "--group", "capture", "rtp", "bench"]
+    assert seen == [uv, uv]
+    order = [n for n, _ in check.GATES if not n.startswith("mutation-")]  # groups run when named
+    assert order[-4:] == ["gates", "bench", "nanoda", "mutation"]
+    assert "bench" not in check.OPT_IN
+
+
 def test_tests_measure_branch_coverage(monkeypatch: pytest.MonkeyPatch) -> None:
     commands: list[list[str]] = []
 

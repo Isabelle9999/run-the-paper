@@ -102,7 +102,7 @@ def tests() -> bool:
 
 def schema_current() -> bool:
     ok = True
-    for name in contract.MODELS:
+    for name in contract.SCHEMAS:
         path = ROOT / "schema" / f"{name}.schema.json"
         if not path.exists() or path.read_text(encoding="utf-8") != contract.json_schema(name):
             print(f"schema/{name}.schema.json is stale: run `uv run rtp schema`")
@@ -973,6 +973,12 @@ def nanoda() -> bool:
         return all(oks)
 
 
+def bench() -> bool:
+    """`rtp bench`, torch synced for it: every frozen case judged, from its committed record where
+    `export` makes that again, else run again as `recaptured` runs one"""
+    return run(["uv", "run", "--locked", "--group", "capture", "rtp", "bench"])[0] == 0
+
+
 MUTATION_SURVIVAL_LIMIT = "20"  # percent; a score of 80 or more
 MUTATION_SHARDS = 4  # one ci check each, so each finishes inside the job limit
 WORKERS = 4  # parallel clones per run; a public ci runner has four cores
@@ -1113,6 +1119,7 @@ GATES: list[tuple[str, Callable[[], bool]]] = [
     ("lean-lint", lean_lint),
     ("export", export_current),
     ("gates", gates_current),
+    ("bench", bench),
     ("nanoda", nanoda),
     ("mutation", mutation),
     *[(f"mutation-{k}", lambda k=k: mutation(k)) for k in range(1, MUTATION_SHARDS + 1)],

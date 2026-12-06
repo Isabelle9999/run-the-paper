@@ -119,6 +119,40 @@ def test_a_tolerance_of_an_earlier_minor_loads_as_written() -> None:
         migrate.load(json.dumps(dict(doc, schemaVersion=contract.SCHEMA_VERSION)), contract.Verdict)
 
 
+def test_a_case_of_an_earlier_minor_loads_as_written() -> None:
+    """a 1.2.0 unsupported case names no reason, a 1.4.0 structural one no node and no case a
+    tolerance; from 1.5.0 each is named"""
+    doc: dict[str, object] = {
+        "schemaVersion": "1.2.0",
+        "spec": "rtp:grpo",
+        "target": "pkg/t.py::f",
+        "commit": "c",
+        "mode": "white",
+        "format": "binary64",
+        "ports": {},
+        "lower": [],
+        "outcome": "unsupported",
+        "clause": None,
+        "assignments": [],
+        "source": "mutant",
+    }
+    c = migrate.load(json.dumps(doc), contract.BenchCase)
+    assert (c.schemaVersion, c.reason, c.tolerances) == ("1.2.0", None, None)
+    assert c.model_dump(mode="json") == doc
+    now = dict(doc, schemaVersion=contract.SCHEMA_VERSION, tolerances=[])
+    with pytest.raises(ValueError, match="names the reason it expects"):
+        migrate.load(json.dumps(now), contract.BenchCase)
+    found = dict(doc, schemaVersion="1.4.0", outcome="structural", clause="rtp:grpo:c7")
+    c = migrate.load(json.dumps(found), contract.BenchCase)
+    assert (c.node, c.model_dump(mode="json")) == (None, found)
+    proved = [{"source": "proved_bound", "id": "p"}]
+    now = dict(found, schemaVersion=contract.SCHEMA_VERSION, tolerances=proved)
+    with pytest.raises(ValueError, match="names a node exactly when it names a clause"):
+        migrate.load(json.dumps(now), contract.BenchCase)
+    with pytest.raises(ValueError, match="one tolerance per verdict it expects"):
+        migrate.load(json.dumps(dict(now, node=48, tolerances=None)), contract.BenchCase)
+
+
 def test_repeated_keys_are_refused_at_every_depth() -> None:
     text = json.dumps(minimal())
     top = text.replace('"title":', '"title": "x", "title":', 1)

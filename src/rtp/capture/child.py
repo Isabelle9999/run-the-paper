@@ -184,19 +184,17 @@ def run(torch: Any, req: dict[str, Any]) -> dict[str, Any]:
     later = req["later"]  # required, so no comparison is skipped
     try:
         for g, rest in zip(req["graphs"], later, strict=True):
-            xs = tensors(g)
+            xs = tensors(g["inputs"])
             ep = torch.export.export(model, xs, strict=True)
             if any(s.kind.name != "USER_OUTPUT" for s in ep.graph_signature.output_specs):
                 return reject("torch.export", "the export mutates an input or state")
-            if bits(ep.module()(*xs)) != bits(model(*xs)):  # before lowering, which may round
-                return reject("torch.export", f"{why} on the case's inputs")
-            for c in rest:  # every later judged case of the shape
+            for c in [g, *rest]:  # the first and every later judged case of the shape
                 ys = tensors(c["inputs"])
-                if bits(ep.module()(*ys)) != bits(model(*ys)):
+                if bits(ep.module()(*ys)) != bits(model(*ys)):  # before lowering, which may round
                     return reject("torch.export", f"{why} on the inputs of case {c['case']}")
             if "log_softmax" in req["lower"]:
                 ep = ep.run_decompositions({torch.ops.aten.log_softmax.int: naive})
-            shapes = {names[q]: g[names[q]]["shape"] for q in order}
+            shapes = {names[q]: g["inputs"][names[q]]["shape"] for q in order}
             graphs.append({"shapes": shapes, "nodes": graph(torch, adapter, model, ep, req)})
     except Exception as e:
         return reject("torch.export", f"{type(e).__name__}: {e}")

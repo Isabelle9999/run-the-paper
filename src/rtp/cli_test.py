@@ -20,6 +20,7 @@ from typing import Any, Self
 import pytest
 
 from rtp import cli, contract, hash
+from rtp.bench_test import EARLIER, put
 from rtp.capture import child, graph
 from rtp.capture.child_test import request as child_request
 from rtp.capture.graph_test import op, output, port, ref
@@ -54,6 +55,7 @@ def test_schema_writes_one_file_per_model(tmp_path: Path) -> None:
     assert cli.schema(tmp_path) == 0
     assert sorted(p.name for p in tmp_path.iterdir()) == [
         "card.schema.json",
+        "case.schema.json",
         "spec.schema.json",
         "vectors.schema.json",
         "verdict.schema.json",
@@ -1084,7 +1086,7 @@ def exported(req: dict[str, Any]) -> str:
     """what the child writes for a request: per shape, the port and its exp"""
     graphs = []
     for g in req["graphs"]:
-        shape = tuple(g["logp"]["shape"])
+        shape = tuple(g["inputs"]["logp"]["shape"])
         nodes = [
             port("logp", shape),
             op("e", "aten.exp.default", ref("logp"), shape=shape, kind={"kind": "exp"}),
@@ -1149,7 +1151,7 @@ def test_capture_writes_a_capture_of_the_default_suite_s_shapes(
     assert (req["file"], req["root"]) == (str(tmp_path / "pkg" / "t.py"), str(tmp_path))
     assert (req["function"], req["ports"], req["lower"]) == ("f", {"logp": "logp"}, [])
     assert req["adapter text"] == "the adapter\n"
-    assert req["graphs"] == [{"logp": {"shape": [1], "data": ["1/2"]}}]
+    assert req["graphs"] == [{"case": 1, "inputs": {"logp": {"shape": [1], "data": ["1/2"]}}}]
     name = f"capture.{hash.hash_of(c)}.json"
     assert capsys.readouterr().out == f"wrote artifacts/grpo/captures/{name}\n"
 
@@ -1163,8 +1165,8 @@ def test_one_graph_is_captured_per_shape_of_the_suite(
     monkeypatch.setattr(cli, "sandbox", sandbox(seen))
     assert cli.capture("rtp:grpo", "pkg/t.py::f", {}, "binary64", []) == 0
     assert seen[0]["graphs"] == [  # the first judged case of each shape, an unjudged one none
-        {"logp": {"shape": [1], "data": ["1/2"]}},
-        {"logp": {"shape": [2], "data": ["1/2", "1/2"]}},
+        {"case": 1, "inputs": {"logp": {"shape": [1], "data": ["1/2"]}}},
+        {"case": 2, "inputs": {"logp": {"shape": [2], "data": ["1/2", "1/2"]}}},
     ]
     graphs = captured(folder).graphs
     assert graphs is not None
@@ -1192,6 +1194,7 @@ def test_every_later_judged_case_of_a_shape_is_sent_to_be_compared(
         [{"case": 5, "inputs": {"logp": {"shape": [2], "data": ["5", "5"]}}}],
     ]
     assert len(req["graphs"]) == len(req["later"])  # one list a shape, in the same order
+    assert [g["case"] for g in req["graphs"]] == [1, 2]  # the first of each shape, numbered too
     why = "the exported graph does not compute what the function does on the inputs of case 7"
     refusal = {"operator": "torch.export", "source": "pkg/t.py", "reason": why}
     monkeypatch.setattr(cli, "sandbox", sandbox([], (0, json.dumps({"rejection": refusal}), "")))
@@ -1432,14 +1435,14 @@ OWN = {  # the variant's own suite
     "theorem": "RunThePaper.Conform.within_sound",
     "width": str(cli.width(VARIANT)),
 }
-Printed = Callable[[str], tuple[int, str, str]]
+Printed = Callable[..., tuple[int, str, str]]
 
 
 def judge(
     seen: list[list[str]], printed: Printed, build: int = 0, vectors: Printed = lambda _: SUITE
 ) -> Callable[..., Answer]:
     """lake for conform: the adapter, the build, a variant's suite, and rtp_conform on the
-    record it is given"""
+    records it is given, a capture and the run beside it or a run alone, by their hashes"""
 
     def run(args: list[str]) -> tuple[int, str, str]:
         seen.append(args)
@@ -1450,17 +1453,19 @@ def judge(
         if args[0] == "build":
             return build, "built", "no module"
         (cli.ROOT / "lean").mkdir(exist_ok=True)  # where lake runs
-        text = (cli.ROOT / "lean" / args[3]).read_text(encoding="utf-8")
-        return printed(hash.sha256(text.removesuffix("\n")))
+        texts = [(cli.ROOT / "lean" / a).read_text(encoding="utf-8") for a in args[3:]]
+        return printed(*(hash.sha256(t.removesuffix("\n")) for t in texts))
 
     return run
 
 
 def verdicts(*over: dict[str, object]) -> Printed:
-    """what rtp_conform prints: one verdict per line, each over the record it was given"""
+    """what rtp_conform prints: one verdict per line, each over the record it was given and the
+    run beside it"""
 
-    def out(h: str) -> tuple[int, str, str]:
-        lines = [json.dumps(verdict(**{"inputsHash": h, "captureHash": h, **o})) for o in over]
+    def out(h: str, run: str | None = None) -> tuple[int, str, str]:
+        on = {"inputsHash": h, "captureHash": h, "runHash": run}
+        lines = [json.dumps(verdict(**{**on, **o})) for o in over]
         return 0, "".join(line + "\n" for line in lines), ""
 
     return out
@@ -1531,7 +1536,7 @@ def test_conform_writes_every_verdict_rtp_conform_prints_by_its_hash(
         "white consistent",
     }
     before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
-    monkeypatch.setattr(cli, "lake", judge([], lambda _h: (1, "", "the suite moved")))
+    monkeypatch.setattr(cli, "lake", judge([], lambda *_h: (1, "", "the suite moved")))
     assert cli.conform("rtp:grpo", "pkg/t.py::f", {}, "binary64", [], False) == 1
     after = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
     assert after == before  # the capture an earlier run wrote stays
@@ -1725,7 +1730,7 @@ def test_conform_refuses_an_unknown_id(
 
 
 def fails(code: int, err: str = "") -> Printed:
-    return lambda _h: (code, "", err)
+    return lambda *_h: (code, "", err)
 
 
 @pytest.mark.parametrize(
@@ -1734,7 +1739,7 @@ def fails(code: int, err: str = "") -> Printed:
         ((0, "not json", ""), verdicts({}), "the child's result is no capture"),
         (None, fails(0), "lake build RunThePaper.Spec.GRPO failed"),
         (None, fails(1, "the suite moved"), "rtp_conform rtp:grpo failed\nthe suite moved"),
-        (None, lambda _h: (0, "not json\n", ""), "is not a valid Verdict"),
+        (None, lambda *_h: (0, "not json\n", ""), "is not a valid Verdict"),
         (None, verdicts({"outcome": "nope"}), "is not a valid Verdict"),
         (None, fails(0), "rtp_conform rtp:grpo printed no verdict"),
     ],
@@ -1805,3 +1810,285 @@ def test_exporting_a_spec_removes_its_verdicts_and_captures(
     monkeypatch.setattr(cli, "lake", lake([], exe=(0, s.model_dump_json() + "\n", "")))
     assert cli.export([]) == 0  # another spec: no verdict and no record binds it
     assert [p.name for p in folder.glob("*/*")] == ["gate.g.json"]
+
+
+def turns(*printed: Printed) -> Printed:
+    """rtp_conform giving each answer in turn, one per record, in case file order"""
+    left = list(printed)
+
+    def out(*h: str) -> tuple[int, str, str]:
+        return left.pop(0)(*h)
+
+    return out
+
+
+STRUCTURAL: dict[str, object] = {
+    "outcome": "structural",
+    "tolerance": PROVED,
+    "localization": {"node": 1, "clause": "rtp:grpo:c1", "code": "aten.exp.default at t.py:3"},
+}
+
+
+def benched(folder: Path, *over: dict[str, object]) -> Printed:
+    """what rtp_conform prints for `pkg/t.py::f`, each verdict of its record's spec and target,
+    judged on the default suite and its enclosure"""
+    at = json.loads((folder / "latest.json").read_text(encoding="utf-8"))
+    s, v = at["spec"].split(".")[1], at["vectors"].split(".")[1]
+    t = graph.target("pkg/t.py::f", cli.ROOT, "2.14.1").model_dump(mode="json")
+    w = cli.width(cli.named(folder / at["vectors"], contract.Vectors))
+    on = {
+        "specHash": s,
+        "vectorsHash": v,
+        "target": t,
+        "tolerance": {**OWN, "id": v, "width": str(w)},
+    }
+    return verdicts(*({**on, **o} for o in over))
+
+
+def test_bench_prints_one_row_per_case_and_exits_0_when_every_case_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+    put(tmp_path, EARLIER, ok={}, mutant={"outcome": "structural", "clause": "rtp:grpo:c1"})
+    seen: list[list[str]] = []
+    printed = turns(benched(folder, STRUCTURAL), benched(folder, {}))
+    monkeypatch.setattr(cli, "lake", judge(seen, printed))
+    monkeypatch.setattr(cli, "sandbox", sandbox([]))
+    assert cli.main(["bench"]) == 0
+    assert capsys.readouterr().out == (
+        "case   expected observed\n"
+        "mutant structural rtp:grpo:c1 == structural rtp:grpo:c1 (fresh)\n"
+        "ok     consistent == consistent (fresh)\n"
+        "2 cases, 0 differ\n"
+    )
+    assert [a[1] for a in seen].count("rtp_conform") == 4  # the adapter and a judgment, per case
+
+
+def test_bench_exits_1_on_a_case_whose_verdict_differs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+    put(tmp_path, EARLIER, ok={})
+    printed = benched(folder, {"outcome": "unsupported", "tolerance": None, "reason": "r"})
+    monkeypatch.setattr(cli, "lake", judge([], printed))
+    monkeypatch.setattr(cli, "sandbox", sandbox([]))
+    assert cli.bench([]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[1:] == ["ok   consistent != unsupported (fresh)", "1 cases, 1 differ"]
+
+
+@pytest.mark.parametrize(
+    ("over", "why"),
+    [
+        ({"vectorsHash": None}, "conformance/evidence: captures/capture."),
+        (
+            {"tolerance": {**OWN, "id": H}},
+            f"conformance/tolerance: the enclosure {H} is not the suite ",
+        ),
+        ({"runHash": H}, f"conformance/evidence: captures/ holds no run of the run hash {H}"),
+        (
+            {"tolerance": PROVED},
+            "conformance/tolerance: a white consistent verdict's tolerance is proved_bound",
+        ),
+        (
+            {**STRUCTURAL, "tolerance": {"source": "proved_bound", "id": "x"}},
+            f"conformance/tolerance: the bound x is not {PROVED['id']}",
+        ),
+        (
+            {**STRUCTURAL, "localization": {"node": 1, "clause": "rtp:grpo:c1", "code": "a"}},
+            "conformance/localization: node 1 is aten.exp.default at t.py:3, not a",
+        ),
+        (
+            {**STRUCTURAL, "localization": {"node": 5, "clause": "rtp:grpo:c1", "code": "a"}},
+            "conformance/localization: node 5 is no node of every graph of the capture",
+        ),
+        ({"specHash": H}, "conformance/evidence: captures/capture."),
+        (
+            {"inputsHash": H},
+            f"conformance/evidence: captures/ holds no capture of the inputs hash {H}",
+        ),
+        (
+            {
+                "outcome": "variant",
+                "assignment": {"rtp:grpo:v:lengthNorm": "token"},
+                "tolerance": OWN,
+            },
+            "conformance/assignment: the assignment is the default",
+        ),
+    ],
+)
+def test_bench_refuses_a_verdict_the_conformance_gate_refuses(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    over: dict[str, object],
+    why: str,
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+    put(tmp_path, EARLIER, ok={})
+    monkeypatch.setattr(cli, "lake", judge([], benched(folder, over)))
+    monkeypatch.setattr(cli, "sandbox", sandbox([]))
+    assert cli.bench([]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[1].startswith(f"ok   consistent != failed: {why}")
+    assert out[2:] == ["1 cases, 1 differ"]
+
+
+def test_bench_exits_1_with_manifest_and_runs_no_case_when_a_case_is_edited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stored(tmp_path, monkeypatch)
+    put(tmp_path, c1={"outcome": "structural", "clause": "rtp:grpo:c1", "node": 1})
+    p = tmp_path / "benchmark" / "cases" / "c1.json"
+    p.write_text(p.read_text(encoding="utf-8").replace(":c1", ":c2"), encoding="utf-8")
+    ran: list[object] = []
+    monkeypatch.setattr(cli, "lake", ran.append)
+    monkeypatch.setattr(cli, "sandbox", ran.append)
+    assert cli.main(["bench"]) == 1
+    (line,) = capsys.readouterr().out.splitlines()
+    assert line.startswith("manifest: c1.json is ")
+    assert ran == []
+
+
+def test_bench_runs_a_black_case_through_the_runner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+    put(tmp_path, EARLIER, black={"mode": "black", "format": "binary32", "ports": {"logp": "x"}})
+    calls: list[dict[str, Any]] = []
+    seen: list[list[str]] = []
+    black: dict[str, object] = {"mode": "black", "captureHash": None}
+    monkeypatch.setattr(cli, "lake", judge(seen, benched(folder, black)))
+    monkeypatch.setattr(cli, "sandbox", runner_sandbox(calls))
+    assert cli.bench([]) == 0
+    (req,) = calls
+    assert req["script"] == Path(runner.__file__)
+    assert (req["format"], req["ports"]) == ("binary32", {"logp": "x"})
+    assert seen[0] == ["build", "RunThePaper.Spec.GRPO"]
+    assert seen[1][3].rpartition("/")[2].startswith("run.")
+    assert "black consistent == consistent (fresh)" in capsys.readouterr().out
+
+
+def test_bench_judges_each_record_outside_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = stored(tmp_path, monkeypatch)
+    art = tmp_path / "artifacts"
+    before = {p: p.read_bytes() for p in art.rglob("*") if p.is_file()}
+    put(tmp_path, EARLIER, v={"outcome": "variant", "assignments": [dict(VARIANT.assignment)]})
+    seen: list[list[str]] = []
+    printed = benched(
+        folder, {"outcome": "variant", "assignment": VARIANT.assignment, "tolerance": OWN}
+    )
+    monkeypatch.setattr(cli, "lake", judge(seen, printed))
+    asked: list[dict[str, Any]] = []
+    monkeypatch.setattr(cli, "sandbox", sandbox(asked))
+    assert cli.bench([]) == 0
+    assert {p: p.read_bytes() for p in art.rglob("*") if p.is_file()} == before
+    assert not (folder / "captures").exists()  # no capture, no verdict, no suite
+    at = next(a[3:] for a in seen if a[:2] == ["exe", "rtp_conform"] and len(a) == 5)
+    held = [(tmp_path / "lean" / a).resolve() for a in at]
+    assert [p.name.split(".")[0] for p in held] == ["capture", "run"]  # the run beside it
+    assert not any(art in p.parents or p.exists() for p in held)  # gone with the temporary folder
+    assert seen[-1] == ["exe", "rtp_vectors", "rtp:grpo", "lengthNorm=sequence"]  # checked
+    assert asked[0]["lower"] == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [
+        ((1, "", "no suite"), "rtp_vectors rtp:grpo lengthNorm=sequence failed"),
+        ((0, "not json\n", ""), "the suite of lengthNorm=sequence is not a valid Vectors"),
+        (
+            (0, hash.canonical(suite()) + "\n", ""),
+            "the suite of lengthNorm=sequence is not the suite the verdict names",
+        ),
+    ],
+)
+def test_bench_refuses_a_variant_without_the_suite_its_tolerance_names(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    answer: tuple[int, str, str],
+    why: str,
+) -> None:
+    stored(tmp_path, monkeypatch)
+    put(tmp_path, EARLIER, v={"outcome": "variant", "assignments": [dict(VARIANT.assignment)]})
+    printed = verdicts({"outcome": "variant", "assignment": VARIANT.assignment, "tolerance": OWN})
+    monkeypatch.setattr(cli, "lake", judge([], printed, vectors=lambda _: answer))
+    monkeypatch.setattr(cli, "sandbox", sandbox([]))
+    assert cli.bench([]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[1:] == [
+        f"v    variant lengthNorm=sequence != failed: {why} (fresh)",
+        "1 cases, 1 differ",
+    ]
+
+
+def test_bench_counts_a_run_that_fails_as_a_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stored(tmp_path, monkeypatch)
+    put(
+        tmp_path,
+        EARLIER,
+        a={"spec": "rtp:other"},
+        b={"target": "nope.py::f"},
+        c={"lower": ["log_softmax"]},
+    )
+    asked: list[dict[str, Any]] = []
+    monkeypatch.setattr(cli, "lake", judge([], fails(1, "the suite moved\nmore")))
+    monkeypatch.setattr(cli, "sandbox", sandbox(asked))
+    assert cli.main(["bench"]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "case expected observed"
+    assert out[1] == "a    consistent != failed: specs.json lists no spec rtp:other (fresh)"
+    assert out[2] == "rtp capture: nope.py::f: nope.py is no Python file"  # what the step said
+    assert out[3] == "b    consistent != failed: exit 2 (fresh)"
+    assert out[4] == "c    consistent != failed: rtp_conform rtp:grpo failed (fresh)"
+    assert out[5:] == ["3 cases, 3 differ"]
+    assert [r["lower"] for r in asked] == [["log_softmax"]]
+
+
+def test_bench_freeze_writes_the_manifest_and_runs_no_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stored(tmp_path, monkeypatch)
+    put(tmp_path, b={}, a={"outcome": "unsupported"})
+    m = tmp_path / "benchmark" / "manifest.json"
+    want = m.read_bytes()
+    m.unlink()
+    ran: list[object] = []
+    monkeypatch.setattr(cli, "lake", ran.append)
+    monkeypatch.setattr(cli, "sandbox", ran.append)
+    assert cli.main(["bench", "--freeze"]) == 0
+    assert m.read_bytes() == want
+    pinned = json.loads(want)
+    assert capsys.readouterr().out.splitlines() == [
+        "wrote benchmark/manifest.json",
+        f"a.json {pinned['a.json']}",
+        f"b.json {pinned['b.json']}",
+    ]
+    assert ran == []
+
+
+def test_bench_freeze_refuses_a_case_it_cannot_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stored(tmp_path, monkeypatch)
+    put(tmp_path, a={})
+    m = tmp_path / "benchmark" / "manifest.json"
+    before = m.read_bytes()
+    (tmp_path / "benchmark" / "cases" / "b.json").write_text("{}\n", encoding="utf-8")
+    assert cli.bench(["--freeze"]) == 1
+    (line,) = capsys.readouterr().out.splitlines()
+    assert line.startswith("rtp bench: b.json is no case: ")
+    assert m.read_bytes() == before
+
+
+def test_bench_prints_its_usage_for_arguments_it_does_not_take(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    for args in (["x"], ["--freeze", "x"], ["--freeze=1"], ["--black"], ["--fresh", "--freeze"]):
+        assert cli.main(["bench", *args]) == 2
+        assert capsys.readouterr().out == cli.BENCH + "\n"

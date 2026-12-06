@@ -14,9 +14,10 @@ from fractions import Fraction
 from importlib import metadata
 from pathlib import Path
 
+from rtp import bench as benchmark
 from rtp import contract, hash, migrate
 from rtp.capture import child, graph
-from rtp.gates import bundle, corpus, store
+from rtp.gates import bundle, conformance, corpus, store
 from rtp.run import child as runner
 from rtp.run import record
 
@@ -30,6 +31,7 @@ CONFORM = (
     "usage: rtp conform <id> <target> [--ports port=param,...] [--format binary32|binary64]"
     " [--lower log_softmax | --black]"
 )
+BENCH = "usage: rtp bench [--freeze | --fresh]"
 
 COMMANDS: dict[str, str] = {
     "schema": "the contract",
@@ -45,7 +47,7 @@ COMMANDS: dict[str, str] = {
 
 def schema(out: Path) -> int:
     out.mkdir(parents=True, exist_ok=True)
-    for name in contract.MODELS:
+    for name in contract.SCHEMAS:
         path = out / f"{name}.schema.json"
         path.write_text(contract.json_schema(name), encoding="utf-8", newline="\n")
         print(f"wrote {name}.schema.json")
@@ -510,7 +512,7 @@ def captured(
             if key in shapes:
                 later[key].append({"case": k, "inputs": inputs})
             else:
-                shapes[key], later[key] = inputs, []
+                shapes[key], later[key] = {"case": k, "inputs": inputs}, []
     with tempfile.TemporaryDirectory() as tmp:
         at = checkout("rtp capture", t, Path(tmp))
         if at is None:
@@ -743,6 +745,193 @@ def judged(
     return verdicts or f"rtp_conform {id} printed no verdict"
 
 
+Judged = tuple[
+    graph.Capture | record.Run, list[record.Run], list[contract.Verdict], list[contract.Vectors]
+]
+
+
+def committed(c: contract.BenchCase, b: Bound) -> Judged | str | None:
+    """The committed record a fresh run of a case is made on, the committed run each white
+    verdict names beside it, the committed verdicts that name it and the committed suite each
+    variant's tolerance names; none when no record is committed, or why the record, its verdicts,
+    a run or a suite is refused. A record is the case's when it is of its mode and names the spec,
+    the default suite, the target, the format, the ports and the lowering a fresh run names; the
+    `export` check makes each such record again."""
+    folder, spec, suite, t, ports = b
+    black = c.mode == "black"
+    model: type[graph.Capture | record.Run] = record.Run if black else graph.Capture
+    kind = "run" if black else "capture"
+    want = (hash.hash_of(spec), hash.hash_of(suite), t, c.format, ports)
+    hits: list[tuple[Path, graph.Capture | record.Run]] = []
+    for p in sorted((folder / bundle.CAPTURES).glob(f"{kind}.*.json")):
+        try:
+            d = named(p, model)
+        except (ValueError, TypeError) as x:
+            return f"{p.name} is no {kind} record: {' '.join(str(x).split())}"
+        lowered = [] if isinstance(d, record.Run) else d.lowered
+        if (d.specHash, d.vectorsHash, d.target, d.format, d.ports) == want and lowered == c.lower:
+            hits.append((p, d))
+    if not hits:
+        return None
+    if len(hits) > 1:
+        return f"{len(hits)} committed {kind} records are made on {c.target}"
+    (p, doc), h = hits[0], hits[0][0].name.split(".")[1]
+    found: list[contract.Verdict] = []
+    for q in sorted((folder / bundle.STORE).glob("verdict.*.json")):
+        try:
+            v = named(q, contract.Verdict)
+        except (ValueError, TypeError) as x:
+            return f"{q.name} is no verdict: {' '.join(str(x).split())}"
+        found += [v] if v.inputsHash == h else []
+    if not found:
+        return f"no committed verdict names {p.name}"
+    beside: list[record.Run] = []
+    for r in sorted({v.runHash for v in found if v.runHash}):
+        q = folder / bundle.CAPTURES / f"run.{r}.json"
+        try:
+            beside.append(named(q, record.Run))
+        except (OSError, ValueError, TypeError):
+            return f"{q.name}, the run {p.name} is judged beside, is not committed"
+    own: list[contract.Vectors] = []
+    for v in filter(variant, found):
+        q = folder / f"vectors.{v.tolerance.id if v.tolerance else ''}.json"
+        try:
+            own.append(named(q, contract.Vectors))
+        except (OSError, ValueError, TypeError):
+            return f"{q.name}, the suite a variant of {p.name} names, is not committed"
+    return doc, beside, found, own
+
+
+def fresh(c: contract.BenchCase, module: str) -> Judged | str:
+    """the record of one case made as `rtp conform` makes it, a white capture beside a black run
+    of its target, in a temporary folder rather than under `artifacts/`, the verdicts
+    `rtp_conform` prints for it and each variant's suite, checked but not written; or the step
+    that failed"""
+    made = (
+        ran(c.spec, c.target, c.ports, c.format)
+        if c.mode == "black"
+        else captured(c.spec, c.target, c.ports, c.format, list(c.lower))
+    )
+    if isinstance(made, int):
+        return f"exit {made}"
+    docs: list[graph.Capture | record.Run] = [made[1]]
+    if c.mode == "white":  # the same target, its outputs as a black box
+        second = ran(c.spec, c.target, c.ports, c.format)
+        if isinstance(second, int):
+            return f"exit {second}"
+        docs.append(second[1])
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = [
+            record.write(Path(tmp), d) if isinstance(d, record.Run) else graph.write(Path(tmp), d)
+            for d in docs
+        ]
+        found = judged(c.spec, module, *paths)
+    if isinstance(found, str):
+        return found
+    asked = [assigned(c.spec, v) for v in found if variant(v)]
+    why = next((s for s in asked if isinstance(s, str)), None)
+    if why is not None:
+        return why
+    beside = [d for d in docs[1:] if isinstance(d, record.Run)]
+    return docs[0], beside, found, [s for s in asked if isinstance(s, contract.Vectors)]
+
+
+def rerun(
+    c: contract.BenchCase, modules: dict[str, str], again: bool = False
+) -> tuple[list[contract.Verdict] | str, str]:
+    """the verdicts of one case: those committed beside the record a fresh run is made on, where
+    that record is committed and `again` is not asked, and else those of a fresh run (`fresh`);
+    each verdict held to every rule the conformance gate applies to a verdict over its record, the
+    run beside a capture, the spec, the default suite and the variants' suites; or the step or the
+    first rule that failed. Beside them, `committed` where they were read from committed records,
+    else `fresh`."""
+    if c.spec not in modules:
+        return f"specs.json lists no spec {c.spec}", "fresh"
+    b = bound("rtp conform" if c.mode == "black" else "rtp capture", c.spec, c.target, c.ports)
+    if isinstance(b, int):
+        return f"exit {b}", "fresh"
+    kept = None if again else committed(c, b)
+    made = fresh(c, modules[c.spec]) if kept is None else kept
+    how = "fresh" if kept is None else "committed"
+    if isinstance(made, str):
+        return made, how
+    doc, beside, found, own = made
+    suites: dict[str | None, object] = {
+        hash.hash_of(s): s.model_dump(mode="json") for s in [b[2], *own]
+    }
+    rec = doc.model_dump(mode="json")
+    held: dict[str, tuple[str, object]] = {
+        f"{'run' if isinstance(r, record.Run) else 'capture'}.{hash.hash_of(r)}.json": (
+            hash.hash_of(r),
+            r.model_dump(mode="json"),
+        )
+        for r in [doc, *beside]
+    }
+    spec = b[1].model_dump(mode="json")
+    seen: dict[tuple[str, str], list[tuple[str, object, str]]] = {}
+    for v in found:
+        d = v.model_dump(mode="json")
+        says = conformance.evidence(d, held, c.target)[0]
+        says += conformance.outcome(d, rec, suites, hash.hash_of(b[2]), c.target)
+        says += conformance.assignment(d, spec, c.target)
+        says += conformance.localization(d, rec, c.target)
+        says += conformance.tolerance(d, suites, c.target)
+        says += conformance.contradiction(d, seen, f"verdict.{hash.hash_of(v)}.json", c.target)
+        if says:
+            return f"{says[0].code}: {says[0].message}", how
+    return found, how
+
+
+def freeze() -> int:
+    """`rtp bench --freeze`: the manifest of every case file, and no case run"""
+    try:
+        text = benchmark.manifest(ROOT)
+    except ValueError as x:
+        print(f"rtp bench: {x}")
+        return 1
+    (ROOT / benchmark.MANIFEST).write_text(text, encoding="utf-8", newline="\n")
+    print(f"wrote {benchmark.MANIFEST}")
+    for name, d in json.loads(text).items():
+        print(f"{name} {d}")
+    return 0
+
+
+def bench(args: list[str]) -> int:
+    """Judge every frozen case and compare what its verdicts say with what it expects.
+
+    A case or manifest problem prints and exits 1 before any case runs. Each case is read from
+    its committed record and verdicts, or where none is committed or `--fresh` is given captured
+    or run and judged by `rtp_conform` (`rerun`), and printed as one row: its name, the expected
+    summaries, `==` or `!=`, the observed ones and `(committed)` or `(fresh)`; nothing is written
+    under `artifacts/`. A case that differs exits 1.
+    """
+    if args == ["--freeze"]:
+        return freeze()
+    if args not in ([], ["--fresh"]):
+        print(BENCH)
+        return 2
+    cases, problems = benchmark.frozen(ROOT)
+    for p in problems:
+        print(p)
+    if problems:
+        return 1
+    entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
+    modules = {e.id: e.module for e in entries}
+    names = {n: n.removesuffix(".json") for n in cases}
+    w = max(map(len, ["case", *names.values()]))
+    print(f"{'case':<{w}} expected observed")
+    differ = 0
+    for n, c in cases.items():
+        found, how = rerun(c, modules, args == ["--fresh"])
+        same = benchmark.matches(c, found)
+        differ += not same
+        want = " | ".join(sorted(benchmark.expected(c)))
+        got = " | ".join(sorted(benchmark.observed(c, found)))
+        print(f"{names[n]:<{w}} {want} {'==' if same else '!='} {got} ({how})")
+    print(f"{len(cases)} cases, {differ} differ")
+    return 1 if differ else 0
+
+
 def parse(
     args: list[str], usage: str
 ) -> tuple[list[str], dict[str, str], str, list[str], bool] | None:
@@ -805,6 +994,8 @@ def main(argv: list[str] | None = None) -> int:
         return capture_args(args[1:])
     if args[0] == "conform":
         return conform_args(args[1:])
+    if args[0] == "bench":
+        return bench(args[1:])
     print(f"rtp {args[0]}: not implemented yet ({COMMANDS[args[0]]} is missing)")
     return 2
 

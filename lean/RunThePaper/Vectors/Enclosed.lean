@@ -6,6 +6,7 @@ import RunThePaper.Spec.GRPO
 import RunThePaper.Spec.DPO
 import RunThePaper.Spec.PPO
 import RunThePaper.Spec.KL
+import RunThePaper.Spec.CrossEntropy
 import RunThePaper.Spec.Common
 
 /-!
@@ -24,7 +25,7 @@ objectives are built from; the enclosure arithmetic and its soundness are the en
 this file only carries them through the carrier. `grpoSuite_encloses` is the theorem for the whole
 GRPO objective: every output the suite writes encloses the objective over the reals on its case;
 `dpoSuite_encloses` is the same theorem for the DPO loss, `ppoSuite_encloses` for the PPO-clip
-objective, `klSuite_encloses` for the KL estimates.
+objective, `klSuite_encloses` for the KL estimates, `ceSuite_encloses` for the cross-entropy.
 -/
 
 open FloatLib.Numerics.Interval TorchLean
@@ -803,6 +804,75 @@ theorem klCase_encloses (opt : String → Option String) {a : List (String × De
 /-- info: 'RunThePaper.Vectors.Encl.klCase_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms klCase_encloses
 
+/-! the cross-entropy with label smoothing -/
+
+theorem softmax_encloses {n c : Nat} {z : Tensor Encl [n, c]} {zR : Tensor ℝ [n, c]}
+    (h : ∀ (i : Fin n) (k : Fin c), Encloses z[(i, k)] zR[(i, k)]) (i : Fin n) (k : Fin c) :
+    Encloses (CrossEntropy.softmax z i k) (CrossEntropy.softmax zR i k) :=
+  div_encloses (exp_encloses (h i k)) (sum_encloses (ofFn_encloses fun j => exp_encloses (h i j)))
+
+/-- info: 'RunThePaper.Vectors.Encl.softmax_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms softmax_encloses
+
+/-- the smoothed label distribution, either spreading, at any `ε` -/
+theorem smoothed_encloses (ε : ℚ) (others : Bool) {n c : Nat} {q : Tensor Encl [n, c]}
+    {qR : Tensor ℝ [n, c]} (h : ∀ (i : Fin n) (k : Fin c), Encloses q[(i, k)] qR[(i, k)])
+    (i : Fin n) (k : Fin c) :
+    Encloses (CrossEntropy.smoothed ε others q i k) (CrossEntropy.smoothed ε others qR i k) :=
+  add_encloses (mul_encloses (sub_encloses one_encloses (ratCast_encloses ε)) (h i k))
+    (mul_encloses (ratCast_encloses ε) (ite_encloses others
+      (div_encloses (sub_encloses one_encloses (h i k)) (natCast_encloses _))
+      (div_encloses one_encloses (natCast_encloses _))))
+
+/-- info: 'RunThePaper.Vectors.Encl.smoothed_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms smoothed_encloses
+
+/-- the loss of every row and its reduction, at every assignment: inputs whose entries enclose
+real inputs give a loss that encloses the loss over the reals -/
+theorem crossEntropy_encloses (v : CrossEntropy.Variants) {n c : Nat} {z q : Tensor Encl [n, c]}
+    {zR qR : Tensor ℝ [n, c]} (h1 : ∀ (i : Fin n) (k : Fin c), Encloses z[(i, k)] zR[(i, k)])
+    (h2 : ∀ (i : Fin n) (k : Fin c), Encloses q[(i, k)] qR[(i, k)]) :
+    Encloses (CrossEntropy.crossEntropy v z q).item (CrossEntropy.crossEntropy v zR qR).item := by
+  unfold CrossEntropy.crossEntropy CrossEntropy.reduce
+  rw [Tensor.item_scalar, Tensor.item_scalar]
+  have hr : ∀ i : Fin n, Encloses
+      (Tensor.ofFn fun i => CrossEntropy.rowLoss v.smoothing v.others z q i)[i]
+      (Tensor.ofFn fun i => CrossEntropy.rowLoss v.smoothing v.others zR qR i)[i] :=
+    ofFn_encloses fun i => neg_encloses (sum_encloses (ofFn_encloses fun k =>
+      mul_encloses (smoothed_encloses _ _ h2 i k) (log_encloses (softmax_encloses h1 i k))))
+  exact ite_encloses _ (Common.mean_encloses hr) (sum_encloses hr)
+
+/-- info: 'RunThePaper.Vectors.Encl.crossEntropy_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms crossEntropy_encloses
+
+/-- the cross-entropy on one case, as the vectors evaluate it: where the enclosed evaluation
+returns, the evaluation over the reals returns too, and the one encloses the other -/
+theorem ceCase_encloses (opt : String → Option String) {a : List (String × Dense Encl)}
+    {x : List (String × Dense ℝ)}
+    (h : List.Forall₂ (fun p q => p.1 = q.1 ∧ DenseEncloses p.2 q.2) a x) {d : Dense Encl}
+    (hd : CrossEntropy.evalCase opt a = .ok d) :
+    ∃ y, CrossEntropy.evalCase opt x = .ok y ∧ DenseEncloses d y := by
+  unfold CrossEntropy.evalCase CrossEntropy.onCase at hd ⊢
+  rw [shape_eq h] at hd
+  obtain ⟨v, hv, hd⟩ := bind_ok hd
+  rw [hv]
+  split at hd
+  · rename_i n c hs
+    rw [hs]
+    obtain ⟨e1, he1, hd⟩ := bind_ok hd
+    obtain ⟨e2, he2, hd⟩ := bind_ok hd
+    obtain ⟨e1', he1', f1⟩ := Common.entries_encloses h _ _ he1
+    obtain ⟨e2', he2', f2⟩ := Common.entries_encloses h _ _ he2
+    simp only [bind, Except.bind, he1', he2'] at hd ⊢
+    cases hd
+    refine ⟨_, rfl, rfl, ?_⟩
+    simp only [List.forall₂_cons, List.Forall₂.nil, and_true]
+    exact crossEntropy_encloses v (Common.mat_encloses f1) (Common.mat_encloses f2)
+  · cases hd
+
+/-- info: 'RunThePaper.Vectors.Encl.ceCase_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms ceCase_encloses
+
 end Encl
 
 /-- a case's inputs at the enclosure carrier, every entry one point -/
@@ -989,6 +1059,28 @@ theorem klSuite_encloses {a : List (String × String)} {s : Suite}
 
 /-- info: 'RunThePaper.Vectors.klSuite_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms klSuite_encloses
+
+/-- the cross-entropy vectors are sound: the enclosed evaluation of every case encloses its
+evaluation over the reals -/
+theorem ce_sound : Sound CrossEntropy.vectors :=
+  fun _ c _ h => Encl.ceCase_encloses _ (enclCase_encloses c) h
+
+/-- info: 'RunThePaper.Vectors.ce_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms ce_sound
+
+/-- the enclosure theorem for the cross-entropy: at every assignment, every output a suite of the
+cross-entropy vectors writes lies between its bounds around `crossEntropy` over the reals,
+evaluated on the case's inputs by the same `evalCase` the suite ran -/
+theorem ceSuite_encloses {a : List (String × String)} {s : Suite}
+    (hs : enclosedSuite CrossEntropy.vectors a = .ok s) {r : Row} (hr : r ∈ s.cases)
+    {d : Dense (ℚ × ℚ)} (hd : r.out = some d) :
+    ∃ x, CrossEntropy.evalCase (List.lookup · a) (realCase r.inputs) = .ok x ∧ d.shape = x.shape ∧
+      List.Forall₂ (fun (b : ℚ × ℚ) (y : ℝ) => (b.1 : ℝ) ≤ y ∧ y ≤ b.2) d.data.toList
+        x.data.toList :=
+  enclosedSuite_encloses (ce_sound a) hs hr hd
+
+/-- info: 'RunThePaper.Vectors.ceSuite_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms ceSuite_encloses
 
 /-- the greatest width of the enclosures a suite writes, and zero when it writes none -/
 def maxWidth (s : Suite) : ℚ :=

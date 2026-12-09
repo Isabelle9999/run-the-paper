@@ -398,6 +398,8 @@ def test_an_unsupported_case_matches_only_its_reason() -> None:
     cases, _ = bench.frozen(ROOT)
     unsupported = {n: c for n, c in cases.items() if c.outcome == "unsupported"}
     assert sorted(unsupported) == [
+        "cross-entropy-torch-lowered.json",
+        "cross-entropy-torch.json",
         "grpo-c1-black.json",
         "grpo-log-softmax.json",
         "grpo-off-by-one-black.json",
@@ -418,7 +420,7 @@ def test_an_empty_failure_still_says_it_failed() -> None:
 def test_the_committed_cases_match_the_manifest() -> None:
     cases, problems = bench.frozen(ROOT)
     assert problems == []
-    assert len(cases) == 27
+    assert len(cases) == 38
     text = (ROOT / bench.MANIFEST).read_text(encoding="utf-8")
     assert text == bench.manifest(ROOT)  # what rtp bench --freeze writes
 

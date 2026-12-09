@@ -4,6 +4,7 @@ import RunThePaper.Spec.GRPO
 import RunThePaper.Spec.DPO
 import RunThePaper.Spec.PPO
 import RunThePaper.Spec.KL
+import RunThePaper.Spec.CrossEntropy
 import RunThePaper.Vectors.Enclosed
 
 /-!
@@ -87,7 +88,8 @@ def registry : List (String × Linked) :=
   [("rtp:grpo", linked% GRPO.grpoObjective GRPO.reading grpo_sound),
     ("rtp:dpo", linked% DPO.dpoLoss DPO.reading dpo_sound),
     ("rtp:ppo-clip", linked% PPO.ppoObjective PPO.reading ppo_sound),
-    ("rtp:kl-estimators", linked% KL.klEstimate KL.reading kl_sound)]
+    ("rtp:kl-estimators", linked% KL.klEstimate KL.reading kl_sound),
+    ("rtp:cross-entropy", linked% CrossEntropy.crossEntropy CrossEntropy.reading ce_sound)]
 
 /-- refuse a reading that gives some recorded option another value: each option is read at the
 assignment `base` with that variant at that option -/

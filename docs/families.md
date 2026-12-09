@@ -48,3 +48,18 @@
 - properties: 4; proved 3, refuted 1
 - suites: 4; lean_interval (enclosed)
 - conformed: 0 targets
+
+## Cross-entropy with label smoothing (`rtp:cross-entropy`)
+
+- clauses: 6; paper_supported 4, inferred 1, delegated 1
+- properties: 2; proved 2
+- suites: 4; lean_interval (enclosed)
+- conformed: 8 targets
+  - `benchmark/targets/cross-entropy/mutants.py::c1`: white structural rtp:cross-entropy:c1
+  - `benchmark/targets/cross-entropy/mutants.py::c2`: white structural rtp:cross-entropy:c2
+  - `benchmark/targets/cross-entropy/mutants.py::c3`: white structural rtp:cross-entropy:c3
+  - `benchmark/targets/cross-entropy/mutants.py::c4`: white structural rtp:cross-entropy:c4
+  - `benchmark/targets/cross-entropy/mutants.py::c5`: white structural rtp:cross-entropy:c5
+  - `benchmark/targets/cross-entropy/mutants.py::c6`: white structural rtp:cross-entropy:c6
+  - `benchmark/targets/cross-entropy/reference.py::cross_entropy`: black consistent; white consistent
+  - `benchmark/targets/cross-entropy/torch_ce.py::cross_entropy`: black consistent; white unsupported; white unsupported

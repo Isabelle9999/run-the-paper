@@ -63,5 +63,20 @@
       }
     ],
     "tags": ["divergenceEstimate", "perToken", "sequenceLoss"]
+  },
+  {
+    "id": "rtp:cross-entropy",
+    "family": "crossEntropy",
+    "title": "Cross-entropy with label smoothing",
+    "module": "RunThePaper.Spec.CrossEntropy",
+    "declaration": "RunThePaper.CrossEntropy.crossEntropy",
+    "papers": [
+      {
+        "title": "Rethinking the Inception Architecture for Computer Vision",
+        "url": "https://arxiv.org/abs/1512.00567",
+        "version": "v3"
+      }
+    ],
+    "tags": ["classificationLoss", "labelSmoothing", "softmax"]
   }
 ]

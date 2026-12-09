@@ -19,6 +19,8 @@ import RunThePaper.Spec.PPO
 import RunThePaper.Checks.PPO
 import RunThePaper.Spec.KL
 import RunThePaper.Checks.KL
+import RunThePaper.Spec.CrossEntropy
+import RunThePaper.Checks.CrossEntropy
 import RunThePaper.Vectors.Grid
 import RunThePaper.Checks.Grid
 import RunThePaper.Vectors.Exact

@@ -1,6 +1,7 @@
 import ast
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -400,6 +401,7 @@ def test_an_unsupported_case_matches_only_its_reason() -> None:
     assert sorted(unsupported) == [
         "cross-entropy-torch-lowered.json",
         "cross-entropy-torch.json",
+        "dpo-upstream.json",
         "grpo-c1-black.json",
         "grpo-log-softmax.json",
         "grpo-off-by-one-black.json",
@@ -420,7 +422,7 @@ def test_an_empty_failure_still_says_it_failed() -> None:
 def test_the_committed_cases_match_the_manifest() -> None:
     cases, problems = bench.frozen(ROOT)
     assert problems == []
-    assert len(cases) == 38
+    assert len(cases) == 46
     text = (ROOT / bench.MANIFEST).read_text(encoding="utf-8")
     assert text == bench.manifest(ROOT)  # what rtp bench --freeze writes
 
@@ -954,3 +956,27 @@ def test_a_committed_file_naming_the_dataset_comes_with_the_dataset_s_notice() -
             pattern,
         ]:
             assert s in data
+
+
+def test_every_upstream_excerpt_names_its_source_and_carries_its_notice() -> None:
+    """read as text, never imported or run"""
+    notices = (ROOT / NOTICES).read_text(encoding="utf-8")
+    adapted = notices.partition("\n## Adapted code\n")[2].partition("\n## ")[0]
+    targets = sorted((ROOT / "benchmark/targets").glob("*/upstream.py"))
+    assert targets
+    for t in targets:
+        head = t.read_text(encoding="utf-8")
+        repo = re.search(r"https://github\.com/[\w.-]+/[\w.-]+", head)
+        pin = re.search(r"commit ([0-9a-f]{40}), path (\S+), lines (\d+)-(\d+)", head)
+        sha = re.search(r"^# sha256 ([0-9a-f]{64})$", head, re.MULTILINE)
+        assert repo, t
+        assert pin, t
+        assert sha, t
+        lines = t.with_name("upstream.txt").read_text(encoding="utf-8").split("\n")
+        body = lines[lines.index("# begin excerpt") + 1 : lines.index("# end excerpt")]
+        assert len(body) == int(pin[4]) - int(pin[3]) + 1, t
+        text = "".join(x + "\n" for x in body)
+        assert hashlib.sha256(text.encode("utf-8")).hexdigest() == sha[1], t
+        txt = t.with_name("upstream.txt").relative_to(ROOT).as_posix()
+        for s in [txt, repo[0], pin[1], pin[2]]:
+            assert s in adapted, (t, s)

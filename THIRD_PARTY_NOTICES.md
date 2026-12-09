@@ -71,3 +71,12 @@ copyright notice as its source states them.
   it is excluded, and each `benchmark/cases/scicoqa-*.json` turns one row's id
   and human finding into a benchmark case. The dataset itself is downloaded by
   hand and not committed.
+
+## Adapted code
+
+- `benchmark/targets/dpo/upstream.txt`, loaded by `benchmark/targets/dpo/upstream.py`:
+  lines 45-87 of `trainers.py` of
+  https://github.com/eric-mitchell/direct-preference-optimization at commit
+  f8b8c0f49dc92a430bae41585f9d467d3618fe2f, licensed Apache-2.0,
+  https://www.apache.org/licenses/LICENSE-2.0. Modified: the lines are extracted
+  unchanged, imports are added, and the function is wrapped as `dpo_loss`.

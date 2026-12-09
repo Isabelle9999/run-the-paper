@@ -160,7 +160,10 @@ def clauses : Conform.ClauseMap where
   entries := [
     ⟨1, [], fun {_} [_] opt ins => onCase opt ins fun v b pc pr rc rr =>
       .ok (Common.perEntry fun i : Fin b => margin v.referenceFree pc[i] pr[i] rc[i] rr[i])⟩,
-    ⟨2, [1], fun {α} [_] opt ins => onCase opt ins fun v b pc pr rc rr =>
+    ⟨4, [1], fun {α} [_] opt ins => onCase opt ins fun v b pc pr rc rr =>
+      .ok (Common.perEntry fun i : Fin b =>
+        (v.beta : α) * margin v.referenceFree pc[i] pr[i] rc[i] rr[i])⟩,
+    ⟨2, [1, 4], fun {α} [_] opt ins => onCase opt ins fun v b pc pr rc rr =>
       .ok (Common.perEntry fun i : Fin b =>
         sigmoid ((v.beta : α) * margin v.referenceFree pc[i] pr[i] rc[i] rr[i]))⟩,
     ⟨3, [1, 2], fun {_} [_] opt ins => onCase opt ins fun v b pc pr rc rr =>

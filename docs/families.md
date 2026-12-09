@@ -33,7 +33,13 @@
 - clauses: 4; paper_supported 3, delegated 1
 - properties: 2; proved 2
 - suites: 4; lean_interval (enclosed)
-- conformed: 0 targets
+- conformed: 6 targets
+  - `benchmark/targets/dpo/mutants.py::c1`: white structural rtp:dpo:c1
+  - `benchmark/targets/dpo/mutants.py::c2`: white structural rtp:dpo:c2
+  - `benchmark/targets/dpo/mutants.py::c3`: white structural rtp:dpo:c3
+  - `benchmark/targets/dpo/mutants.py::c4`: white structural rtp:dpo:c4
+  - `benchmark/targets/dpo/reference.py::dpo_loss`: black consistent; white consistent
+  - `benchmark/targets/dpo/upstream.py::dpo_loss`: black consistent; white unsupported
 
 ## Proximal policy optimization with the clipped surrogate (`rtp:ppo-clip`)
 

@@ -63,11 +63,11 @@ def says(axis: str, value: str) -> str:
 
 
 # what the corpus does not carry yet: two specs, every evidence status, reason and clause kind,
-# properties proved only, suites of format exact at level enclosed only, so those two values are
-# covered, and verdicts of both modes consistent, structural, variant and unsupported, but not
+# properties proved and refuted, suites of format exact at level enclosed only, so those two values
+# are covered, and verdicts of both modes consistent, structural, variant and unsupported, but not
 # numerical, which no spec proves a bound for
 MISSING: dict[str, tuple[str, ...]] = {
-    "status": ("stated", "refuted"),
+    "status": ("stated",),
     "level": ("certified",),
     "format": ("binary32", "binary64"),
     "outcome": ("numerical",),
@@ -101,6 +101,11 @@ def test_the_corpus_reports_the_values_no_spec_covers() -> None:
 def test_the_committed_corpus_carries_a_delegated_clause() -> None:
     entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
     assert "delegated" in corpus.covered([bundle.load(ROOT, e) for e in entries])["evidence"]
+
+
+def test_the_committed_corpus_carries_a_refuted_property() -> None:
+    entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
+    assert "refuted" in corpus.covered([bundle.load(ROOT, e) for e in entries])["status"]
 
 
 def test_the_corpus_drops_a_value_once_a_spec_covers_it(tmp_path: Path) -> None:

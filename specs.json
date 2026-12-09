@@ -48,5 +48,20 @@
       }
     ],
     "tags": ["policyGradient", "clippedSurrogate", "valueLoss"]
+  },
+  {
+    "id": "rtp:kl-estimators",
+    "family": "klEstimators",
+    "title": "Per-token estimators of the KL divergence",
+    "module": "RunThePaper.Spec.KL",
+    "declaration": "RunThePaper.KL.klEstimate",
+    "papers": [
+      {
+        "title": "Approximating KL Divergence",
+        "url": "http://joschu.net/blog/kl-approx.html",
+        "version": "2020/03/07"
+      }
+    ],
+    "tags": ["divergenceEstimate", "perToken", "sequenceLoss"]
   }
 ]

@@ -41,3 +41,10 @@
 - properties: 2; proved 2
 - suites: 7; lean_interval (enclosed)
 - conformed: 0 targets
+
+## Per-token estimators of the KL divergence (`rtp:kl-estimators`)
+
+- clauses: 6; paper_supported 6
+- properties: 4; proved 3, refuted 1
+- suites: 4; lean_interval (enclosed)
+- conformed: 0 targets

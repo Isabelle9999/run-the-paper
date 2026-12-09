@@ -5,6 +5,7 @@ import RunThePaper.Vectors.Exact
 import RunThePaper.Spec.GRPO
 import RunThePaper.Spec.DPO
 import RunThePaper.Spec.PPO
+import RunThePaper.Spec.KL
 import RunThePaper.Spec.Common
 
 /-!
@@ -23,7 +24,7 @@ objectives are built from; the enclosure arithmetic and its soundness are the en
 this file only carries them through the carrier. `grpoSuite_encloses` is the theorem for the whole
 GRPO objective: every output the suite writes encloses the objective over the reals on its case;
 `dpoSuite_encloses` is the same theorem for the DPO loss, `ppoSuite_encloses` for the PPO-clip
-objective.
+objective, `klSuite_encloses` for the KL estimates.
 -/
 
 open FloatLib.Numerics.Interval TorchLean
@@ -609,6 +610,17 @@ theorem perEntry_encloses {n : Nat} {f : Fin n → Encl} {g : Fin n → ℝ}
 /-- info: 'RunThePaper.Vectors.Encl.Common.perEntry_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms perEntry_encloses
 
+theorem perRow_encloses {m n : Nat} {f : Fin m → Fin n → Encl} {g : Fin m → Fin n → ℝ}
+    (h : ∀ i j, Encloses (f i j) (g i j)) : DenseEncloses (Common.perRow f) (Common.perRow g) := by
+  refine ⟨rfl, ?_⟩
+  simp only [Common.perRow, Array.toList_flatten, Array.toList_ofFn, List.map_ofFn,
+    Function.comp_def]
+  exact List.rel_flatten (List.forall₂_iff_get.2 ⟨by simp, fun i _ _ => by
+    simpa using List.forall₂_iff_get.2 ⟨by simp, fun j _ _ => by simpa using h _ _⟩⟩)
+
+/-- info: 'RunThePaper.Vectors.Encl.Common.perRow_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms perRow_encloses
+
 end Common
 
 /-! the DPO loss -/
@@ -731,6 +743,65 @@ theorem ppoCase_encloses (opt : String → Option String) {a : List (String × D
 
 /-- info: 'RunThePaper.Vectors.Encl.ppoCase_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms ppoCase_encloses
+
+/-! the KL estimates -/
+
+/-- a `k3` estimate, clamped or not: enclosed log probabilities give an enclosure of the estimate
+over the reals -/
+theorem k3_encloses (c : Bool) {a b : Encl} {x y : ℝ} (ha : Encloses a x) (hb : Encloses b y) :
+    Encloses (KL.k3 c a b) (KL.k3 c x y) := by
+  have hd := sub_encloses hb ha
+  have hc := min_encloses (ratCast_encloses 20) (max_encloses (ratCast_encloses (-20)) hd)
+  exact ite_encloses c
+    (min_encloses (ratCast_encloses 10) (max_encloses (ratCast_encloses (-10))
+      (sub_encloses (sub_encloses (exp_encloses hc) hc) one_encloses)))
+    (sub_encloses (sub_encloses (exp_encloses hd) hd) one_encloses)
+
+/-- info: 'RunThePaper.Vectors.Encl.k3_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms k3_encloses
+
+/-- the estimate of every token, at every assignment: inputs whose entries enclose real inputs
+give estimates that enclose the estimates over the reals -/
+theorem klEstimate_encloses (v : KL.Variants) {g t : Nat} {lp lr : Tensor Encl [g, t]}
+    {lpR lrR : Tensor ℝ [g, t]} (h1 : ∀ (i : Fin g) (j : Fin t), Encloses lp[(i, j)] lpR[(i, j)])
+    (h2 : ∀ (i : Fin g) (j : Fin t), Encloses lr[(i, j)] lrR[(i, j)]) (i : Fin g) (j : Fin t) :
+    Encloses (KL.klEstimate v lp lr)[(i, j)] (KL.klEstimate v lpR lrR)[(i, j)] := by
+  refine matrix_encloses (fun i j => ?_) i j
+  have hd := sub_encloses (h2 i j) (h1 i j)
+  unfold KL.estimate
+  split_ifs
+  · exact sub_encloses (h1 i j) (h2 i j)
+  · exact mul_encloses (ratCast_encloses _) (mul_encloses hd hd)
+  · exact k3_encloses _ (h1 i j) (h2 i j)
+
+/-- info: 'RunThePaper.Vectors.Encl.klEstimate_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms klEstimate_encloses
+
+/-- the KL estimates on one case, as the vectors evaluate them: where the enclosed evaluation
+returns, the evaluation over the reals returns too, and the one encloses the other -/
+theorem klCase_encloses (opt : String → Option String) {a : List (String × Dense Encl)}
+    {x : List (String × Dense ℝ)}
+    (h : List.Forall₂ (fun p q => p.1 = q.1 ∧ DenseEncloses p.2 q.2) a x) {d : Dense Encl}
+    (hd : KL.evalCase opt a = .ok d) : ∃ y, KL.evalCase opt x = .ok y ∧ DenseEncloses d y := by
+  unfold KL.evalCase KL.onCase at hd ⊢
+  rw [shape_eq h] at hd
+  obtain ⟨v, hv, hd⟩ := bind_ok hd
+  rw [hv]
+  split at hd
+  · rename_i g t hs
+    rw [hs]
+    obtain ⟨e1, he1, hd⟩ := bind_ok hd
+    obtain ⟨e2, he2, hd⟩ := bind_ok hd
+    obtain ⟨e1', he1', f1⟩ := Common.entries_encloses h _ _ he1
+    obtain ⟨e2', he2', f2⟩ := Common.entries_encloses h _ _ he2
+    simp only [bind, Except.bind, he1', he2'] at hd ⊢
+    cases hd
+    exact ⟨_, rfl, Common.perRow_encloses (klEstimate_encloses v (Common.mat_encloses f1)
+      (Common.mat_encloses f2))⟩
+  · cases hd
+
+/-- info: 'RunThePaper.Vectors.Encl.klCase_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms klCase_encloses
 
 end Encl
 
@@ -896,6 +967,28 @@ theorem ppoSuite_encloses {a : List (String × String)} {s : Suite}
 
 /-- info: 'RunThePaper.Vectors.ppoSuite_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms ppoSuite_encloses
+
+/-- the KL estimator vectors are sound: the enclosed evaluation of every case encloses its
+evaluation over the reals -/
+theorem kl_sound : Sound KL.vectors :=
+  fun _ c _ h => Encl.klCase_encloses _ (enclCase_encloses c) h
+
+/-- info: 'RunThePaper.Vectors.kl_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms kl_sound
+
+/-- the enclosure theorem for the KL estimates: at every assignment, every output a suite of the
+KL estimator vectors writes lies between its bounds around `klEstimate` over the reals, evaluated
+on the case's inputs by the same `evalCase` the suite ran -/
+theorem klSuite_encloses {a : List (String × String)} {s : Suite}
+    (hs : enclosedSuite KL.vectors a = .ok s) {r : Row} (hr : r ∈ s.cases)
+    {d : Dense (ℚ × ℚ)} (hd : r.out = some d) :
+    ∃ x, KL.evalCase (List.lookup · a) (realCase r.inputs) = .ok x ∧ d.shape = x.shape ∧
+      List.Forall₂ (fun (b : ℚ × ℚ) (y : ℝ) => (b.1 : ℝ) ≤ y ∧ y ≤ b.2) d.data.toList
+        x.data.toList :=
+  enclosedSuite_encloses (kl_sound a) hs hr hd
+
+/-- info: 'RunThePaper.Vectors.klSuite_encloses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms klSuite_encloses
 
 /-- the greatest width of the enclosures a suite writes, and zero when it writes none -/
 def maxWidth (s : Suite) : ℚ :=

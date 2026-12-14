@@ -45,8 +45,18 @@
 
 - clauses: 8; paper_supported 8
 - properties: 2; proved 2
-- suites: 7; lean_interval (enclosed)
-- conformed: 0 targets
+- suites: 8; lean_interval (enclosed)
+- conformed: 10 targets
+  - `benchmark/targets/ppo-clip/mutants.py::c1`: white structural rtp:ppo-clip:c1
+  - `benchmark/targets/ppo-clip/mutants.py::c2`: white structural rtp:ppo-clip:c2
+  - `benchmark/targets/ppo-clip/mutants.py::c3`: white structural rtp:ppo-clip:c3
+  - `benchmark/targets/ppo-clip/mutants.py::c4`: white structural rtp:ppo-clip:c4
+  - `benchmark/targets/ppo-clip/mutants.py::c5`: white structural rtp:ppo-clip:c5
+  - `benchmark/targets/ppo-clip/mutants.py::c6`: white structural rtp:ppo-clip:c6
+  - `benchmark/targets/ppo-clip/mutants.py::c7`: white structural rtp:ppo-clip:c7
+  - `benchmark/targets/ppo-clip/mutants.py::c8`: white structural rtp:ppo-clip:c8
+  - `benchmark/targets/ppo-clip/reference.py::ppo_objective`: black consistent; white consistent
+  - `benchmark/targets/ppo-clip/upstream.py::ppo_loss`: black variant clip=1/5,normAdv=true,valueClip=true,vfCoef=1/2; white unsupported
 
 ## Per-token estimators of the KL divergence (`rtp:kl-estimators`)
 

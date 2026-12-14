@@ -80,3 +80,9 @@ copyright notice as its source states them.
   f8b8c0f49dc92a430bae41585f9d467d3618fe2f, licensed Apache-2.0,
   https://www.apache.org/licenses/LICENSE-2.0. Modified: the lines are extracted
   unchanged, imports are added, and the function is wrapped as `dpo_loss`.
+- `benchmark/targets/ppo-clip/upstream.txt`, loaded by
+  `benchmark/targets/ppo-clip/upstream.py`: lines 259-282 of `cleanrl/ppo.py` of
+  https://github.com/vwxyzjn/cleanrl at commit
+  fe8d8a03c41a7ef5b523e2e354bd01c363e786bb, licensed MIT, Copyright (c) 2019 CleanRL
+  developers; the notice is carried in the file. Modified: the lines are extracted
+  unchanged, imports are added, and they are wrapped as `ppo_loss`.

@@ -416,6 +416,7 @@ def test_an_unsupported_case_matches_only_its_reason() -> None:
         "grpo-off-by-one-black.json",
         "grpo-off-by-one.json",
         "grpo-reference-black-binary32.json",
+        "ppo-clip-upstream.json",
     ]
     for n, c in unsupported.items():
         mine = [v for v in held if f"{v.target.repository}::{v.target.entry}" == c.target]
@@ -431,7 +432,7 @@ def test_an_empty_failure_still_says_it_failed() -> None:
 def test_the_committed_cases_match_the_manifest() -> None:
     cases, problems = bench.frozen(ROOT)
     assert problems == []
-    assert len(cases) == 46
+    assert len(cases) == 58
     text = (ROOT / bench.MANIFEST).read_text(encoding="utf-8")
     assert text == bench.manifest(ROOT)  # what rtp bench --freeze writes
 

@@ -92,7 +92,7 @@ def spec() -> contract.Spec:
 
 
 def test_every_committed_ppo_clip_suite_passes_the_reference() -> None:
-    assert len(suites()) == 7  # the default and its six deviations
+    assert len(suites()) == 8  # the default, six deviations, the upstream variant verdict's suite
     for p, a in suites().items():
         r = check.run(p, partial(reference, at=a))
         assert r.code == 0, p.name
@@ -125,7 +125,7 @@ def test_the_ppo_clip_suites_are_the_default_and_each_single_variant_deviation()
         if o != v.default
     ]
     got = list(suites().values())
-    assert len(got) == len(want)
+    assert len(got) == len(want) + 1  # and the suite the upstream variant verdict names
     assert all(a in got for a in want)
     assert {check.load(p).specHash for p in suites()} == {hash.hash_of(s)}
     latest = json.loads((FOLDER / "latest.json").read_text(encoding="utf-8"))

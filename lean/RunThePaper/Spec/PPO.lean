@@ -190,13 +190,18 @@ def clauses : Conform.ClauseMap where
   entries := [
     ⟨5, [], fun {_} [_] opt ins => onCase opt ins fun v n a _ _ _ _ =>
       .ok (Common.perEntry fun i : Fin n => adv v.normAdv a i)⟩,
-    ⟨1, [], fun {_} [_] opt ins => onCase opt ins fun v n _ r _ _ _ =>
+    ⟨3, [], fun {α} [_] opt ins => onCase opt ins fun v n _ r _ _ _ =>
+      .ok (Common.perEntry fun i : Fin n => max (1 - (v.clip : α)) r[i])⟩,
+    ⟨1, [3], fun {_} [_] opt ins => onCase opt ins fun v n _ r _ _ _ =>
       .ok (Common.perEntry fun i : Fin n => clipRatio v.clip r[i])⟩,
     ⟨2, [1, 5], fun {_} [_] opt ins => onCase opt ins fun v n a r _ _ _ =>
       .ok (Common.perEntry fun i : Fin n => surrogate v.clip r[i] (adv v.normAdv a i))⟩,
     ⟨6, [], fun {_} [_] opt ins => onCase opt ins fun v n _ _ vl vo rt =>
       .ok (Common.perEntry fun i : Fin n => valueLoss v.valueClip v.clip vl[i] vo[i] rt[i])⟩,
-    ⟨7, [2, 6], fun {α} [_] opt ins => onCase opt ins fun v n a r vl vo rt =>
+    ⟨8, [6], fun {α} [_] opt ins => onCase opt ins fun v n _ _ vl vo rt =>
+      .ok (Common.perEntry fun i : Fin n =>
+        (v.vfCoef : α) * valueLoss v.valueClip v.clip vl[i] vo[i] rt[i])⟩,
+    ⟨7, [2, 8], fun {α} [_] opt ins => onCase opt ins fun v n a r vl vo rt =>
       .ok (Common.perEntry fun i : Fin n => surrogate v.clip r[i] (adv v.normAdv a i) -
         (v.vfCoef : α) * valueLoss v.valueClip v.clip vl[i] vo[i] rt[i])⟩,
     ⟨4, [7], fun {_} [_] opt ins => onCase opt ins fun v _ a r vl vo rt =>

@@ -21,7 +21,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 from rtp import hash
 
-SCHEMA_VERSION = "1.5.0"
+SCHEMA_VERSION = "1.6.0"
 
 
 def lowest_terms(s: str) -> str:
@@ -305,9 +305,13 @@ class Verdict(Artifact):
     reason: str | None = Field(default=None, exclude_if=lambda s: s is None)
     # the run of the target a white capture is judged beside, from 1.3.0
     runHash: Hex64 | None = Field(default=None, exclude_if=lambda s: s is None)
+    # the assignment judged at in place of the default, its suite the verdict's, from 1.6.0
+    at: ByVariant | None = Field(default=None, exclude_if=lambda s: s is None)
 
     @model_validator(mode="after")
     def outcome_matches_fields(self) -> Self:
+        if self.at is not None and (not self.at or self.outcome == "variant"):
+            raise ValueError("a verdict judged at an assignment names it, and is no variant")
         if (self.outcome == "unsupported") != (self.reason is not None):
             raise ValueError("an unsupported verdict names its reason, and only it")
         if (self.outcome == "unsupported") != (self.tolerance is None):
@@ -369,9 +373,13 @@ class BenchCase(Artifact):
     node: Nat | None = Field(default=None, exclude_if=lambda s: s is None)
     # one per expected verdict, none of an unsupported one, from 1.5.0
     tolerances: list[Tolerance] | None = Field(default=None, exclude_if=lambda s: s is None)
+    # the assignment judged at in place of the default, from 1.6.0
+    at: ByVariant | None = Field(default=None, exclude_if=lambda s: s is None)
 
     @model_validator(mode="after")
     def expects_what_a_verdict_says(self) -> Self:
+        if self.at is not None and (not self.at or self.outcome == "variant"):
+            raise ValueError("a case judged at an assignment names it, and is no variant")
         since = semver(self.schemaVersion)
         unsupported = self.outcome == "unsupported"
         if (self.reason is not None and not unsupported) or (
@@ -394,7 +402,8 @@ class BenchCase(Artifact):
         seen = [hash.canonical(a) for a in self.assignments]
         if len(set(seen)) != len(seen):
             raise ValueError("an assignment repeats")
-        ids = [k for a in self.assignments for k in a] + ([self.clause] if self.clause else [])
+        ids = [k for a in [*self.assignments, self.at or {}] for k in a]
+        ids += [self.clause] if self.clause else []
         if not all(i.startswith(self.spec + ":") for i in ids):
             raise ValueError(f"a clause or a variant is not of {self.spec}")
         if self.mode == "black" and self.lower:

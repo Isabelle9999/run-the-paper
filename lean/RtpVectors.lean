@@ -17,24 +17,14 @@ proof that its enclosed evaluation encloses its evaluation over the reals, so
 `enclosedSuite_encloses` covers every bound it writes; the exact engine has no suite-level theorem
 and writes none. A drawn case the engine does not determine refuses the suite.
 
-The linked specs and the binding are in `RunThePaper.Vectors.Bind`, a module of the library, so
-the checks build them with the library.
+The linked specs, the binding and the reading of an assignment (`named`) are in
+`RunThePaper.Vectors.Bind`, a module of the library, so the checks build them with the library and
+`rtp_conform` reads an assignment as this does.
 -/
 
 open Lean RunThePaper.Artifact
 
 namespace RunThePaper.Vectors
-
-/-- an assignment with the one option a `name=option` pair names taken instead -/
-def choose (vs : List Var) (c : Choice) (pair : String) : Except String Choice := do
-  let [n, o] := pair.splitOn "=" | throw s!"{pair} is no name=option"
-  let some v := vs.find? (·.name == n) | throw s!"the spec declares no variant {n}"
-  unless v.options.contains o do throw s!"{o} is no option of {v.id}"
-  return c.map fun (w, old) => (w, if w.id == v.id then o else old)
-
-/-- the assignment `name=option[,name=option]` names: the defaults with every option it names -/
-def named (vs : List Var) (arg : String) : Except String Choice := do
-  (arg.splitOn ",").foldlM (choose vs) (← defaults vs)
 
 /-- the default assignment and then each single-variant deviation from it, one per option a
 variant offers besides its default, in the order the document lists the variants -/

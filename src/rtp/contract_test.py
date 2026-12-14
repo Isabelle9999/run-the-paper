@@ -392,6 +392,18 @@ def test_a_structural_verdict_may_place_no_clause() -> None:
     assert contract.Verdict.model_validate(w.model_dump(mode="json")) == w
 
 
+def test_a_verdict_judged_at_an_assignment_names_it_and_is_no_variant() -> None:
+    at = {"rtp:grpo:v:lengthNorm": "none"}
+    v = contract.Verdict.model_validate(verdict(at=at))
+    assert v.model_dump(mode="json")["at"] == at
+    exported("verdict").validate(v.model_dump(mode="json"))
+    assert "at" not in contract.Verdict.model_validate(verdict()).model_dump(mode="json")
+    bads: list[dict[str, object]] = [{"at": {}}, {"at": at, "outcome": "variant", "assignment": at}]
+    for bad in bads:
+        with pytest.raises(ValidationError, match="judged at an assignment names it"):
+            contract.Verdict.model_validate(verdict(**bad))
+
+
 def test_an_unsupported_verdict_names_its_reason_and_no_tolerance() -> None:
     v = contract.Verdict.model_validate(
         verdict(outcome="unsupported", tolerance=None, reason="node 4 (relu): not evaluated")

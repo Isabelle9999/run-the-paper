@@ -1607,6 +1607,70 @@ def test_export_current_judges_the_suite_of_each_variant_again(
     assert said + "\nrtp_vectors rtp:a failed" in capsys.readouterr().out
 
 
+def test_export_current_makes_a_record_again_at_the_assignment_its_verdicts_are_judged_at(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The fixture rtp conform --at wrote: its capture and run made again with --at, judged at
+    it, and the committed suite of that assignment is the one rtp_vectors writes for it, byte for
+    byte, counted among what was judged."""
+    recaptured = check.recaptured
+    art, held = records(monkeypatch, tmp_path)
+    for p in held:
+        p.unlink()  # the fixture judged at an assignment alone
+    (p,) = (q for q in sorted(FIXTURES.glob("verdict.*.json")) if '"at":' in q.read_text("utf-8"))
+    v = Verdict.model_validate_json(p.read_text(encoding="utf-8"))
+    shutil.copy(p, art / store.STORE / p.name)
+    for name in (f"capture.{v.inputsHash}.json", f"run.{v.runHash}.json"):
+        shutil.copy(FIXTURES / name, art / "captures" / name)
+    suite = FIXTURES / f"vectors.{v.vectorsHash}.json"
+    shutil.copy(suite, art)
+    made: list[tuple[str, dict[str, str] | None]] = []
+    asked: list[tuple[str, str | None, dict[str, str] | None]] = []
+    pairs: list[str] = []
+
+    def again(_i: str, c: graph.Capture | record.Run, at: dict[str, str] | None = None) -> str:
+        made.append((kind(c), at))
+        return f"wrote artifacts/a/captures/{kind(c)}.{hash.hash_of(c)}.json\n"
+
+    def judged(
+        _i: str, _m: str, path: Path, run: Path | None = None, *, at: dict[str, str] | None = None
+    ) -> list[Verdict]:
+        asked.append((path.name, run.name if run else None, at))
+        return [v]
+
+    def suite_of(_i: str, p: str) -> Vectors:
+        pairs.append(p)
+        return Vectors.model_validate_json(suite.read_text(encoding="utf-8"))
+
+    monkeypatch.setattr(check, "recaptured", again)
+    monkeypatch.setattr(cli, "judged", judged)
+    monkeypatch.setattr(cli, "suite_of", suite_of)
+    assert check.export_current() is True
+    assert made == [("capture", v.at), ("run", v.at)]
+    assert asked == [(f"capture.{v.inputsHash}.json", f"run.{v.runHash}.json", v.at)]
+    assert pairs == [cli.spelled(v.at or {})]
+    (art / suite.name).write_text("tampered\n", encoding="utf-8")
+    assert check.export_current() is False
+    said = f"artifacts/a/{suite.name}: is not the suite rtp_vectors writes for the assignment"
+    assert said in capsys.readouterr().out
+    monkeypatch.setattr(cli, "suite_of", lambda _i, _p: "rtp_vectors rtp:a failed")
+    assert check.export_current() is False
+    assert said + "\nrtp_vectors rtp:a failed" in capsys.readouterr().out
+    assert [check.reading(d) for d in (b"not json", b"[]", b'{"at": 1}')] == [None] * 3
+    seen: list[list[str]] = []
+
+    def run(cmd: list[str]) -> tuple[int, str]:
+        seen.append(cmd)
+        return 0, "wrote it\n"
+
+    monkeypatch.setattr(check, "run", run)
+    cap = graph.Capture.model_validate_json(
+        (FIXTURES / f"capture.{v.inputsHash}.json").read_text(encoding="utf-8")
+    )
+    assert recaptured("rtp:a", cap, v.at) == "wrote it\n"
+    assert seen[0][-2:] == ["--at", cli.spelled(v.at or {})]
+
+
 def test_export_current_refuses_a_capture_no_verdict_names(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

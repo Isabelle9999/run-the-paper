@@ -139,6 +139,17 @@ def defaults (vs : List Var) : Except String Choice :=
     | some o => return (v, o)
     | none => throw s!"the variant {v.id} names no default"
 
+/-- an assignment with the one option a `name=option` pair names taken instead -/
+def choose (vs : List Var) (c : Choice) (pair : String) : Except String Choice := do
+  let [n, o] := pair.splitOn "=" | throw s!"{pair} is no name=option"
+  let some v := vs.find? (·.name == n) | throw s!"the spec declares no variant {n}"
+  unless v.options.contains o do throw s!"{o} is no option of {v.id}"
+  return c.map fun (w, old) => (w, if w.id == v.id then o else old)
+
+/-- the assignment `name=option[,name=option]` names: the defaults with every option it names -/
+def named (vs : List Var) (arg : String) : Except String Choice := do
+  (arg.splitOn ",").foldlM (choose vs) (← defaults vs)
+
 /-- the suite of one assignment, the enclosed engine's, which the linked spec's `sound` covers;
 the assignment written by variant id as the contract keys it -/
 def suite (i : Inputs) (c : Choice) : Except String Suite := do

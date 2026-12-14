@@ -57,12 +57,15 @@ uv sync --group capture                         # torch
 uv run rtp capture <id> <target>                # artifacts/<name>/captures/capture.<hash>.json
 uv run rtp conform <id> <target>                # the capture and a run, then verdicts/verdict.<hash>.json
 uv run rtp conform <id> <target> --black        # captures/run.<hash>.json, then a black verdict
+uv run rtp conform <id> <target> --at v=o,...   # judged at that assignment, on its suite
 ```
 
 `--ports port=param,...` maps a port to a parameter of another name,
 `--format binary32|binary64` sets the format the inputs are fed in, and
 `--lower log_softmax` writes `log_softmax` as `log` of `softmax` instead of
-rejecting it. `rtp capture` exports the function with `torch.export` once per
+rejecting it. `--at variant=option,...` judges at that assignment of the
+variants instead of the default one, on its own suite, and each verdict names
+it under `at`: it says nothing of the default reading. `rtp capture` exports the function with `torch.export` once per
 shape of the default suite and writes its graphs in the tensor library's IR,
 or the one operator that stopped it; `rtp conform --black` calls the function
 on every case instead and records what it gave. `rtp conform` then runs

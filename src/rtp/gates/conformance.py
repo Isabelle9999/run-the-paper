@@ -7,7 +7,9 @@ verdict names; a white verdict names too the run record of the same target, form
 its capture was judged beside, whose outputs its graph must enclose; every file of `captures/`
 is such a record, and one a verdict names. Every verdict judges the default suite `latest.json`
 names, the one `rtp_conform` binds a record to, so a verdict left on a suite an engine change
-superseded, or pointed at another assignment's suite, is refused. The rest
+superseded, or pointed at another assignment's suite, is refused; but a verdict judged at an
+assignment (`at`), which is not the default and whose suite is the committed suite of exactly
+that assignment, as `rtp conform --at` writes it. The rest
 re-expresses over the raw documents what the conformance checker decides about an outcome's
 fields: a judged outcome names its suite and was not judged on a record that holds no graph or no
 output, nor on a run whose target raised on a case its suite judges, a black one is never
@@ -42,6 +44,8 @@ HINTS = {
     "conformance/tolerance": "consistent and variant are a suite's enclosure under within_sound"
     " at its width, structural is apart_sound, none is numerical",
     "conformance/contradiction": "a record has one verdict, or one variant verdict per assignment",
+    "conformance/at": "a verdict judged at an assignment names one other than the default, and"
+    " judges the committed suite of exactly that assignment",
 }
 
 JUDGED = ("consistent", "numerical", "structural", "variant")
@@ -153,11 +157,11 @@ def default(b: bundle.Bundle) -> str | None:
 def outcome(
     doc: object, rec: object, suites: dict[str | None, object], d: str | None, path: str
 ) -> list[Finding]:
-    """Every verdict judges the default suite `d`; a judged outcome names its suite and had
-    something to judge, an unsupported one a reason."""
+    """Every verdict judges the default suite `d`, but one judged at an assignment (`at`); a
+    judged outcome names its suite and had something to judge, an unsupported one a reason."""
     o, vh = bundle.txt(doc, "outcome"), bundle.txt(doc, "vectorsHash")
     out = []
-    if vh != d:
+    if vh != d and get(doc, "at") is None:
         says = f"the verdict judges the suite {vh}, not the default suite {d} latest.json names"
         out.append(Finding("conformance/outcome", path, says))
     if o in JUDGED and vh is None:
@@ -193,6 +197,25 @@ def assignment(doc: object, spec: object, path: str) -> list[Finding]:
     defaults = {bundle.txt(v, "id"): bundle.txt(v, "default") for v in vs}
     if assigned == defaults and None not in defaults.values():
         out.append(Finding("conformance/assignment", path, "the assignment is the default"))
+    return out
+
+
+def at(doc: object, spec: object, suites: dict[str | None, object], path: str) -> list[Finding]:
+    """A verdict judged at an assignment names one that is not the default, and its suite is a
+    committed suite of exactly that assignment."""
+    a = get(doc, "at")
+    if a is None:
+        return []
+    vs = bundle.lst(spec, "variants")
+    defaults = {bundle.txt(v, "id"): bundle.txt(v, "default") for v in vs}
+    out = []
+    if spec is not None and a == defaults:
+        says = "the verdict is judged at the default assignment"
+        out.append(Finding("conformance/at", path, says))
+    vh = bundle.txt(doc, "vectorsHash")
+    if not isinstance(a, dict) or not a or bundle.obj(suites.get(vh), "assignment") != a:
+        says = f"the suite {vh} is no committed suite of the assignment it is judged at"
+        out.append(Finding("conformance/at", path, says))
     return out
 
 
@@ -343,6 +366,7 @@ def gate(b: bundle.Bundle) -> list[Finding]:
         doc, path = b.docs[name], bundle.at(b, name)
         found, rec = evidence(doc, held, path)
         out += found + outcome(doc, rec, suites, d, path) + assignment(doc, spec, path)
+        out += at(doc, spec, suites, path)
         out += localization(doc, rec, path) + tolerance(doc, suites, path)
         out += contradiction(doc, seen, name, path)
     return out + unjudged(b, held)

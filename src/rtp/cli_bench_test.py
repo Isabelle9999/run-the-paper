@@ -169,6 +169,17 @@ def twice(folder: Path, rec: Path) -> str:
     return "2 committed capture records are made on pkg/t.py::f"
 
 
+def elsewhere(folder: Path, rec: Path) -> str:
+    """the committed verdict judged at an assignment the case is not, under its own hash"""
+    (p,) = (folder / store.STORE).glob("verdict.*.json")
+    doc = json.loads(p.read_text(encoding="utf-8"))
+    doc.update(outcome="consistent", assignment=None, at=dict(VARIANT.assignment))
+    p.unlink()
+    name = f"verdict.{hash.sha256(hash.canonical(doc))}.json"
+    (p.parent / name).write_text(hash.canonical(doc) + "\n", encoding="utf-8")
+    return f"a committed verdict of {rec.name} is judged at another assignment than the case"
+
+
 def foreign(key: str, value: str, why: Callable[[Path], str]) -> Callable[[Path, Path], str]:
     """the committed verdict naming another `key`, under its own hash"""
 
@@ -192,6 +203,7 @@ def foreign(key: str, value: str, why: Callable[[Path], str]) -> Callable[[Path,
         stray_verdict,
         stray_record,
         twice,
+        elsewhere,
         foreign("specHash", "d" * 64, lambda rec: f"captures/{rec.name} names another specHash"),
         foreign(
             "captureHash",
@@ -206,6 +218,7 @@ def foreign(key: str, value: str, why: Callable[[Path], str]) -> Callable[[Path,
         "stray verdict",
         "stray record",
         "two records",
+        "judged at an assignment",
         "foreign spec",
         "foreign capture",
     ],

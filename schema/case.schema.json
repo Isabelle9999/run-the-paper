@@ -66,6 +66,24 @@
       "title": "Assignments",
       "type": "array"
     },
+    "at": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^rtp:[a-z0-9]+(-[a-z0-9]+)*:v:[a-z][a-zA-Z0-9]*$": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "At"
+    },
     "clause": {
       "anyOf": [
         {

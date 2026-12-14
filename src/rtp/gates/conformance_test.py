@@ -63,12 +63,18 @@ def write(folder: Path, doc: object) -> str:
 
 
 def pick(folder: Path, mode: str, outcome: str) -> Path:
-    """The first stored verdict of a mode and an outcome."""
+    """The first stored verdict of a mode and an outcome judged at the default assignment."""
     return min(
         p
         for p in (folder / store.STORE).glob("verdict.*.json")
-        if (doc_of(p)["mode"], doc_of(p)["outcome"]) == (mode, outcome)
+        if (doc_of(p)["mode"], doc_of(p)["outcome"]) == (mode, outcome) and "at" not in doc_of(p)
     )
+
+
+def judged_at(folder: Path) -> Path:
+    """The stored verdict judged at an assignment other than the default."""
+    (p,) = (p for p in (folder / store.STORE).glob("verdict.*.json") if "at" in doc_of(p))
+    return p
 
 
 def record(folder: Path, of: str, judged: bool = True) -> str:
@@ -427,6 +433,20 @@ TAMPERS: list[tuple[str, str, str, str, Change]] = [
         lambda d, _f: d["tolerance"].update(width="1"),
     ),
     ("conformance/tolerance", "structural", "white", "naming the evaluation s bound", evaluated),
+    (
+        "conformance/at",
+        "consistent",
+        "black",
+        "judged at the default assignment",
+        lambda d, f: d.update(at=defaults(f)),
+    ),
+    (
+        "conformance/at",
+        "consistent",
+        "white",
+        "judged at an assignment whose suite it does not judge",
+        lambda d, f: d.update(at=doc_of(f / f"vectors.{suite(f, False)}.json")["assignment"]),
+    ),
 ]
 
 
@@ -787,13 +807,16 @@ def test_a_verdict_re_pointed_at_another_suite_is_refused_by_the_default_suite_a
 
 
 def test_every_verdict_is_refused_once_latest_json_names_another_suite(tmp_path: Path) -> None:
-    """as when an engine change writes a new default suite under the same spec hash"""
+    """as when an engine change writes a new default suite under the same spec hash; every one
+    judged at the default, as one judged at an assignment judges that assignment's suite"""
     folder = tree(tmp_path)
     d, vh = suite(folder, True), suite(folder, False)
     latest = doc_of(folder / bundle.LATEST)
     latest["vectors"] = f"vectors.{vh}.json"
     (folder / bundle.LATEST).write_text(hash.canonical(latest) + "\n", encoding="utf-8")
-    verdicts = sorted((folder / store.STORE).glob("verdict.*.json"))
+    verdicts = sorted(
+        p for p in (folder / store.STORE).glob("verdict.*.json") if p != judged_at(folder)
+    )
     found = [f for f in gated(tmp_path) if f.message.startswith("the verdict judges")]
     says = f"the verdict judges the suite {d}, not the default suite {vh} latest.json names"
     assert sorted(f.path for f in found) == [
@@ -803,6 +826,56 @@ def test_every_verdict_is_refused_once_latest_json_names_another_suite(tmp_path:
     (folder / bundle.LATEST).write_text('{"spec": "a"}\n', encoding="utf-8")
     says = f"the verdict judges the suite {d}, not the default suite None latest.json names"
     assert {f.message for f in gated(tmp_path) if f.message.startswith("the verdict")} == {says}
+
+
+def test_a_verdict_at_an_assignment_names_that_assignments_suite(tmp_path: Path) -> None:
+    """the fixture made by rtp conform --at: its suite, and its records', is the committed suite
+    of exactly its assignment and not the default one, so no rule refuses it; pointed at the
+    default suite, it is refused by its own code alone"""
+    folder = tree(tmp_path)
+    p = judged_at(folder)
+    d = doc_of(p)
+    assert d["at"] != defaults(folder)
+    assert d["vectorsHash"] != suite(folder, True)
+    assert doc_of(folder / f"vectors.{d['vectorsHash']}.json")["assignment"] == d["at"]
+    for key, of in (("inputsHash", "capture"), ("runHash", "run")):
+        rec = doc_of(folder / bundle.CAPTURES / f"{of}.{d[key]}.json")
+        assert rec["vectorsHash"] == d["vectorsHash"]
+    assert gated(tmp_path) == []
+    spec = doc_of(next(folder.glob("spec.*.json")))
+    suites: dict[str | None, object] = {
+        q.name.split(".")[1]: doc_of(q) for q in folder.glob("vectors.*.json")
+    }
+    assert conformance.at(d, spec, suites, "v") == []
+    d["vectorsHash"] = suite(folder, True)
+    says = f"the suite {d['vectorsHash']} is no committed suite of the assignment it is judged at"
+    assert [(f.code, f.message) for f in conformance.at(d, spec, suites, "v")] == [
+        ("conformance/at", says)
+    ]
+
+
+def test_tamper_a_verdicts_assignment_is_refused(tmp_path: Path) -> None:
+    """the fixture judged at an assignment, its `at` altered: to the default, to another reading
+    whose suite it does not judge, or dropped so it judges a suite other than the default"""
+    tampers: list[tuple[Change, str, str]] = [
+        (lambda d, f: d.update(at=defaults(f)), "conformance/at", "judged at the default"),
+        (
+            lambda d, _f: d["at"].update({next(iter(d["at"])): "another"}),
+            "conformance/at",
+            "is no committed suite of the assignment it is judged at",
+        ),
+        (lambda d, _f: d.pop("at"), "conformance/outcome", "not the default suite"),
+    ]
+    for change, code, message in tampers:
+        folder = tree(tmp_path)
+        p = judged_at(folder)
+        doc = doc_of(p)
+        p.unlink()
+        change(doc, folder)
+        name = write(folder, doc)
+        found = [f for f in gated(tmp_path) if f.path.endswith(name)]
+        assert any(f.code == code and message in f.message for f in found), found
+        shutil.rmtree(tmp_path / "artifacts")
 
 
 def test_a_suite_whose_bounds_do_not_pair_as_rationals_has_no_width() -> None:

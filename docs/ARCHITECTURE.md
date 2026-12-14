@@ -168,6 +168,19 @@ fed in.
   where none is placed the verdict is `unsupported`, the separating node
   covered by no clause, and the gate refuses a white `structural` verdict
   that names none. A black verdict has no graph, so it is not localized.
+- Judging at an assignment (`--at variant=option,...`). The other variants
+  stay at their defaults, and the assignment may not be the default one. The
+  suite of that assignment, as `rtp_vectors` writes it, takes the default
+  suite's place: the target is captured and run on its cases, it is written
+  beside the spec as `vectors.<hash>.json`, and `lake exe rtp_conform <id>
+  <record> ... <assignment>` binds the records to it and judges by the rules
+  above with that assignment wherever they read the default, localization
+  too, searching no other assignment, so no verdict is a `variant`. Each
+  verdict names the assignment under `at` (schema 1.6.0) and that suite as
+  its `vectorsHash`. Such a verdict says the target agrees with, or separates
+  from, the spec at that reading on that reading's suite, and nothing of the
+  default reading. It is how a clause is judged whose fault no input can
+  show at the defaults, such as a factor whose paper value is one.
 
 Every line `rtp_conform` prints is loaded as a `Verdict` and written to
 `verdicts/verdict.<hash>.json` beside the gate's reports; nothing is written
@@ -210,7 +223,10 @@ the order of the assignments and none for an unsupported case, and the
 source of the case (`reference`, `mutant`, or a row of the public
 discrepancy dataset). The node, the reason and the tolerances are required
 from schema 1.5.0, so a case of an earlier minor validates and is judged as
-written; `schema/case.schema.json` is its schema, though a case is no kind
+written. From schema 1.6.0 a case may name the assignment it is judged at
+(`at`), passed as `rtp conform --at` passes it; its record is the one made
+on that assignment's suite, and every verdict must name the same `at`;
+`schema/case.schema.json` is its schema, though a case is no kind
 `latest.json` names. A clause or a variant of another
 spec, and a black case that lowers, are refused. `benchmark/manifest.json`
 pins every case file by the digest `rtp_conform` takes of a record, the

@@ -93,6 +93,12 @@ Before either is judged, each record is bound to the documents `latest.json` nam
 and its suite hash the default suite's; the engine must write that suite again (`reproduces`);
 and a capture is judged beside a run of its own target, format and ports, a run alone
 (`verdicts`).
+
+A judge may name an assignment other than the default (`Judge.reading`): its suite is that
+assignment's, every rule above reads that assignment where it reads the default, localization
+too, no other assignment is searched, so no verdict is a `variant`, and every verdict names the
+assignment under `at`. Such a verdict says what the code computes at that reading on that
+reading's suite and nothing of the default one.
 -/
 
 open Lean NN.IR RunThePaper.Vectors RunThePaper.Artifact
@@ -116,8 +122,16 @@ structure Judge where
   vars : List Var
   /-- the input ports of the document's signature -/
   ports : List String
-  /-- the default assignment's suite -/
+  /-- the suite of the assignment judged at -/
   base : Suite
+  /-- the assignment judged at, named in place of the default; none for the default -/
+  reading : Option Choice := none
+
+/-- the assignment a judge judges at: the one it names, or the default -/
+def Judge.choice (j : Judge) : Except String Choice :=
+  match j.reading with
+  | some c => pure c
+  | none => defaults j.vars
 
 /-- the binary format of a capture -/
 def floatFormat : Precision → FloatFormat
@@ -500,7 +514,8 @@ def doc (j : Judge) (target : Json) (mode h : String) (capture : Json) (outcome 
     ("vectorsHash", toJson j.vectorsHash), ("target", target), ("mode", toJson mode),
     ("outcome", toJson outcome), ("assignment", .null), ("localization", .null),
     ("tolerance", .null), ("inputsHash", toJson h), ("captureHash", capture)]).mergeObj
-    (Json.mkObj fields)
+    (Json.mkObj (fields ++ (j.reading.map fun c =>
+      ("at", Json.mkObj (c.map fun (v, o) => (v.id, toJson o)))).toList))
 
 /-- a verdict of a capture of digest `h` beside the run of digest `rh`: an outcome with its
 fields -/
@@ -535,17 +550,19 @@ def bounded (j : Judge) : Except String Unit := do
 
 /-- the outcomes the output `out` of every case decides, each with its fields: `consistent`, or
 `variant` once per other assignment whose suite encloses it; none when no suite does; an error
-when only the spec at the IEEE carrier of format `p` meets it, at the default assignment or, when
-no suite encloses it, at another, no theorem bounding that -/
+when only the spec at the IEEE carrier of format `p` meets it, at the assignment judged at or,
+when no suite encloses it, at another, no theorem bounding that. A judge that names its
+assignment searches no other -/
 def compare (j : Judge) (p : Precision) (vals : List Values) (out : Nat) :
     Except String (List (String × List (String × Json))) := do
-  let d ← defaults j.vars
+  let d ← j.choice
   let f := floatFormat p
   let fmt := (toJson p).getStr?.toOption.getD ""
   if enclosed j.base vals out then
     return [("consistent", tol "enclosure" j.vectorsHash (reach j.base))]
   if rounded j.inputs f (names d) j.base vals out then
     throw s!"no proved bound for the IEEE execution at {fmt}"
+  if j.reading.isSome then return []
   let key (a : Choice) := a.map fun (v, o) => (v.id, o)
   let others := ((product j.vars).filter (key · != key d)).filterMap fun a =>
     (suite j.inputs a).toOption.map (a, ·)
@@ -593,7 +610,7 @@ def judge (j : Judge) (c : Capture) (h : String) (r : Run) (rh : String) :
   unless found.isEmpty do return found.map fun (o, fs) => verdict j c h rh o fs
   unless separates j.base vals g.output do
     throw s!"the graph's enclosure is too wide to judge at node {g.output}"
-  let (k, n) := localize j f (gvs.map (·.1)) g vals (names (← defaults j.vars))
+  let (k, n) := localize j f (gvs.map (·.1)) g vals (names (← j.choice))
   let some k := k | throw s!"the graph separates at node {n}, which no clause covers"
   let some node := g.nodes[n]? | throw s!"node {n} is no node of the graph"
   return [verdict j c h rh "structural" (proved ++ [("localization", Json.mkObj
@@ -655,11 +672,11 @@ def bindRecord (sh vh name text : String) : Except String ((Capture ⊕ Run) × 
   unless sv == vh do throw s!"the {what} is of the suite {sv}, latest.json names {vh}"
   return (d, h)
 
-/-- the engine writes the committed default suite `vh` of the spec of digest `sh` again, so the
-cases judged are the ones it states -/
+/-- the engine writes the committed suite `vh` of the spec of digest `sh` again, the default's or
+that of the assignment judged at, so the cases judged are the ones it states -/
 def reproduces (sh vh : String) (s : Suite) : Except String Unit := do
   let again := Sha256.digest (vectorsDoc sh s).compress
-  unless again == vh do throw s!"the engine writes the default suite {again}, not the committed {vh}"
+  unless again == vh do throw s!"the engine writes the suite {again}, not the committed {vh}"
 
 /-- the verdicts of bound records: a capture beside the run of its own target, format and ports,
 or a run alone -/

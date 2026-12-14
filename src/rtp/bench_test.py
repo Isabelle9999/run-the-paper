@@ -80,6 +80,15 @@ def test_a_case_names_its_clause_exactly_when_it_is_white_structural() -> None:
     refused(why, outcome="structural", mode="black", clause="rtp:grpo:c1")
 
 
+def test_a_case_judged_at_an_assignment_names_it_of_its_spec_and_is_no_variant() -> None:
+    c = contract.BenchCase.model_validate(case(at=AT))
+    assert "at " + "clip=1/5,lengthNorm=false" in bench.expected(c)[0]
+    why = "a case judged at an assignment names it, and is no variant"
+    refused(why, at={})
+    refused(why, at=AT, outcome="variant", assignments=[AT], tolerances=[P, P][:1])
+    refused("is not of rtp:grpo", at={"rtp:dpo:v:beta": "1/2"})
+
+
 def test_a_case_of_the_current_minor_names_its_node_with_its_clause() -> None:
     why = "a case names a node exactly when it names a clause"
     refused(why, outcome="structural", clause="rtp:grpo:c1")

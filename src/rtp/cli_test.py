@@ -234,10 +234,15 @@ def test_vectors_keeps_the_suite_a_stored_verdict_of_the_spec_names(
         v = verdict(specHash=h, tolerance={**TOL, "id": name})
         (out / "grpo" / store.STORE / f"verdict.{name}.json").write_text(json.dumps(v))
     (out / "grpo" / store.STORE / "verdict.bad.json").write_text("not json\n", encoding="utf-8")
+    at = "2" * 64  # the suite a verdict is judged at, which names no enclosure
+    (out / "grpo" / f"vectors.{at}.json").write_text("an assignment's suite\n", encoding="utf-8")
+    v = verdict(specHash=H, vectorsHash=at, outcome="unsupported", tolerance=None, reason="r")
+    v["at"] = {"rtp:grpo:v:lengthNorm": "none"}
+    (out / "grpo" / store.STORE / "verdict.at.json").write_text(json.dumps(v))
     monkeypatch.setattr(cli, "lake", lake([], exe=(0, printed(("0", "1/2")), "")))
     assert cli.vectors([]) == 0
     assert sorted(p.name for p in (out / "grpo").glob("vectors.*.json")) == sorted(
-        [written(printed(("0", "1/2")))[0][0], "vectors.kept.json"]
+        [written(printed(("0", "1/2")))[0][0], "vectors.kept.json", f"vectors.{at}.json"]
     )
 
 
@@ -1453,7 +1458,8 @@ def judge(
         if args[0] == "build":
             return build, "built", "no module"
         (cli.ROOT / "lean").mkdir(exist_ok=True)  # where lake runs
-        texts = [(cli.ROOT / "lean" / a).read_text(encoding="utf-8") for a in args[3:]]
+        records = [a for a in args[3:] if "=" not in a]  # an assignment judged at is no record
+        texts = [(cli.ROOT / "lean" / a).read_text(encoding="utf-8") for a in records]
         return printed(*(hash.sha256(t.removesuffix("\n")) for t in texts))
 
     return run
@@ -1575,6 +1581,110 @@ def test_conform_writes_nothing_without_the_suite_of_a_variant_it_reports(
     assert not list((folder / "captures").glob("*"))  # the record goes again
     assert not (folder / store.STORE).exists()
     assert len(list(folder.glob("vectors.*.json"))) == 1  # the default suite alone
+
+
+AT = contract.Vectors.model_validate(  # the suite of lengthNorm=none, of other cases
+    {
+        **suite(),
+        "specHash": hash.hash_of(spec()),
+        "assignment": {"rtp:grpo:v:lengthNorm": "none"},
+        "cases": [case([3])],
+    }
+)
+
+
+def test_conform_judges_a_target_at_a_named_assignment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """on the cases of that assignment's suite, written beside the spec before rtp_conform judges
+    at it; the verdict names the assignment and its suite"""
+    folder = stored(tmp_path, monkeypatch)
+    at = {"rtp:grpo:v:lengthNorm": "none"}
+    tol = {**OWN, "id": hash.hash_of(AT), "width": str(cli.width(AT))}
+    printed = verdicts({"at": at, "vectorsHash": hash.hash_of(AT), "tolerance": tol})
+    seen: list[list[str]] = []
+    reqs: list[dict[str, Any]] = []
+    text = hash.canonical(AT.model_dump(mode="json")) + "\n"
+    monkeypatch.setattr(cli, "lake", judge(seen, printed, vectors=lambda _: (0, text, "")))
+    monkeypatch.setattr(cli, "sandbox", sandbox(reqs))
+    assert cli.main(["conform", "rtp:grpo", "pkg/t.py::f", "--at", "lengthNorm=none"]) == 0
+    assert [g["inputs"]["logp"]["shape"] for r in reqs for g in r["graphs"]] == [[3]]
+    c = captured(folder)
+    (r,) = (folder / "captures").glob("run.*.json")
+    run = record.Run.model_validate_json(r.read_text(encoding="utf-8"))
+    assert c.vectorsHash == run.vectorsHash == hash.hash_of(AT)
+    assert (folder / f"vectors.{hash.hash_of(AT)}.json").read_text(encoding="utf-8") == text
+    lean = "../artifacts/grpo/captures"
+    asked = ["exe", "rtp_vectors", "rtp:grpo", "lengthNorm=none"]  # the capture, the run, written
+    assert seen == [
+        asked,
+        ["exe", "rtp_conform", "adapter"],
+        asked,
+        asked,
+        ["build", "RunThePaper.Spec.GRPO"],
+        [
+            "exe",
+            "rtp_conform",
+            "rtp:grpo",
+            f"{lean}/capture.{hash.hash_of(c)}.json",
+            f"{lean}/{r.name}",
+            "lengthNorm=none",
+        ],
+    ]
+    (v,) = stored_verdicts(folder).values()
+    assert (v.at, v.vectorsHash, v.outcome) == (at, hash.hash_of(AT), "consistent")
+    assert f"wrote artifacts/grpo/vectors.{hash.hash_of(AT)}.json" in capsys.readouterr().out
+
+
+def test_conform_refuses_the_default_as_a_named_assignment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """and a variant the spec does not have or an option it does not list, before anything runs"""
+    folder = stored(tmp_path, monkeypatch)
+    seen: list[list[str]] = []
+    monkeypatch.setattr(cli, "lake", judge(seen, verdicts({})))
+    monkeypatch.setattr(cli, "sandbox", sandbox([]))
+    for at, why in (
+        ("lengthNorm=token", "lengthNorm=token is the default assignment, judged without --at"),
+        ("width=1", "rtp:grpo has no variant width"),
+        ("lengthNorm=maybe", "lengthNorm=maybe names no option the spec lists"),
+    ):
+        for cmd, more in (("capture", []), ("conform", []), ("conform", ["--black"])):
+            assert cli.main([cmd, "rtp:grpo", "pkg/t.py::f", "--at", at, *more]) == 2
+            step = "conform" if more else "capture"  # a white conform refuses at its capture
+            assert capsys.readouterr().out == f"rtp {step}: {why}\n"
+    assert seen == []
+    assert not (folder / "captures").exists()
+    for bad in ("lengthNorm", "lengthNorm=none,lengthNorm=token", "=none"):
+        assert cli.main(["conform", "rtp:grpo", "pkg/t.py::f", "--at", bad]) == 2
+        assert capsys.readouterr().out == cli.CONFORM + "\n"
+
+
+def test_conform_at_an_assignment_writes_nothing_without_that_assignment_s_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """rtp_vectors failing, writing another assignment's suite, or another one once the records
+    are made: nothing is written"""
+    folder = stored(tmp_path, monkeypatch)
+    text = hash.canonical(AT.model_dump(mode="json")) + "\n"
+    other = hash.canonical(VARIANT.model_dump(mode="json")) + "\n"
+    calls: list[int] = []
+
+    def moved(_: str) -> tuple[int, str, str]:  # the third call, the suite written, has moved
+        calls.append(1)
+        return 0, text if len(calls) < 3 else other, ""
+
+    for answer, why in (
+        (lambda _: (1, "", "no suite"), "rtp_vectors rtp:grpo lengthNorm=none failed\nno suite"),
+        (lambda _: (0, other, ""), "the suite rtp_vectors writes for lengthNorm=none is not its"),
+        (moved, "the suite judged at moved"),
+    ):
+        monkeypatch.setattr(cli, "lake", judge([], verdicts({}), vectors=answer))
+        monkeypatch.setattr(cli, "sandbox", sandbox([]))
+        assert cli.main(["conform", "rtp:grpo", "pkg/t.py::f", "--at", "lengthNorm=none"]) == 1
+        assert why in capsys.readouterr().out
+        assert not (folder / "captures").exists()
+        assert len(list(folder.glob("vectors.*.json"))) == 1  # the default suite alone
 
 
 def runner_sandbox(

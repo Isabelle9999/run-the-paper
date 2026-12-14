@@ -572,9 +572,10 @@ def inputs(data: bytes, key: str = "inputsHash") -> str | None:
         return None
 
 
-def recaptured(id: str, cap: graph.Capture | record.Run) -> str:
+def recaptured(id: str, cap: graph.Capture | record.Run, at: dict[str, str] | None = None) -> str:
     """what a fresh `rtp capture` of a committed capture's target prints, or a fresh black
-    `rtp conform` of a committed run record's, torch synced for it"""
+    `rtp conform` of a committed run record's, torch synced for it, at the assignment `at` names
+    when its verdicts are judged at one"""
     t = cap.target
     ports = ",".join(f"{p}={a}" for p, a in cap.ports.items())
     target = f"{t.repository}::{t.entry}"
@@ -582,12 +583,36 @@ def recaptured(id: str, cap: graph.Capture | record.Run) -> str:
         verb, more = "conform", ["--black"]
     else:
         verb, more = "capture", [a for x in cap.lowered for a in ("--lower", x)]
+    more += ["--at", cli.spelled(at)] if at else []
     cmd = ["uv", "run", "--locked", "--group", "capture", "rtp", verb, id, target]
     return run([*cmd, "--ports", ports, "--format", cap.format, *more])[1]
 
 
+def judge(
+    e: contract.SpecEntry, pair: list[Path], at: dict[str, str] | None
+) -> list[contract.Verdict] | str:
+    """`cli.judged` of a record or a capture beside its run, at `at` only when it names one"""
+    if at:
+        return cli.judged(e.id, e.module, *pair, at=at)
+    return cli.judged(e.id, e.module, *pair)
+
+
+def reading(data: bytes) -> dict[str, str] | None:
+    """the assignment a stored verdict is judged at, none when it is no JSON or names none"""
+    try:
+        at = json.loads(data).get("at")
+    except (ValueError, AttributeError):
+        return None
+    return at if isinstance(at, dict) else None
+
+
 def alike(
-    e: contract.SpecEntry, r: Path, pair: list[Path], again: str, named: dict[Path, bytes]
+    e: contract.SpecEntry,
+    r: Path,
+    pair: list[Path],
+    again: str,
+    named: dict[Path, bytes],
+    at: dict[str, str] | None = None,
 ) -> str | bool:  # the pair's committed files in place
     """A fresh run whose digits differ from its committed record's, judged in its place: true when
     it gives exactly the committed verdicts, but for the hashes that name the run, else why not.
@@ -600,7 +625,7 @@ def alike(
     if len(wrote) != 1:
         return f"{len(wrote)} fresh run records to judge, not one\n"
     fresh = wrote[0]
-    out = cli.judged(e.id, e.module, *[fresh if q == r else q for q in pair])
+    out = judge(e, [fresh if q == r else q for q in pair], at)
     if isinstance(out, str):
         return out + "\n"
 
@@ -636,6 +661,9 @@ def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path
     A capture is judged beside the one run record its verdicts name, which must be committed and
     is made again as a black run of the same target; such a run is no record of its own unless a
     verdict's inputs hash names it.
+    A record whose verdicts are judged at an assignment (`at`) is made again and judged at it,
+    and the committed suite it names is the one `rtp_vectors` writes for that assignment, written
+    for `rtp_conform` to read and counted among what was judged.
     The suite of each variant it prints is the one `rtp_vectors` writes for its assignment. A file
     of `captures/` that reads as neither a capture nor a run record is no record. Gives what is
     wrong, and the committed verdicts and suites judged here.
@@ -682,6 +710,8 @@ def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path
             bad.append(f"{rel}: specs.json lists no spec of {folder.name}")
             continue
         runs = sorted({inputs(data, "runHash") or "" for data in named.values()})
+        on = next((a for data in named.values() if (a := reading(data))), None)
+        more = {"at": on} if on else {}
         pair = [p]
         if isinstance(doc, graph.Capture):
             if not named:
@@ -699,11 +729,11 @@ def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path
             at, it = r.relative_to(ROOT).as_posix(), docs[r]
             what = "run" if isinstance(it, record.Run) else "capture"
             if it.target.commit.startswith("sha256:"):
-                again = recaptured(e.id, it)
+                again = recaptured(e.id, it, **more)
                 if f"wrote {at}" not in again.splitlines():
                     for q in pair:
                         q.write_bytes(before[q])
-                    same = isinstance(it, record.Run) and alike(e, r, pair, again, named)
+                    same = isinstance(it, record.Run) and alike(e, r, pair, again, named, on)
                     if same is not True:
                         why = same if isinstance(same, str) else ""
                         bad.append(
@@ -716,7 +746,18 @@ def conformed(art: Path, before: dict[Path, bytes]) -> tuple[list[str], set[Path
                 )
         for r in pair:
             r.write_bytes(before[r])
-        out = cli.judged(e.id, e.module, *pair)
+        if on:  # the suite it is judged at, which rtp_conform reads: made again, byte for byte
+            q = folder / f"vectors.{doc.vectorsHash}.json"
+            judged.add(q)
+            s = cli.suite_of(e.id, cli.spelled(on))
+            text = s if isinstance(s, str) else hash.canonical(s.model_dump(mode="json")) + "\n"
+            if before.get(q, b"").replace(b"\r\n", b"\n") != text.encode("utf-8"):  # git stores lf
+                at = q.relative_to(ROOT).as_posix()
+                bad.append(f"{at}: is not the suite rtp_vectors writes for the assignment\n{text}")
+            if not isinstance(s, str):
+                w = folder / f"vectors.{hash.hash_of(s)}.json"
+                w.write_text(text, encoding="utf-8", newline="\n")
+        out = judge(e, pair, on)
         if isinstance(out, str):
             bad.append(f"{rel}: rtp_conform did not judge it\n{out}")
             continue

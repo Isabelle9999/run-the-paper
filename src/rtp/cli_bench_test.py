@@ -9,6 +9,7 @@ from rtp import cli, hash
 from rtp.bench_test import EARLIER, put
 from rtp.capture import graph
 from rtp.cli_test import (
+    AT,
     OWN,
     PROVED,
     STRUCTURAL,
@@ -65,6 +66,37 @@ def test_bench_reads_a_committed_record_and_its_verdicts_without_lean_or_the_san
     ]
     assert ran == []
     assert {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()} == before
+
+
+def test_bench_reads_the_committed_suite_of_the_assignment_a_case_is_judged_at(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """without rtp_vectors, the suite committed beside the record; unreadable, a mismatch"""
+    folder = stored(tmp_path, monkeypatch)
+    at = {"rtp:grpo:v:lengthNorm": "none"}
+    tol = {**OWN, "id": hash.hash_of(AT), "width": str(cli.width(AT))}
+    printed = benched(folder, {"at": at, "vectorsHash": hash.hash_of(AT), "tolerance": tol})
+    text = hash.canonical(AT.model_dump(mode="json")) + "\n"
+    monkeypatch.setattr(cli, "lake", judge([], printed, vectors=lambda _: (0, text, "")))
+    monkeypatch.setattr(cli, "sandbox", sandbox([]))
+    assert cli.main(["conform", "rtp:grpo", "pkg/t.py::f", "--at", "lengthNorm=none"]) == 0
+    put(tmp_path, ok={"at": at, "tolerances": [tol]})
+    ran = unreachable(monkeypatch)
+    capsys.readouterr()
+    assert cli.bench([]) == 0
+    said = f"consistent {hash.canonical(tol)} at lengthNorm=none"
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        f"ok   {said} == {said} (committed)",
+        "1 cases, 0 differ",
+    ]
+    assert ran == []
+    p = folder / f"vectors.{hash.hash_of(AT)}.json"
+    p.write_text("{}\n", encoding="utf-8")
+    assert cli.bench([]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[1] == f"rtp capture: {p.name} is no suite: not a semver version: ''"
+    assert out[2].endswith("!= failed: exit 1 (fresh)")
+    assert ran == []
 
 
 def test_bench_reads_a_committed_run_record_for_a_black_case(

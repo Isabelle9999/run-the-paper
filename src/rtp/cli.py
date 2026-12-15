@@ -426,10 +426,13 @@ def named[M: contract.Base](p: Path, model: type[M]) -> M:
 Bound = tuple[Path, contract.Spec, contract.Vectors, contract.Target, dict[str, str]]
 
 
-def reading(cmd: str, id: str, spec: contract.Spec, at: dict[str, str]) -> contract.Vectors | int:
+def reading(
+    cmd: str, id: str, spec: contract.Spec, at: dict[str, str], kept: Path | None = None
+) -> contract.Vectors | int:
     """The suite `rtp_vectors` writes for the assignment `at` names, by variant name or id, every
-    other variant at its default; or the exit code, printed: 2 for a variant the spec does not
-    have, an option it does not list or the default assignment, 1 when there is no such suite."""
+    other variant at its default, or the suite of it committed in `kept` when one is; or the exit
+    code, printed: 2 for a variant the spec does not have, an option it does not list or the
+    default assignment, 1 when there is no such suite or a committed one is unreadable."""
     vs = {v.id.rpartition(":")[2]: v for v in spec.variants}
     names = {k.rpartition(":")[2]: o for k, o in at.items()}
     unknown = sorted(set(names) - set(vs))
@@ -445,6 +448,14 @@ def reading(cmd: str, id: str, spec: contract.Spec, at: dict[str, str]) -> contr
     if why:
         print(f"{cmd}: {why[0]}")
         return 2
+    for p in sorted(kept.glob("vectors.*.json")) if kept else []:
+        try:
+            c = named(p, contract.Vectors)
+        except (ValueError, TypeError) as x:
+            print(f"{cmd}: {p.name} is no suite: {' '.join(str(x).split())}")
+            return 1
+        if c.specHash == hash.hash_of(spec) and c.assignment == full:
+            return c
     s = suite_of(id, spelled(names))
     if isinstance(s, str):
         print(f"{cmd}: {s}")
@@ -456,11 +467,16 @@ def reading(cmd: str, id: str, spec: contract.Spec, at: dict[str, str]) -> contr
 
 
 def bound(
-    cmd: str, id: str, text: str, ports: dict[str, str], at: dict[str, str] | None = None
+    cmd: str,
+    id: str,
+    text: str,
+    ports: dict[str, str],
+    at: dict[str, str] | None = None,
+    kept: bool = False,
 ) -> Bound | int:
     """What a capture or a run is made against: the spec's folder, its spec and default suite, or
-    the suite of the assignment `at` names (`reading`), the target and every input port with the
-    argument it feeds; or the exit code, printed.
+    the suite of the assignment `at` names (`reading`; the committed one first when `kept`), the
+    target and every input port with the argument it feeds; or the exit code, printed.
 
     An unknown id, port or target exits 2; torch missing or a spec without a suite exits 1.
     """
@@ -495,7 +511,7 @@ def bound(
         print(f"{cmd}: {x}")
         return 2
     if at is not None:
-        got = reading(cmd, id, spec, at)
+        got = reading(cmd, id, spec, at, folder if kept else None)
         if isinstance(got, int):
             return got
         suite = got
@@ -946,7 +962,7 @@ def rerun(
     if c.spec not in modules:
         return f"specs.json lists no spec {c.spec}", "fresh"
     cmd = "rtp conform" if c.mode == "black" else "rtp capture"
-    b = bound(cmd, c.spec, c.target, c.ports, **({"at": c.at} if c.at else {}))
+    b = bound(cmd, c.spec, c.target, c.ports, c.at or None, not again)
     if isinstance(b, int):
         return f"exit {b}", "fresh"
     latest = json.loads((b[0] / "latest.json").read_text(encoding="utf-8"))

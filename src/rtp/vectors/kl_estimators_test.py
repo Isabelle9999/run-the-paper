@@ -75,7 +75,7 @@ def spec() -> contract.Spec:
 
 
 def test_every_committed_kl_suite_passes_the_reference() -> None:
-    assert len(suites()) == 4  # the default and its three deviations
+    assert len(suites()) == 6  # the default, its three deviations and two judged readings
     for p, a in suites().items():
         r = check.run(p, partial(reference, at=a))
         assert r.code == 0, p.name
@@ -99,7 +99,8 @@ def test_a_kl_mutant_passes_the_suite_of_its_reading() -> None:
         assert r.code == 0, how
 
 
-def test_the_kl_suites_are_the_default_and_each_single_variant_deviation() -> None:
+def test_the_kl_suites_are_the_default_its_deviations_and_the_judged_readings() -> None:
+    """the judged readings: k1 and k2 clamped, where the committed verdicts of k1 and k2 land"""
     s = spec()
     assert {v.id.rpartition(":")[2]: v.default for v in s.variants} == DEFAULT
     want = [dict(DEFAULT)] + [
@@ -108,6 +109,7 @@ def test_the_kl_suites_are_the_default_and_each_single_variant_deviation() -> No
         for o in v.options
         if o != v.default
     ]
+    want += [{"estimator": e, "clamp": "true"} for e in ("1", "2")]
     got = list(suites().values())
     assert len(got) == len(want)
     assert all(a in got for a in want)

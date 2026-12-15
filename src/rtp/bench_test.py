@@ -416,6 +416,7 @@ def test_an_unsupported_case_matches_only_its_reason() -> None:
         "grpo-off-by-one-black.json",
         "grpo-off-by-one.json",
         "grpo-reference-black-binary32.json",
+        "kl-estimators-upstream-k2.json",
         "ppo-clip-upstream.json",
     ]
     for n, c in unsupported.items():
@@ -432,7 +433,7 @@ def test_an_empty_failure_still_says_it_failed() -> None:
 def test_the_committed_cases_match_the_manifest() -> None:
     cases, problems = bench.frozen(ROOT)
     assert problems == []
-    assert len(cases) == 58
+    assert len(cases) == 72
     text = (ROOT / bench.MANIFEST).read_text(encoding="utf-8")
     assert text == bench.manifest(ROOT)  # what rtp bench --freeze writes
 
@@ -490,11 +491,18 @@ def test_every_target_has_a_committed_case() -> None:
         assert c.commit == "sha256:" + hashlib.sha256(held).hexdigest()
 
 
+# clauses that fix one option of the variant they name: every other reading of such a clause is
+# another option of that variant, so its mutant is judged white `variant`, never structural
+FIXES = {"rtp:kl-estimators:c6"}
+
+
 def test_each_mutant_has_a_case_structural_at_its_clause() -> None:
-    """a mutant per clause the paper settles, each judged structural at the clause it breaks"""
+    """a mutant per clause the paper settles, each judged structural at the clause it breaks, or,
+    for a clause of `FIXES`, a variant at readings each moving all its variants off the default"""
     cases, _ = bench.frozen(ROOT)
     mutants = sorted((ROOT / "benchmark/targets").glob("*/mutants.py"))
     assert mutants
+    seen: set[str] = set()
     for m in mutants:
         name = m.parent.name
         tree = ast.parse(m.read_text(encoding="utf-8"))
@@ -511,8 +519,31 @@ def test_each_mutant_has_a_case_structural_at_its_clause() -> None:
             assert k in defined, cid
             assert f"{name}-{k}.json" in cases, cid
             c = cases[f"{name}-{k}.json"]
-            assert (c.spec, c.mode, c.outcome, c.clause) == (spec.id, "white", "structural", cid)
             assert c.target == f"benchmark/targets/{name}/mutants.py::{k}"
+            got = (c.spec, c.mode, c.outcome, c.clause)
+            if cid not in FIXES:
+                assert got == (spec.id, "white", "structural", cid)
+                continue
+            assert got == (spec.id, "white", "variant", None)
+            clause = next(x for x in spec.clauses if x.id == cid)
+            default = {v.id: v.default for v in spec.variants}
+            assert clause.variants
+            assert c.assignments
+            for a in c.assignments:
+                assert all(a[v] != default[v] for v in clause.variants), (cid, a)
+        seen |= set(judged)
+    assert seen >= FIXES  # each a clause some mutant is judged at
+
+
+def test_every_spec_has_its_reference_and_mutants() -> None:
+    cases, _ = bench.frozen(ROOT)
+    entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
+    assert entries
+    for e in entries:
+        folder = ROOT / "benchmark/targets" / e.id.removeprefix("rtp:")
+        assert (folder / "reference.py").is_file(), e.id
+        assert (folder / "mutants.py").is_file(), e.id
+        assert any(c.spec == e.id for c in cases.values()), e.id
 
 
 def stored(c: contract.BenchCase) -> list[contract.Verdict]:
@@ -977,7 +1008,7 @@ def test_every_upstream_excerpt_names_its_source_and_carries_its_notice() -> Non
     for t in targets:
         head = t.read_text(encoding="utf-8")
         repo = re.search(r"https://github\.com/[\w.-]+/[\w.-]+", head)
-        pin = re.search(r"commit ([0-9a-f]{40}), path (\S+), lines (\d+)-(\d+)", head)
+        pin = re.search(r"commit ([0-9a-f]{40}), path (\S+),(?: |\n# )lines (\d+)-(\d+)", head)
         sha = re.search(r"^# sha256 ([0-9a-f]{64})$", head, re.MULTILINE)
         assert repo, t
         assert pin, t

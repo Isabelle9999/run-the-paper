@@ -62,8 +62,18 @@
 
 - clauses: 6; paper_supported 6
 - properties: 4; proved 3, refuted 1
-- suites: 4; lean_interval (enclosed)
-- conformed: 0 targets
+- suites: 6; lean_interval (enclosed)
+- conformed: 10 targets
+  - `benchmark/targets/kl-estimators/mutants.py::c1`: white structural rtp:kl-estimators:c1
+  - `benchmark/targets/kl-estimators/mutants.py::c2`: white structural rtp:kl-estimators:c2
+  - `benchmark/targets/kl-estimators/mutants.py::c3`: white structural rtp:kl-estimators:c3
+  - `benchmark/targets/kl-estimators/mutants.py::c4`: white structural rtp:kl-estimators:c4
+  - `benchmark/targets/kl-estimators/mutants.py::c5`: white structural rtp:kl-estimators:c5
+  - `benchmark/targets/kl-estimators/mutants.py::c6`: white variant clamp=false,estimator=2; white variant clamp=true,estimator=2
+  - `benchmark/targets/kl-estimators/reference.py::kl_estimate`: black consistent; white consistent
+  - `benchmark/targets/kl-estimators/upstream.py::k1`: black variant clamp=false,estimator=1; black variant clamp=true,estimator=1; white variant clamp=false,estimator=1; white variant clamp=true,estimator=1
+  - `benchmark/targets/kl-estimators/upstream.py::k2`: black variant clamp=false,estimator=2; black variant clamp=true,estimator=2; white unsupported
+  - `benchmark/targets/kl-estimators/upstream.py::k3`: black variant clamp=true,estimator=3; white variant clamp=true,estimator=3
 
 ## Cross-entropy with label smoothing (`rtp:cross-entropy`)
 

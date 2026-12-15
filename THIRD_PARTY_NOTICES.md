@@ -86,3 +86,11 @@ copyright notice as its source states them.
   fe8d8a03c41a7ef5b523e2e354bd01c363e786bb, licensed MIT, Copyright (c) 2019 CleanRL
   developers; the notice is carried in the file. Modified: the lines are extracted
   unchanged, imports are added, and they are wrapped as `ppo_loss`.
+- `benchmark/targets/kl-estimators/upstream.txt`, loaded by
+  `benchmark/targets/kl-estimators/upstream.py`: lines 2222-2257 of
+  `verl/trainer/ppo/core_algos.py` of https://github.com/volcengine/verl at commit
+  acaee214fc1a9af4802718effb02e6995a30dfab, licensed Apache-2.0,
+  https://www.apache.org/licenses/LICENSE-2.0, Copyright 2024 Bytedance Ltd. and/or its
+  affiliates, Copyright 2022 The HuggingFace Team; the notice is carried in the file.
+  Modified: the lines are extracted unchanged, an import is added, and the function is
+  wrapped as `k1`, `k2` and `k3`.

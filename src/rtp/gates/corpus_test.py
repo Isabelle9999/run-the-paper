@@ -215,6 +215,8 @@ def notes(e: contract.SpecEntry) -> list[str]:
             said += f" {v.localization.clause}"
         if v.outcome == "variant" and v.assignment:
             said += " " + ",".join(f"{k.rpartition(':')[2]}={o}" for k, o in v.assignment.items())
+        if v.at:
+            said += " at " + ",".join(f"{k.rpartition(':')[2]}={o}" for k, o in v.at.items())
         targets.setdefault(f"{v.target.repository}::{v.target.entry}", []).append(said)
     evidence: list[str] = [c.evidence for c in spec.clauses]
     status: list[str] = [p.status for p in spec.properties]

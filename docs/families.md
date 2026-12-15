@@ -54,7 +54,7 @@
   - `benchmark/targets/ppo-clip/mutants.py::c5`: white structural rtp:ppo-clip:c5
   - `benchmark/targets/ppo-clip/mutants.py::c6`: white structural rtp:ppo-clip:c6
   - `benchmark/targets/ppo-clip/mutants.py::c7`: white structural rtp:ppo-clip:c7
-  - `benchmark/targets/ppo-clip/mutants.py::c8`: white structural rtp:ppo-clip:c8
+  - `benchmark/targets/ppo-clip/mutants.py::c8`: white structural rtp:ppo-clip:c8 at clip=1/5,normAdv=false,valueClip=false,vfCoef=1/2
   - `benchmark/targets/ppo-clip/reference.py::ppo_objective`: black consistent; white consistent
   - `benchmark/targets/ppo-clip/upstream.py::ppo_loss`: black variant clip=1/5,normAdv=true,valueClip=true,vfCoef=1/2; white unsupported
 
@@ -65,8 +65,8 @@
 - suites: 6; lean_interval (enclosed)
 - conformed: 10 targets
   - `benchmark/targets/kl-estimators/mutants.py::c1`: white structural rtp:kl-estimators:c1
-  - `benchmark/targets/kl-estimators/mutants.py::c2`: white structural rtp:kl-estimators:c2
-  - `benchmark/targets/kl-estimators/mutants.py::c3`: white structural rtp:kl-estimators:c3
+  - `benchmark/targets/kl-estimators/mutants.py::c2`: white structural rtp:kl-estimators:c2 at clamp=false,estimator=1
+  - `benchmark/targets/kl-estimators/mutants.py::c3`: white structural rtp:kl-estimators:c3 at clamp=false,estimator=2
   - `benchmark/targets/kl-estimators/mutants.py::c4`: white structural rtp:kl-estimators:c4
   - `benchmark/targets/kl-estimators/mutants.py::c5`: white structural rtp:kl-estimators:c5
   - `benchmark/targets/kl-estimators/mutants.py::c6`: white variant clamp=false,estimator=2; white variant clamp=true,estimator=2

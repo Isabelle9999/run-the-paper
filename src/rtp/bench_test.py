@@ -433,7 +433,7 @@ def test_an_empty_failure_still_says_it_failed() -> None:
 def test_the_committed_cases_match_the_manifest() -> None:
     cases, problems = bench.frozen(ROOT)
     assert problems == []
-    assert len(cases) == 78
+    assert len(cases) == 80
     text = (ROOT / bench.MANIFEST).read_text(encoding="utf-8")
     assert text == bench.manifest(ROOT)  # what rtp bench --freeze writes
 

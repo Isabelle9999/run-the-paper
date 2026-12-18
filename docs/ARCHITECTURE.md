@@ -159,7 +159,11 @@ fed in.
   clause map declared next to the definition (`rtp_clause_map`) that no node
   of the graph realizes and no realized entry consumes, directly or through
   other entries (a realized consumer
-  shows the code computes the entry's value factored another way), and among
+  shows the code computes the entry's value factored another way), passing
+  over an entry with candidates, none of whose probe swaps brings a separated
+  case into accord, when a later entry's swap brings the output into accord
+  (the code computes the passed entry's value in another form, and the fault
+  is in a consumer of it), and among
   the nodes of that entry's shape that realize nothing and descend from the
   realizers of the entries it uses (of those some node realizes), the one
   whose value, replaced by the clause's probe, brings the output into

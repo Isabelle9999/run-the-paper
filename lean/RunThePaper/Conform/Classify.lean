@@ -54,7 +54,11 @@ enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in th
   dropped, is the entry's and it accords with the entry at the IEEE carrier on every judged case;
   the clause is the first entry no node realizes and no realized entry consumes, directly or
   through other entries, as a realized consumer shows the graph computes the entry's value
-  factored another way. Its candidates are
+  factored another way, passing over one with candidates none of whose replacements by the
+  entry's probe, as below, brings a separated case, a judged one whose output does not accord
+  with the spec at the IEEE carrier, into accord, when a later such entry has a candidate whose
+  replacement brings the output into accord: the graph computes the passed entry's value in
+  another form, and the fault is in a consumer of it. Its candidates are
   the nodes that have that entry's shape, realize no entry, are no input, descend from exactly
   the ports the entry's sub-computation reads (`reads`, the probe evaluated over the ports), and
   descend from a realizer of each entry the clause's entry consumes that some node realizes (one
@@ -407,23 +411,17 @@ def localize (j : Judge) (f : FloatFormat) (gs : List Graph) (g : Graph) (vals :
   let under : List (Nat × List Nat) := j.map.entries.foldl (init := []) fun acc e =>
     acc ++ [(e.clause, (e.uses.flatMap fun u => u :: (List.lookup u acc).getD []).eraseDups)]
   -- unrealized, and no realized entry consumes it
-  let some (e, ds, _) := rz.find? (fun (e, _, rs) => rs.isEmpty &&
+  let opens := rz.filter fun (e, _, rs) => rs.isEmpty &&
       !rz.any fun (u, _, us) => !us.isEmpty &&
-        ((List.lookup u.clause under).getD []).contains e.clause) | do
-    let top := rz.find? fun (e, ds, _) =>
-      shaped g.output ds && !ps.any (·.1.uses.contains e.clause)
-    let some (e, ds, rs) := top | return (none, g.output)
-    let some n := idx.find? fun n => rs.any (up.getD n []).contains && shaped n ds && !realizes n ds
-      | return (none, (first e ds).getD g.output)
-    return (some e.clause, n)
-  let needs := (rows.map fun (c, _) => reads j e a c).foldl Deps.join []
-  let ok (n : Nat) : Bool :=
-    let from_ := (up.getD n []).filterMap port
-    shaped n ds && (port n).isNone && from_.all needs.contains && needs.all from_.contains &&
-      !rz.any (·.2.2.contains n) &&
-      e.uses.all fun u => (rz.find? (·.1.clause == u)).all fun (_, _, rs) =>
-        rs.isEmpty || rs.any (up.getD n []).contains
-  let cands := idx.filter fun n => ok n && !moves n
+        ((List.lookup u.clause under).getD []).contains e.clause
+  let candsOf (e : MapEntry) (ds : List (Dense Encl)) : List Nat :=
+    let needs := (rows.map fun (c, _) => reads j e a c).foldl Deps.join []
+    idx.filter fun n =>
+      let from_ := (up.getD n []).filterMap port
+      shaped n ds && (port n).isNone && from_.all needs.contains && needs.all from_.contains &&
+        !rz.any (·.2.2.contains n) && !moves n &&
+        e.uses.all fun u => (rz.find? (·.1.clause == u)).all fun (_, _, rs) =>
+          rs.isEmpty || rs.any (up.getD n []).contains
   let parents (m : Nat) : List Nat := (g.nodes[m]?.map (·.parents)).getD []
   let computed (p : Nat) : Bool := (p :: up.getD p []).any fun q => (port q).isSome
   let combines (m : Nat) : Bool := ((parents m).eraseDups.filter computed).length ≥ 2
@@ -432,7 +430,7 @@ def localize (j : Judge) (f : FloatFormat) (gs : List Graph) (g : Graph) (vals :
     fun (o : Array (List Nat)) n => o.set! n ((idx.filter (parents · |>.contains n)).flatMap
       fun m => if moves m && m != g.output then o.getD m [] else [m])
   -- the output accords once the node is the probe
-  let swaps (n : Nat) : Bool :=
+  let swapsOf (e : MapEntry) (n : Nat) : Bool :=
     match (j.base.cases.zip (gs.zip vals)).mapM fun (r, h, v) =>
         if r.out.isNone then pure v else swapped f h r.inputs n e a with
     | .ok vs => rounded j.inputs f a j.base vs g.output
@@ -441,12 +439,41 @@ def localize (j : Judge) (f : FloatFormat) (gs : List Graph) (g : Graph) (vals :
   let root := g.nodes.foldl (init := #[]) fun (o : Array Nat) x =>
     o.push (if moves x.id then (x.parents.head?.bind (o[·]?)).getD x.id else x.id)
   -- up through steps of one computed operand and no constant
-  let lift (n : Nat) : Nat := (List.range g.nodes.size).foldl (init := n) fun m _ =>
-    match ((parents m).map fun p => root.getD p p).eraseDups with
-    | [p] => if computed p && cands.contains p then p else m
-    | _ => m
-  let found := match cands.reverse.find? swaps with
-    | some n => some (lift n)
+  let liftIn (cs : List Nat) (n : Nat) : Nat := (List.range g.nodes.size).foldl (init := n)
+    fun m _ => match ((parents m).map fun p => root.getD p p).eraseDups with
+      | [p] => if computed p && cs.contains p then p else m
+      | _ => m
+  let acc (c : Case) (v : Values) : Bool :=
+    match j.inputs.eval (List.lookup · a) (ieeeCase f c) with
+    | .ok d => accords v g.output (ieeeEncl d)
+    | .error _ => false
+  -- a separated case accords once node n is the probe
+  let mends (e : MapEntry) (n : Nat) : Bool :=
+    (j.base.cases.zip (gs.zip vals)).any fun (r, h, v) => r.out.isSome && !acc r.inputs v &&
+      match swapped f h r.inputs n e a with
+      | .ok w => acc r.inputs w
+      | .error _ => false
+  -- candidates, and none mends a case
+  let skip (e : MapEntry) (ds : List (Dense Encl)) : Bool :=
+    let cs := candsOf e ds
+    !cs.isEmpty && !cs.any (mends e)
+  let hit : Option (MapEntry × Nat) := opens.findSome? fun (e, ds, _) =>
+    let cs := candsOf e ds
+    (cs.reverse.find? (swapsOf e)).map fun n => (e, liftIn cs n)
+  let chosen : Option (MapEntry × List (Dense Encl) × List Nat) := match hit with
+    | some (h, _) => (opens.takeWhile (·.1.clause != h.clause)).find? fun (e, ds, _) => !skip e ds
+    | none => opens.head?
+  if let (some (h, n), none) := (hit, chosen) then return (some h.clause, n)
+  let some (e, ds, _) := chosen | do
+    let top := rz.find? fun (e, ds, _) =>
+      shaped g.output ds && !ps.any (·.1.uses.contains e.clause)
+    let some (e, ds, rs) := top | return (none, g.output)
+    let some n := idx.find? fun n => rs.any (up.getD n []).contains && shaped n ds && !realizes n ds
+      | return (none, (first e ds).getD g.output)
+    return (some e.clause, n)
+  let cands := candsOf e ds
+  let found := match cands.reverse.find? (swapsOf e) with
+    | some n => some (liftIn cands n)
     | none => cands.find? fun n => n == g.output ||
         (ahead.getD n []).any fun m => !cands.contains m || !combines m
   match found <|> first e ds with

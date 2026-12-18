@@ -86,12 +86,14 @@
 - clauses: 6; paper_supported 5, inferred 1
 - properties: 2; proved 2
 - suites: 4; lean_interval (enclosed)
-- conformed: 8 targets
+- conformed: 10 targets
   - `benchmark/targets/cross-entropy/mutants.py::c1`: white structural rtp:cross-entropy:c1
   - `benchmark/targets/cross-entropy/mutants.py::c2`: white structural rtp:cross-entropy:c2
   - `benchmark/targets/cross-entropy/mutants.py::c3`: white structural rtp:cross-entropy:c3
   - `benchmark/targets/cross-entropy/mutants.py::c4`: white structural rtp:cross-entropy:c4
   - `benchmark/targets/cross-entropy/mutants.py::c5`: white structural rtp:cross-entropy:c5
   - `benchmark/targets/cross-entropy/mutants.py::c6`: white structural rtp:cross-entropy:c6
+  - `benchmark/targets/cross-entropy/probes.py::log_softmax`: white consistent
+  - `benchmark/targets/cross-entropy/probes.py::log_softmax_unsigned`: white structural rtp:cross-entropy:c5
   - `benchmark/targets/cross-entropy/reference.py::cross_entropy`: black consistent; white consistent
   - `benchmark/targets/cross-entropy/torch_ce.py::cross_entropy`: black consistent; white unsupported; white unsupported

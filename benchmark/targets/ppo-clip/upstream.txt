@@ -23,7 +23,8 @@
 # source: https://github.com/vwxyzjn/cleanrl
 # commit fe8d8a03c41a7ef5b523e2e354bd01c363e786bb, path cleanrl/ppo.py, lines 259-282
 # change: lines 259-282 extracted unchanged between the markers, imports added; wrapped as
-# ppo_loss and loaded by upstream.py beside this file
+# ppo_loss and loaded by upstream.py beside this file; the return negates the loss of
+# ppo.py:285 at vf_coef = 0.5 (ppo.py:65), without the entropy term
 import collections
 import torch
 def ppo_loss(advantage, ratio, value, valueOld, returns, clip_coef=0.2, clip_vloss=True, norm_adv=True):
@@ -59,4 +60,4 @@ def ppo_loss(advantage, ratio, value, valueOld, returns, clip_coef=0.2, clip_vlo
                 else:
                     v_loss = 0.5 * ((newvalue - b_returns[mb_inds]) ** 2).mean()
 # end excerpt
-                return -(pg_loss + v_loss)
+                return -(pg_loss + v_loss * 0.5)

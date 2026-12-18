@@ -33,11 +33,13 @@
 - clauses: 4; paper_supported 3, delegated 1
 - properties: 2; proved 2
 - suites: 4; lean_interval (enclosed)
-- conformed: 6 targets
+- conformed: 8 targets
   - `benchmark/targets/dpo/mutants.py::c1`: white structural rtp:dpo:c1
   - `benchmark/targets/dpo/mutants.py::c2`: white structural rtp:dpo:c2
   - `benchmark/targets/dpo/mutants.py::c3`: white structural rtp:dpo:c3
   - `benchmark/targets/dpo/mutants.py::c4`: white structural rtp:dpo:c4
+  - `benchmark/targets/dpo/probes.py::scaled_apart`: white consistent
+  - `benchmark/targets/dpo/probes.py::scaled_apart_one_minus`: white structural rtp:dpo:c3
   - `benchmark/targets/dpo/reference.py::dpo_loss`: black consistent; white consistent
   - `benchmark/targets/dpo/upstream.py::dpo_loss`: black consistent; white unsupported
 
@@ -46,7 +48,7 @@
 - clauses: 8; paper_supported 8
 - properties: 2; proved 2
 - suites: 8; lean_interval (enclosed)
-- conformed: 10 targets
+- conformed: 12 targets
   - `benchmark/targets/ppo-clip/mutants.py::c1`: white structural rtp:ppo-clip:c1
   - `benchmark/targets/ppo-clip/mutants.py::c2`: white structural rtp:ppo-clip:c2
   - `benchmark/targets/ppo-clip/mutants.py::c3`: white structural rtp:ppo-clip:c3
@@ -55,8 +57,10 @@
   - `benchmark/targets/ppo-clip/mutants.py::c6`: white structural rtp:ppo-clip:c6
   - `benchmark/targets/ppo-clip/mutants.py::c7`: white structural rtp:ppo-clip:c7
   - `benchmark/targets/ppo-clip/mutants.py::c8`: white structural rtp:ppo-clip:c8 at clip=1/5,normAdv=false,valueClip=false,vfCoef=1/2
+  - `benchmark/targets/ppo-clip/probes.py::upper_first`: white consistent
+  - `benchmark/targets/ppo-clip/probes.py::upper_first_old_value`: white structural rtp:ppo-clip:c6
   - `benchmark/targets/ppo-clip/reference.py::ppo_objective`: black consistent; white consistent
-  - `benchmark/targets/ppo-clip/upstream.py::ppo_loss`: black variant clip=1/5,normAdv=true,valueClip=true,vfCoef=1/2; white unsupported
+  - `benchmark/targets/ppo-clip/upstream.py::ppo_loss`: black variant clip=1/5,normAdv=true,valueClip=true,vfCoef=1/4; white unsupported
 
 ## Per-token estimators of the KL divergence (`rtp:kl-estimators`)
 
@@ -77,7 +81,7 @@
 
 ## Cross-entropy with label smoothing (`rtp:cross-entropy`)
 
-- clauses: 6; paper_supported 4, inferred 1, delegated 1
+- clauses: 6; paper_supported 5, inferred 1
 - properties: 2; proved 2
 - suites: 4; lean_interval (enclosed)
 - conformed: 8 targets

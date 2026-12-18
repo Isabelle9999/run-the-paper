@@ -433,7 +433,7 @@ def test_an_empty_failure_still_says_it_failed() -> None:
 def test_the_committed_cases_match_the_manifest() -> None:
     cases, problems = bench.frozen(ROOT)
     assert problems == []
-    assert len(cases) == 72
+    assert len(cases) == 76
     text = (ROOT / bench.MANIFEST).read_text(encoding="utf-8")
     assert text == bench.manifest(ROOT)  # what rtp bench --freeze writes
 
@@ -1010,9 +1010,13 @@ def test_every_upstream_excerpt_names_its_source_and_carries_its_notice() -> Non
         repo = re.search(r"https://github\.com/[\w.-]+/[\w.-]+", head)
         pin = re.search(r"commit ([0-9a-f]{40}), path (\S+),(?: |\n# )lines (\d+)-(\d+)", head)
         sha = re.search(r"^# sha256 ([0-9a-f]{64})$", head, re.MULTILINE)
+        whole = re.search(r"^# file sha256 ([0-9a-f]{64})$", head, re.MULTILINE)
         assert repo, t
         assert pin, t
         assert sha, t
+        assert whole, t
+        held = t.with_name("upstream.txt").read_bytes()
+        assert hashlib.sha256(held).hexdigest() == whole[1], t  # the wrapper's lines too
         lines = t.with_name("upstream.txt").read_text(encoding="utf-8").split("\n")
         body = lines[lines.index("# begin excerpt") + 1 : lines.index("# end excerpt")]
         assert len(body) == int(pin[4]) - int(pin[3]) + 1, t

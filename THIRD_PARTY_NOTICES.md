@@ -85,7 +85,8 @@ copyright notice as its source states them.
   https://github.com/vwxyzjn/cleanrl at commit
   fe8d8a03c41a7ef5b523e2e354bd01c363e786bb, licensed MIT, Copyright (c) 2019 CleanRL
   developers; the notice is carried in the file. Modified: the lines are extracted
-  unchanged, imports are added, and they are wrapped as `ppo_loss`.
+  unchanged, imports are added, and they are wrapped as `ppo_loss`, whose return
+  negates the loss of `ppo.py:285` at `vf_coef = 0.5`, without the entropy term.
 - `benchmark/targets/kl-estimators/upstream.txt`, loaded by
   `benchmark/targets/kl-estimators/upstream.py`: lines 2222-2257 of
   `verl/trainer/ppo/core_algos.py` of https://github.com/volcengine/verl at commit

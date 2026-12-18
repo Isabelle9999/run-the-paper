@@ -141,7 +141,7 @@ rtp_vectors_inputs crossEntropy vectors
 rtp_clause crossEntropy "the probability of each label is the softmax of the logits"
   (kind := definition) (source := "sec. 7")
   (quote := "For each training example x, our model computes the probability of each label")
-  (evidence := delegated) (lean := softmax)
+  (evidence := paper_supported) (lean := softmax)
 rtp_clause crossEntropy "the smoothed label distribution mixes the ground-truth distribution with a fixed one, with weights 1 - ε and ε"
   (kind := equation) (source := "sec. 7")
   (quote := "which is a mixture of the original ground-truth distribution")

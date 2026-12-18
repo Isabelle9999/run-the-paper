@@ -52,29 +52,32 @@ enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in th
 - `structural`: the tolerance `apart_sound`, localized at the default assignment, over the nodes
   that are the output or one of its ancestors. An entry of the clause map is realized by such a node when its shape, unit axes
   dropped, is the entry's and it accords with the entry at the IEEE carrier on every judged case;
-  the clause is the first entry no node realizes. Its candidates are the nodes that have that
-  entry's shape, realize no entry, are no input, descend from exactly the ports the entry's
-  sub-computation reads (`reads`, the probe evaluated over the ports), and descend from a realizer
-  of each entry the clause's entry consumes; a node that only moves values, `broadcast_to` or
-  `reshape`, is none. The node is the latest candidate whose value, replaced by the entry's probe
-  at the node's shape on every judged case at both carriers, brings the output into accord with
-  the spec at the IEEE carrier: the node that changed. From it the node moves up to its operand,
-  looking through the moves, while it takes one operand computed from the ports and no constant,
-  an `exp`, a `sqrt`, an `inv` or a reduction, and that operand is a candidate. When no
-  candidate's replacement brings the output into accord, the node is the first candidate that is
-  the output, or that is read, looking through the moves, by a node that is no candidate or by one
-  that combines it with no other value computed from the ports. When no candidate is the node, it
-  is the first separated node of the clause's entry, a node that reads another port than the
-  entry's sub-computation does among them: the first node of the entry's shape that realizes no
-  entry, is no input and no move, descends from a realizer of each entry the entry consumes, is no
-  ancestor of a realizer of an entry it does not consume and is apart, at either carrier, from the
-  entry's probe on a judged case. When every entry is realized, the clause is the first entry no
-  other entry consumes whose shape is the output's, and the node the first that descends from one
-  of its realizers, has its shape and does not realize it. An entry the default assignment does
-  not compute is left out. A structural verdict always names its clause: where none is placed,
-  no candidate and no separated node of the unrealized entry, no top entry or no node of it, or
-  no entry left, it is `unsupported`, `the graph separates at node <n>, which no clause covers`,
-  `n` that entry's first separated node or the output.
+  the clause is the first entry no node realizes and no realized entry consumes, as a realized
+  consumer shows the graph computes the entry's value factored another way. Its candidates are
+  the nodes that have that entry's shape, realize no entry, are no input, descend from exactly
+  the ports the entry's sub-computation reads (`reads`, the probe evaluated over the ports), and
+  descend from a realizer of each entry the clause's entry consumes that some node realizes (one
+  no node realizes is computed inside its realized consumer); a node that only moves
+  values, `broadcast_to` or `reshape`, is none. The node is the latest candidate whose value,
+  replaced by the entry's probe at the node's shape on every judged case at both carriers,
+  brings the output into accord with the spec at the IEEE carrier: the node that changed. From
+  it the node moves up to its operand, looking through the moves, while it takes one operand
+  computed from the ports and no constant, an `exp`, a `sqrt`, an `inv` or a reduction, and that
+  operand is a candidate. When no candidate's replacement brings the output into accord, the
+  node is the first candidate that is the output, or that is read, looking through the moves, by
+  a node that is no candidate or by one that combines it with no other value computed from the
+  ports. When no candidate is the node, it is the first separated node of the clause's entry, a
+  node that reads another port than the entry's sub-computation does among them: the first node
+  of the entry's shape that realizes no entry, is no input and no move, descends from a realizer
+  of each entry the entry consumes that some node realizes, is no ancestor of a realizer of an
+  entry it does not consume and is apart, at either carrier, from the entry's probe on a judged
+  case. When no such entry is left, each entry realized or consumed by a realized one, the clause
+  is the first entry no other entry consumes whose shape is the output's, and the node the first
+  that descends from one of its realizers, has its shape and does not realize it. An entry the
+  default assignment does not compute is left out. A structural verdict always names its clause:
+  where none is placed, no candidate and no separated node of the unrealized entry, no top entry
+  or no node of it, or no entry left, it is `unsupported`, `the graph separates at node <n>,
+  which no clause covers`, `n` that entry's first separated node or the output.
 
 A run record, what a target gave on every case of the suite, is judged in black mode by the same
 rules with each recorded value, a point, in place of the graph's output enclosures: `unsupported`
@@ -392,12 +395,15 @@ def localize (j : Judge) (f : FloatFormat) (gs : List Graph) (g : Graph) (vals :
   -- the first separated node
   let first (e : MapEntry) (ds : List (Dense Encl)) : Option Nat := idx.find? fun n =>
       shaped n ds && (port n).isNone && !moves n && !rz.any (·.2.2.contains n) &&
-      rz.all (fun (u, _, rs) => if e.uses.contains u.clause then rs.any (up.getD n []).contains
+      rz.all (fun (u, _, rs) => if e.uses.contains u.clause
+        then rs.isEmpty || rs.any (up.getD n []).contains
         else !rs.any fun r => (up.getD r []).contains n) &&
       (rows.zip ds).any fun ((_, v), p) =>
         apart ((flat v).encl.getD n none') ⟨[], p.data⟩ ||
           apart ((flat v).ieee.getD n none') ⟨[], p.data⟩
-  let some (e, ds, _) := rz.find? (·.2.2.isEmpty) | do
+  -- unrealized, and no realized entry consumes it
+  let some (e, ds, _) := rz.find? (fun (e, _, rs) => rs.isEmpty &&
+      !rz.any fun (u, _, us) => !us.isEmpty && u.uses.contains e.clause) | do
     let top := rz.find? fun (e, ds, _) =>
       shaped g.output ds && !ps.any (·.1.uses.contains e.clause)
     let some (e, ds, rs) := top | return (none, g.output)
@@ -410,7 +416,7 @@ def localize (j : Judge) (f : FloatFormat) (gs : List Graph) (g : Graph) (vals :
     shaped n ds && (port n).isNone && from_.all needs.contains && needs.all from_.contains &&
       !rz.any (·.2.2.contains n) &&
       e.uses.all fun u => (rz.find? (·.1.clause == u)).all fun (_, _, rs) =>
-        rs.any (up.getD n []).contains
+        rs.isEmpty || rs.any (up.getD n []).contains
   let cands := idx.filter fun n => ok n && !moves n
   let parents (m : Nat) : List Nat := (g.nodes[m]?.map (·.parents)).getD []
   let computed (p : Nat) : Bool := (p :: up.getD p []).any fun q => (port q).isSome

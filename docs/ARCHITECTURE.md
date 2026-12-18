@@ -157,7 +157,8 @@ fed in.
   output. An enclosure with no bounds, an overflow, is never disjoint.
 - Localization. A white `structural` verdict names the first entry of the
   clause map declared next to the definition (`rtp_clause_map`) that no node
-  of the graph realizes and no realized entry consumes (a realized consumer
+  of the graph realizes and no realized entry consumes, directly or through
+  other entries (a realized consumer
   shows the code computes the entry's value factored another way), and among
   the nodes of that entry's shape that realize nothing and descend from the
   realizers of the entries it uses (of those some node realizes), the one

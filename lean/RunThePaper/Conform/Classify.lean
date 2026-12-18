@@ -52,8 +52,9 @@ enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in th
 - `structural`: the tolerance `apart_sound`, localized at the default assignment, over the nodes
   that are the output or one of its ancestors. An entry of the clause map is realized by such a node when its shape, unit axes
   dropped, is the entry's and it accords with the entry at the IEEE carrier on every judged case;
-  the clause is the first entry no node realizes and no realized entry consumes, as a realized
-  consumer shows the graph computes the entry's value factored another way. Its candidates are
+  the clause is the first entry no node realizes and no realized entry consumes, directly or
+  through other entries, as a realized consumer shows the graph computes the entry's value
+  factored another way. Its candidates are
   the nodes that have that entry's shape, realize no entry, are no input, descend from exactly
   the ports the entry's sub-computation reads (`reads`, the probe evaluated over the ports), and
   descend from a realizer of each entry the clause's entry consumes that some node realizes (one
@@ -71,7 +72,8 @@ enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in th
   of the entry's shape that realizes no entry, is no input and no move, descends from a realizer
   of each entry the entry consumes that some node realizes, is no ancestor of a realizer of an
   entry it does not consume and is apart, at either carrier, from the entry's probe on a judged
-  case. When no such entry is left, each entry realized or consumed by a realized one, the clause
+  case. When no such entry is left, each entry realized or consumed, directly or through others,
+  by a realized one, the clause
   is the first entry no other entry consumes whose shape is the output's, and the node the first
   that descends from one of its realizers, has its shape and does not realize it. An entry the
   default assignment does not compute is left out. A structural verdict always names its clause:
@@ -401,9 +403,13 @@ def localize (j : Judge) (f : FloatFormat) (gs : List Graph) (g : Graph) (vals :
       (rows.zip ds).any fun ((_, v), p) =>
         apart ((flat v).encl.getD n none') ⟨[], p.data⟩ ||
           apart ((flat v).ieee.getD n none') ⟨[], p.data⟩
+  -- consumed entries, through others
+  let under : List (Nat × List Nat) := j.map.entries.foldl (init := []) fun acc e =>
+    acc ++ [(e.clause, (e.uses.flatMap fun u => u :: (List.lookup u acc).getD []).eraseDups)]
   -- unrealized, and no realized entry consumes it
   let some (e, ds, _) := rz.find? (fun (e, _, rs) => rs.isEmpty &&
-      !rz.any fun (u, _, us) => !us.isEmpty && u.uses.contains e.clause) | do
+      !rz.any fun (u, _, us) => !us.isEmpty &&
+        ((List.lookup u.clause under).getD []).contains e.clause) | do
     let top := rz.find? fun (e, ds, _) =>
       shaped g.output ds && !ps.any (·.1.uses.contains e.clause)
     let some (e, ds, rs) := top | return (none, g.output)

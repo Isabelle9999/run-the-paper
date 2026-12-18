@@ -48,7 +48,7 @@
 - clauses: 8; paper_supported 8
 - properties: 2; proved 2
 - suites: 8; lean_interval (enclosed)
-- conformed: 12 targets
+- conformed: 14 targets
   - `benchmark/targets/ppo-clip/mutants.py::c1`: white structural rtp:ppo-clip:c1
   - `benchmark/targets/ppo-clip/mutants.py::c2`: white structural rtp:ppo-clip:c2
   - `benchmark/targets/ppo-clip/mutants.py::c3`: white structural rtp:ppo-clip:c3
@@ -57,6 +57,8 @@
   - `benchmark/targets/ppo-clip/mutants.py::c6`: white structural rtp:ppo-clip:c6
   - `benchmark/targets/ppo-clip/mutants.py::c7`: white structural rtp:ppo-clip:c7
   - `benchmark/targets/ppo-clip/mutants.py::c8`: white structural rtp:ppo-clip:c8 at clip=1/5,normAdv=false,valueClip=false,vfCoef=1/2
+  - `benchmark/targets/ppo-clip/probes.py::shifted`: white consistent
+  - `benchmark/targets/ppo-clip/probes.py::shifted_old_value`: white structural rtp:ppo-clip:c6
   - `benchmark/targets/ppo-clip/probes.py::upper_first`: white consistent
   - `benchmark/targets/ppo-clip/probes.py::upper_first_old_value`: white structural rtp:ppo-clip:c6
   - `benchmark/targets/ppo-clip/reference.py::ppo_objective`: black consistent; white consistent

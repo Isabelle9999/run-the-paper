@@ -349,6 +349,20 @@ TAMPERS: list[tuple[str, str, str, str, Change]] = [
         lambda d, _f: d["localization"].pop("clause"),
     ),
     (
+        "conformance/alternatives",
+        "structural",
+        "white",
+        "naming a clause the spec lacks",
+        lambda d, _f: d["localization"].update(alternatives=["rtp:grpo:c99"]),
+    ),
+    (
+        "conformance/alternatives",
+        "structural",
+        "white",
+        "naming its own clause",
+        lambda d, _f: d["localization"].update(alternatives=[d["localization"]["clause"]]),
+    ),
+    (
         "conformance/contradiction",
         "structural",
         "white",
@@ -466,10 +480,11 @@ def test_the_fixtures_pass_every_gate_and_cover_every_outcome_rtp_conform_prints
     assert [f for g in store.GATES for f in g(b)] == []
     held = conformance.records(folder)
     note = (FIXTURES / "README.md").read_text(encoding="utf-8")
-    seen = set()
+    seen, hidden = set(), False
     for name, doc in b.docs.items():
         if bundle.kind(name) == "verdict":
             v = contract.Verdict.model_validate(doc)
+            hidden |= bool(v.localization and v.localization.alternatives)
             assert name.startswith(f"{store.STORE}/")
             assert f"{conformance.RECORD[v.mode]}.{v.inputsHash}.json" in held
             text = (ROOT / v.target.repository).read_bytes().decode("utf-8")
@@ -479,6 +494,7 @@ def test_the_fixtures_pass_every_gate_and_cover_every_outcome_rtp_conform_prints
     assert all(f"`{n.split('.')[0]}.{n.split('.')[1][:8]}`" in note for n in held)
     assert seen | REFUSED.keys() == set(product(MODES, get_args(contract.Outcome)))
     assert not seen & REFUSED.keys()
+    assert hidden  # a structural verdict naming the clauses computed inside its clause
     for p in FIXTURES.glob("*.json"):
         if p.name.split(".")[0] in ("spec", "vectors", "latest"):
             assert p.read_bytes() == (ROOT / "artifacts" / "grpo" / p.name).read_bytes()
@@ -786,6 +802,35 @@ def test_a_rule_the_tamper_table_does_not_reach_raises_its_finding(
     tmp_path: Path, mode: str, outcome: str, change: Change, message: str
 ) -> None:
     assert any(message in m for m in said(tmp_path, mode, outcome, change))
+
+
+@pytest.mark.parametrize(
+    ("alts", "clause", "message"),
+    [
+        (["rtp:grpo:c1", "rtp:grpo:c1"], True, "an alternative repeats"),
+        ([], True, "the localization names no alternative"),
+        ("rtp:grpo:c1", True, "the localization names no alternative"),
+        (["rtp:grpo:c1"], False, "the localization names alternatives and no clause"),
+    ],
+)
+def test_alternatives_are_clauses_named_once_beside_the_clause(
+    tmp_path: Path, alts: object, clause: bool, message: str
+) -> None:
+    def change(d: dict[str, Any], _f: Path) -> None:
+        d["localization"]["alternatives"] = alts
+        if not clause:
+            d["localization"].pop("clause")
+
+    assert message in said(tmp_path, "white", "structural", change)
+
+
+def test_alternatives_are_held_to_no_spec_when_the_folder_has_no_one_spec(tmp_path: Path) -> None:
+    folder = tree(tmp_path)
+    unknown = {"alternatives": ["rtp:grpo:c99"]}
+    verdict("white", "structural", lambda d, _f: d["localization"].update(unknown))(folder)
+    assert "rtp:grpo:c99 is no clause of the spec" in {f.message for f in gated(tmp_path)}
+    (folder / f"spec.{HEX}.json").write_text("{}\n", encoding="utf-8")  # two specs: none to read
+    assert not [f for f in gated(tmp_path) if f.code == "conformance/alternatives"]
 
 
 @pytest.mark.parametrize("mode", MODES)

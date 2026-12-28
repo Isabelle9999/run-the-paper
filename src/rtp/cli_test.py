@@ -1492,9 +1492,11 @@ def test_conform_writes_every_verdict_rtp_conform_prints_by_its_hash(
     folder = stored(tmp_path, monkeypatch)
     where = {"node": 1, "clause": "rtp:grpo:c1", "code": "aten.exp.default at t.py:2"}
     unplaced = {"node": 2, "code": "aten.sub.Tensor at t.py:3"}
+    hidden = {**where, "clause": "rtp:grpo:c3", "alternatives": ["rtp:grpo:c1", "rtp:grpo:c2"]}
     printed = verdicts(
         {"outcome": "structural", "tolerance": PROVED, "localization": where},
         {"outcome": "structural", "tolerance": PROVED, "localization": unplaced},
+        {"outcome": "structural", "tolerance": PROVED, "localization": hidden},
         {
             "outcome": "variant",
             "assignment": {"rtp:grpo:v:lengthNorm": "sequence"},
@@ -1537,6 +1539,10 @@ def test_conform_writes_every_verdict_rtp_conform_prints_by_its_hash(
     assert said == {
         "white structural at rtp:grpo:c1 node 1: aten.exp.default at t.py:2",
         "white structural at node 2: aten.sub.Tensor at t.py:3",
+        (
+            "white structural at rtp:grpo:c3 or rtp:grpo:c1 or rtp:grpo:c2 node 1:"
+            " aten.exp.default at t.py:2"
+        ),
         "white variant lengthNorm=sequence",
         "white unsupported: a kind is not evaluated",
         "white consistent",

@@ -21,7 +21,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 from rtp import hash
 
-SCHEMA_VERSION = "1.6.0"
+SCHEMA_VERSION = "1.7.0"
 
 
 def lowest_terms(s: str) -> str:
@@ -279,6 +279,8 @@ class Localization(Base):
     node: Nat
     # none when no clause is placed, from 1.2.0
     clause: ClauseId | None = Field(default=None, exclude_if=lambda s: s is None)
+    # clauses computed inside the clause with no value the map checks, from 1.7.0
+    alternatives: list[ClauseId] | None = Field(default=None, exclude_if=lambda s: s is None)
     code: str
 
 

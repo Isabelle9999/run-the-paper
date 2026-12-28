@@ -3,7 +3,9 @@
 `loss` is the reference's body with the log of the softmax computed as the logits less the log of
 the sum of their exponentials, so no node holds the softmax; `k` chooses the change, `0` for none.
 Written this way the code is still the spec's, so a fault elsewhere is still named at the clause
-it breaks, not at the softmax the graph has no node for.
+it breaks, not at the softmax the graph has no node for. A fault inside the softmax brings the same
+observations as one in the loss of a row that consumes it, so it is named at the loss of a row
+with the softmax among its alternatives.
 """
 
 import torch
@@ -13,7 +15,8 @@ T = torch.Tensor
 
 
 def loss(logits: T, target: T, k: int) -> T:
-    logp = logits - torch.log(torch.exp(logits).sum(-1, keepdim=True))
+    z = torch.exp(logits).sum(-1, keepdim=True)
+    logp = logits - torch.log(z * 2 if k == 1 else z)
     ones = target * 0 + 1
     u = ones / ones.sum(-1, keepdim=True)
     mass = EPS * u
@@ -31,3 +34,8 @@ def log_softmax(logits: T, target: T) -> T:
 def log_softmax_unsigned(logits: T, target: T) -> T:
     """rtp:cross-entropy:c5, the loss of a row: its sign dropped"""
     return loss(logits, target, 5)
+
+
+def log_softmax_halved(logits: T, target: T) -> T:
+    """rtp:cross-entropy:c1, the softmax: its normalizer doubled, every probability halved"""
+    return loss(logits, target, 1)

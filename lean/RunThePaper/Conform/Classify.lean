@@ -57,8 +57,9 @@ enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in th
   factored another way, passing over one with candidates none of whose replacements by the
   entry's probe, as below, brings a separated case, a judged one whose output does not accord
   with the spec at the IEEE carrier, into accord, when a later such entry has a candidate whose
-  replacement brings the output into accord: the graph computes the passed entry's value in
-  another form, and the fault is in a consumer of it. Its candidates are
+  replacement brings the output into accord: the separation is first explained at that later
+  entry, and a fault inside the passed entry's other form is named there too, since the later
+  entry's probe repairs it as well. Its candidates are
   the nodes that have that entry's shape, realize no entry, are no input, descend from exactly
   the ports the entry's sub-computation reads (`reads`, the probe evaluated over the ports), and
   descend from a realizer of each entry the clause's entry consumes that some node realizes (one
@@ -83,7 +84,15 @@ enclosure, `x - x` of a wide `x`, pass any value. The outcomes are decided in th
   default assignment does not compute is left out. A structural verdict always names its clause:
   where none is placed, no candidate and no separated node of the unrealized entry, no top entry
   or no node of it, or no entry left, it is `unsupported`, `the graph separates at node <n>,
-  which no clause covers`, `n` that entry's first separated node or the output.
+  which no clause covers`, `n` that entry's first separated node or the output. Beside its clause
+  it names the alternatives, in the map's order: the entries the clause's entry consumes, directly
+  or through others, that no node shows, as no node realizes them or every node that realizes one
+  also realizes an entry it consumes, its value that entry's on every judged case, as a factor
+  whose value at the assignment is one. The clause is where the separation is first explained; an
+  alternative is a clause computed inside it with no value the map can check, so a fault there
+  brings the same observations, and any of them may hold the fault. Code that computes each entry
+  the clause consumes on a node of its own, with a value apart from what that entry consumes, has
+  none.
 
 A run record, what a target gave on every case of the suite, is judged in black mode by the same
 rules with each recorded value, a point, in place of the graph's output enclosures: `unsupported`
@@ -374,10 +383,10 @@ def swapped (f : FloatFormat) (g : Graph) (c : Case) (n : Nat) (e : MapEntry)
              ⟨x.shape, pe.data⟩
            ieee := (← evalAt (Ieee.sum f) g (ieeeCase f c) n ⟨x.shape, pi.data⟩).map ieeeEncl }
 
-/-- the clause, when one is placed, and the node where a graph separates from the spec at an
-assignment; `gs` the graph of each case of the suite, `g` the first -/
+/-- the clause, when one is placed, with its alternatives, and the node where a graph separates
+from the spec at an assignment; `gs` the graph of each case of the suite, `g` the first -/
 def localize (j : Judge) (f : FloatFormat) (gs : List Graph) (g : Graph) (vals : List Values)
-    (a : List (String × String)) : Option Nat × Nat := Id.run do
+    (a : List (String × String)) : Option (Nat × List Nat) × Nat := Id.run do
   let rows : List (Case × Values) :=
     ((j.base.cases.zip vals).filter (·.1.out.isSome)).map fun (r, v) => (r.inputs, v)
   let ps : List (MapEntry × List (Dense Encl)) := j.map.entries.filterMap fun e =>
@@ -414,6 +423,13 @@ def localize (j : Judge) (f : FloatFormat) (gs : List Graph) (g : Graph) (vals :
   let opens := rz.filter fun (e, _, rs) => rs.isEmpty &&
       !rz.any fun (u, _, us) => !us.isEmpty &&
         ((List.lookup u.clause under).getD []).contains e.clause
+  -- consumed entries no node shows apart from what they consume
+  let alts (k : Nat) : List Nat := rz.filterMap fun (e, _, rs) =>
+    let below := (List.lookup e.clause under).getD []
+    if ((List.lookup k under).getD []).contains e.clause &&
+        rs.all (fun n => rz.any fun (u, _, us) => below.contains u.clause && us.contains n)
+    then some e.clause else none
+  let named (k n : Nat) : Option (Nat × List Nat) × Nat := (some (k, alts k), n)
   let candsOf (e : MapEntry) (ds : List (Dense Encl)) : List Nat :=
     let needs := (rows.map fun (c, _) => reads j e a c).foldl Deps.join []
     idx.filter fun n =>
@@ -463,21 +479,21 @@ def localize (j : Judge) (f : FloatFormat) (gs : List Graph) (g : Graph) (vals :
   let chosen : Option (MapEntry × List (Dense Encl) × List Nat) := match hit with
     | some (h, _) => (opens.takeWhile (·.1.clause != h.clause)).find? fun (e, ds, _) => !skip e ds
     | none => opens.head?
-  if let (some (h, n), none) := (hit, chosen) then return (some h.clause, n)
+  if let (some (h, n), none) := (hit, chosen) then return named h.clause n
   let some (e, ds, _) := chosen | do
     let top := rz.find? fun (e, ds, _) =>
       shaped g.output ds && !ps.any (·.1.uses.contains e.clause)
     let some (e, ds, rs) := top | return (none, g.output)
     let some n := idx.find? fun n => rs.any (up.getD n []).contains && shaped n ds && !realizes n ds
       | return (none, (first e ds).getD g.output)
-    return (some e.clause, n)
+    return named e.clause n
   let cands := candsOf e ds
   let found := match cands.reverse.find? (swapsOf e) with
     | some n => some (liftIn cands n)
     | none => cands.find? fun n => n == g.output ||
         (ahead.getD n []).any fun m => !cands.contains m || !combines m
   match found <|> first e ds with
-  | some n => return (some e.clause, n)
+  | some n => return named e.clause n
   | none => return (none, g.output)
 
 /-- a run record: what a target gave on every case of the default suite, or why it gave nothing -/
@@ -650,11 +666,13 @@ def judge (j : Judge) (c : Capture) (h : String) (r : Run) (rh : String) :
   unless separates j.base vals g.output do
     throw s!"the graph's enclosure is too wide to judge at node {g.output}"
   let (k, n) := localize j f (gvs.map (·.1)) g vals (names (← j.choice))
-  let some k := k | throw s!"the graph separates at node {n}, which no clause covers"
+  let some (k, alts) := k | throw s!"the graph separates at node {n}, which no clause covers"
   let some node := g.nodes[n]? | throw s!"node {n} is no node of the graph"
+  let others := if alts.isEmpty then []
+    else [("alternatives", toJson (alts.map fun a => s!"{j.id}:c{a}"))]
   return [verdict j c h rh "structural" (proved ++ [("localization", Json.mkObj
-    [("node", toJson n), ("clause", toJson s!"{j.id}:c{k}"),
-      ("code", toJson s!"{node.aten} at {node.source}")])])]
+    ([("node", toJson n), ("clause", toJson s!"{j.id}:c{k}"),
+      ("code", toJson s!"{node.aten} at {node.source}")] ++ others))])]
 
 /-- the verdicts of a capture of digest `h` beside the run of digest `rh` of its target: one per
 line, an unsupported one naming its reason -/

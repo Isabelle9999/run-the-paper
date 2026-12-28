@@ -15,7 +15,8 @@ fields: a judged outcome names its suite and was not judged on a record that hol
 output, nor on a run whose target raised on a case its suite judges, a black one is never
 `structural`, an unsupported one names its reason and no tolerance, a variant verdict pins every
 declared variant at an assignment other than the default, a localization is a node of every graph
-of the capture with that node's code, `consistent` is the suite's enclosure, every enclosure
+of the capture with that node's code, its alternatives other clauses of the spec, each once,
+beside its clause, `consistent` is the suite's enclosure, every enclosure
 under `within_sound` at the width of the suite it names, a `structural` the separation
 `apart_sound` proves, a variant's enclosure is a committed suite of its own assignment, no verdict
 is `numerical`, for no theorem bounds the IEEE comparison and
@@ -41,6 +42,8 @@ HINTS = {
     " names it and every judged case returned, a black one is never structural",
     "conformance/assignment": "a variant verdict pins every variant, and not at the default",
     "conformance/localization": "localize at a node of the capture's graphs, with its code",
+    "conformance/alternatives": "the alternatives are other clauses of the spec, each named once,"
+    " beside the clause",
     "conformance/tolerance": "consistent and variant are a suite's enclosure under within_sound"
     " at its width, structural is apart_sound, none is numerical",
     "conformance/contradiction": "a record has one verdict, or one variant verdict per assignment",
@@ -246,6 +249,27 @@ def localization(doc: object, rec: object, path: str) -> list[Finding]:
     return []
 
 
+def alternatives(doc: object, spec: object, path: str) -> list[Finding]:
+    """The alternatives of a localization, the clauses computed inside its clause with no value
+    the clause map checks, are clauses of the spec, at least one, each once, none the clause it
+    names, and only beside a clause; with no one spec to read, no id is checked against it."""
+    loc = bundle.obj(doc, "localization")
+    if "alternatives" not in loc:
+        return []
+    alts, clause = loc["alternatives"], bundle.txt(loc, "clause")
+    says = []
+    if not isinstance(alts, list) or not alts:
+        says.append("the localization names no alternative")
+    else:
+        known = structure.part_ids(spec, "clauses") if spec is not None else alts
+        says += [f"{a} is no clause of the spec" for a in alts if a not in known]
+        says += ["an alternative repeats"] if len({json.dumps(a) for a in alts}) < len(alts) else []
+        says += [f"the clause {clause} is among its alternatives"] if clause in alts else []
+    if clause is None:
+        says.append("the localization names alternatives and no clause")
+    return [Finding("conformance/alternatives", path, s) for s in says]
+
+
 def width(suite: object) -> str | None:
     """the widest enclosure a suite writes, zero when it writes none, as `rtp_conform` records it;
     none when a bound is no rational the contract takes or the bounds do not pair"""
@@ -367,6 +391,6 @@ def gate(b: bundle.Bundle) -> list[Finding]:
         found, rec = evidence(doc, held, path)
         out += found + outcome(doc, rec, suites, d, path) + assignment(doc, spec, path)
         out += at(doc, spec, suites, path)
-        out += localization(doc, rec, path) + tolerance(doc, suites, path)
-        out += contradiction(doc, seen, name, path)
+        out += localization(doc, rec, path) + alternatives(doc, spec, path)
+        out += tolerance(doc, suites, path) + contradiction(doc, seen, name, path)
     return out + unjudged(b, held)

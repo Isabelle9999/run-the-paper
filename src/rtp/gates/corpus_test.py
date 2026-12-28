@@ -198,6 +198,13 @@ def counts(values: list[str], order: tuple[str, ...]) -> str:
     return ", ".join(f"{v} {values.count(v)}" for v in order if v in values)
 
 
+READ = (  # how docs/families.md reads a structural verdict
+    "A structural verdict names the clause where the separation is first explained, then, after"
+    "\n`or`, its alternatives: the clauses the code computes inside it with no value the clause"
+    "\nmap can check, any of which may hold the fault."
+)
+
+
 def notes(e: contract.SpecEntry) -> list[str]:
     """one family's section of docs/families.md, from its committed artifacts"""
     b = bundle.load(ROOT, e)
@@ -213,6 +220,7 @@ def notes(e: contract.SpecEntry) -> list[str]:
         said = f"{v.mode} {v.outcome}"
         if v.outcome == "structural" and v.localization and v.localization.clause:
             said += f" {v.localization.clause}"
+            said += "".join(f" or {a}" for a in v.localization.alternatives or [])
         if v.outcome == "variant" and v.assignment:
             said += " " + ",".join(f"{k.rpartition(':')[2]}={o}" for k, o in v.assignment.items())
         if v.at:
@@ -235,5 +243,5 @@ def notes(e: contract.SpecEntry) -> list[str]:
 def test_the_family_notes_state_each_family_s_committed_artifacts() -> None:
     entries = contract.specs((ROOT / "specs.json").read_text(encoding="utf-8"))
     sections = ["\n".join(notes(e)) for e in entries]
-    text = "\n\n".join(["# Families", *sections]) + "\n"
+    text = "\n\n".join(["# Families", READ, *sections]) + "\n"
     assert (ROOT / "docs" / "families.md").read_text(encoding="utf-8") == text

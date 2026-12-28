@@ -162,8 +162,9 @@ fed in.
   shows the code computes the entry's value factored another way), passing
   over an entry with candidates, none of whose probe swaps brings a separated
   case into accord, when a later entry's swap brings the output into accord
-  (the code computes the passed entry's value in another form, and the fault
-  is in a consumer of it), and among
+  (the separation is first explained at that later entry; a fault inside the
+  passed entry's other form is named there too, since the later entry's
+  probe repairs it as well), and among
   the nodes of that entry's shape that realize nothing and descend from the
   realizers of the entries it uses (of those some node realizes), the one
   whose value, replaced by the clause's probe, brings the output into
@@ -175,6 +176,18 @@ fed in.
   where none is placed the verdict is `unsupported`, the separating node
   covered by no clause, and the gate refuses a white `structural` verdict
   that names none. A black verdict has no graph, so it is not localized.
+- Alternatives (schema 1.7.0). Beside its clause a structural verdict names,
+  in the map's order, the entries the clause's entry consumes, directly or
+  through others, that no node shows: no node realizes them, or every node
+  that realizes one also realizes an entry it consumes, its value that
+  entry's on every judged case, as a factor whose value at the assignment is
+  one. The clause is where the separation is first explained; the
+  alternatives are the clauses computed inside it with no value the map can
+  check, any of which may hold the fault, since a fault inside one brings the
+  same observations as a fault in the clause. The field is left out when
+  there are none, as for code that computes every consumed entry on a node
+  of its own. The gate refuses alternatives that are no clause of the spec,
+  repeat, include the clause, or stand without one.
 - Judging at an assignment (`--at variant=option,...`). The other variants
   stay at their defaults, and the assignment may not be the default one. The
   suite of that assignment, as `rtp_vectors` writes it, takes the default
@@ -186,8 +199,10 @@ fed in.
   verdict names the assignment under `at` (schema 1.6.0) and that suite as
   its `vectorsHash`. Such a verdict says the target agrees with, or separates
   from, the spec at that reading on that reading's suite, and nothing of the
-  default reading. It is how a clause is judged whose fault no input can
-  show at the defaults, such as a factor whose paper value is one.
+  default reading. It is how a clause is named whose entry equals the entry
+  it consumes at the defaults, such as a factor whose paper value is one:
+  there the fault shows, but at the consumer, with the factor's clause among
+  its alternatives; at a reading where the two differ it is the clause.
 
 Every line `rtp_conform` prints is loaded as a `Verdict` and written to
 `verdicts/verdict.<hash>.json` beside the gate's reports; nothing is written

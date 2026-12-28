@@ -433,7 +433,7 @@ def test_an_empty_failure_still_says_it_failed() -> None:
 def test_the_committed_cases_match_the_manifest() -> None:
     cases, problems = bench.frozen(ROOT)
     assert problems == []
-    assert len(cases) == 80
+    assert len(cases) == 85
     text = (ROOT / bench.MANIFEST).read_text(encoding="utf-8")
     assert text == bench.manifest(ROOT)  # what rtp bench --freeze writes
 
@@ -555,6 +555,28 @@ def stored(c: contract.BenchCase) -> list[contract.Verdict]:
         for (folder, n), k in keyed().items()
         if k == key(c)
     ]
+
+
+HIDDEN = {  # a case whose fault lies in a clause the code computes with no node of its own
+    "cross-entropy-log-softmax-halved.json": "rtp:cross-entropy:c1",
+    "dpo-softplus-steep.json": "rtp:dpo:c2",
+    "grpo-beta-factored.json": "rtp:grpo:c9",
+    "ppo-clip-c8-default.json": "rtp:ppo-clip:c8",
+}
+
+
+def test_a_hidden_fault_is_among_the_clause_and_its_alternatives() -> None:
+    """the clause is where the separation is first explained, here a consumer of the clause that
+    holds the fault, which the verdict names among its alternatives"""
+    cases, _ = bench.frozen(ROOT)
+    for name, fault in HIDDEN.items():
+        c = cases[name]
+        (v,) = [v for v in stored(c) if v.at == c.at]
+        assert bench.matches(c, [v]), name
+        assert v.localization is not None
+        named = [v.localization.clause, *(v.localization.alternatives or [])]
+        assert fault in named, name
+        assert named[0] != fault, name  # the clause alone would blame the consumer
 
 
 def test_a_committed_case_pins_the_node_and_the_tolerance_of_each_verdict() -> None:

@@ -90,6 +90,12 @@ def test_bench_reads_the_committed_suite_of_the_assignment_a_case_is_judged_at(
         "1 cases, 0 differ",
     ]
     assert ran == []
+    other = (AT.model_copy(update={"specHash": f"{i:064x}"}) for i in range(64))
+    decoy = next(d for d in other if hash.hash_of(d) < hash.hash_of(AT))  # read first, of no spec
+    decoy_text = hash.canonical(decoy.model_dump(mode="json")) + "\n"
+    (folder / f"vectors.{hash.hash_of(decoy)}.json").write_text(decoy_text, encoding="utf-8")
+    assert cli.bench([]) == 0
+    assert capsys.readouterr().out.splitlines()[1] == f"ok   {said} == {said} (committed)"
     p = folder / f"vectors.{hash.hash_of(AT)}.json"
     p.write_text("{}\n", encoding="utf-8")
     assert cli.bench([]) == 1

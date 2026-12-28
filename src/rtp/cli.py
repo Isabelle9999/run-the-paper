@@ -710,6 +710,7 @@ def said(v: contract.Verdict) -> str:
     if v.localization is not None:
         loc = v.localization
         at = "" if loc.clause is None else f" {loc.clause}"
+        at += "".join(f" or {a}" for a in loc.alternatives or [])
         return f" at{at} node {loc.node}: {loc.code}"
     if v.assignment is not None:
         return " " + ",".join(f"{i.rpartition(':')[2]}={o}" for i, o in v.assignment.items())
@@ -993,6 +994,7 @@ def rerun(
         says += conformance.assignment(d, spec, c.target)
         says += conformance.at(d, spec, suites, c.target)
         says += conformance.localization(d, rec, c.target)
+        says += conformance.alternatives(d, spec, c.target)
         says += conformance.tolerance(d, suites, c.target)
         says += conformance.contradiction(d, seen, f"verdict.{hash.hash_of(v)}.json", c.target)
         if says:

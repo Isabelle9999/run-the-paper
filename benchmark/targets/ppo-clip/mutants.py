@@ -3,7 +3,9 @@
 Each mutation separates from the spec on a judged case and from every option of every variant,
 so its verdict is structural at the clause it breaks. `objective` is the reference's body with the
 mutation chosen by `k`. The advantage the spec reads at its default is the input itself, so the
-mutation of `c5` reads the returns in its place; `c8` is judged at a coefficient of one half.
+mutation of `c5` reads the returns in its place. At the paper's coefficient of one the
+coefficient's entry equals the value loss it scales, so the fault of `c8` is named at the clause
+consuming it with `c8` among its alternatives; judged at a coefficient of one half it is `c8`.
 """
 
 import torch

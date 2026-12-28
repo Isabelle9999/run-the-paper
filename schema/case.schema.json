@@ -53,6 +53,22 @@
   "additionalProperties": false,
   "description": "One target of `rtp conform` and the verdicts a run of it is expected to print.",
   "properties": {
+    "alternatives": {
+      "anyOf": [
+        {
+          "items": {
+            "pattern": "^rtp:[a-z0-9]+(-[a-z0-9]+)*:c[0-9]+$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Alternatives"
+    },
     "assignments": {
       "items": {
         "additionalProperties": false,

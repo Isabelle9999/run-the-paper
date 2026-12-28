@@ -3,7 +3,8 @@
 A case names one target of `rtp conform` with its options and what the verdicts of a fresh run
 are expected to say: the outcome, the clause and the node a white structural verdict is localized
 at, the assignments a variant matches, the reason an unsupported verdict names and each judged
-verdict's tolerance, the node, the reason and the tolerances pinned from schema 1.5.0 on; a black
+verdict's tolerance, the node, the reason and the tolerances pinned from schema 1.5.0 on, and
+beside the node the clauses a verdict names as alternatives, none where it names none; a black
 case is never structural, since the conformance gate refuses every black structural verdict. A
 case may name an assignment it is judged at (`at`, from schema 1.6.0), which `rtp bench` passes
 as `rtp conform --at` would, and every verdict must name the same. The
@@ -142,14 +143,17 @@ def summary(
     node: int | None = None,
     tolerance: contract.Tolerance | None = None,
     reading: dict[str, str] | None = None,
+    alts: list[str] | None = None,
 ) -> str:
     """what one verdict says, in the one spelling expected and observed share; a tolerance in
-    its canonical form, and the assignment judged at after `at`"""
+    its canonical form, the assignment judged at after `at`, and each alternative after the
+    clause and `or`, as `rtp conform` prints it"""
+    clause = (clause or "") + "".join(f" or {a}" for a in alts or [])
     at = ",".join(f"{k.rpartition(':')[2]}={o}" for k, o in sorted(assignment.items()))
     where = "" if node is None else f"node {node}"
     tol = "" if tolerance is None else hash.canonical(tolerance.model_dump(mode="json"))
     on = ",".join(f"{k.rpartition(':')[2]}={o}" for k, o in sorted((reading or {}).items()))
-    s = " ".join(s for s in (outcome, clause or "", where, at, tol, f"at {on}" if on else "") if s)
+    s = " ".join(s for s in (outcome, clause, where, at, tol, f"at {on}" if on else "") if s)
     return s if reason is None else f"{s}: {reason}"
 
 
@@ -159,14 +163,14 @@ def expected(c: contract.BenchCase) -> list[str]:
     tols: list[contract.Tolerance | None] = [*(c.tolerances or [])]
     tols = tols or [None] * len(c.assignments or [{}])
     return [
-        summary(c.outcome, c.clause, a, c.reason, c.node, t, c.at)
+        summary(c.outcome, c.clause, a, c.reason, c.node, t, c.at, c.alternatives)
         for a, t in zip(c.assignments or [{}], tols, strict=True)
     ]
 
 
 def observed(c: contract.BenchCase, verdicts: list[contract.Verdict] | str) -> list[str]:
-    """the verdicts a run printed, one summary each, with a verdict's reason, node and tolerance
-    where the case pins them, or the step that failed"""
+    """the verdicts a run printed, one summary each, with a verdict's reason, node with its
+    alternatives and tolerance where the case pins them, or the step that failed"""
     if isinstance(verdicts, str):
         return [f"failed: {(verdicts.splitlines() or [''])[0]}"]
     out = []
@@ -174,8 +178,9 @@ def observed(c: contract.BenchCase, verdicts: list[contract.Verdict] | str) -> l
         at = v.localization.clause if v.localization else None
         why = v.reason if c.reason is not None else None
         node = v.localization.node if v.localization and c.node is not None else None
+        alts = v.localization.alternatives if v.localization and c.node is not None else None
         tol = v.tolerance if c.tolerances is not None else None
-        s = summary(v.outcome, at, v.assignment or {}, why, node, tol, v.at)
+        s = summary(v.outcome, at, v.assignment or {}, why, node, tol, v.at, alts)
         s += f" mode {v.mode}" if v.mode != c.mode else ""
         s += f" target {v.target.commit}" if v.target.commit != c.commit else ""
         out.append(s)

@@ -282,8 +282,8 @@ evidence, outcome, assignment, localization, tolerance and contradiction,
 the outcome rule refusing every black structural verdict. A
 case matches when the summaries of the verdicts printed, the outcome, the
 localization's clause and the assignment as `name=option`, the whole reason
-where the case is unsupported, the localization's node and the tolerance in
-canonical form where the case pins them, with the mode or the target commit where it
+where the case is unsupported, the localization's node with its alternatives
+and the tolerance in canonical form where the case pins them, with the mode or the target commit where it
 is not the case's, equal the expected ones in any order, so an unsupported
 case matches no failure but the one it names; a failed step is a summary of
 its own and never matches. Each row ends with `(committed)` where its

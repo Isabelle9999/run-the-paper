@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 DATASET = "UKPLab/scicoqa"
 NOTICES = "THIRD_PARTY_NOTICES.md"
 WHERE = {"node": 1, "clause": "rtp:grpo:c1", "code": "c"}
+ALTS = ["rtp:grpo:c2"]
+WHERE_ALTS = {**WHERE, "alternatives": ALTS}
 AT = {"rtp:grpo:v:lengthNorm": "false", "rtp:grpo:v:clip": "1/5"}
 P = {"source": "proved_bound", "id": "p"}  # the tolerance of `found`
 PS = hash.canonical(P)
@@ -99,6 +101,13 @@ def test_a_case_of_the_current_minor_names_its_node_with_its_clause() -> None:
     )
     assert c.node is None
     assert "node" not in bench.text(c)
+    alone = "a case names alternatives, at least one, only beside its node"
+    refused(alone, alternatives=ALTS)
+    refused(alone, outcome="structural", clause="rtp:grpo:c1", node=1, alternatives=[])
+    old = {"schemaVersion": EARLIER, "outcome": "structural", "clause": "rtp:grpo:c1"}
+    refused(alone, **old, alternatives=ALTS)
+    s = contract.BenchCase.model_validate(case(outcome="structural", clause="rtp:grpo:c1", node=1))
+    assert "alternatives" not in bench.text(s)
 
 
 def test_a_case_of_the_current_minor_names_the_tolerance_of_each_verdict() -> None:
@@ -151,6 +160,7 @@ def test_a_case_s_clause_and_variants_are_of_its_spec() -> None:
     refused(why, outcome="variant", assignments=[{"rtp:dpo:v:beta": "1"}])
     wrong = {"spec": "rtp:grp", "outcome": "structural", "clause": "rtp:grpo:c1", "node": 1}
     refused("not of rtp:grp ", **wrong)
+    refused(why, outcome="structural", clause="rtp:grpo:c1", node=1, alternatives=["rtp:dpo:c1"])
     refused("should match pattern", source="scicoqa:1234")
     contract.BenchCase.model_validate(case(source="scicoqa:0123abcd"))
 
@@ -325,6 +335,9 @@ def test_a_case_matches_its_expected_verdicts_in_any_order() -> None:
     s = contract.BenchCase.model_validate(case(outcome="structural", clause="rtp:grpo:c1", node=1))
     assert bench.expected(s) == [f"structural rtp:grpo:c1 node 1 {PS}"]
     assert bench.matches(s, found({"outcome": "structural", "localization": WHERE}))
+    a = s.model_copy(update={"alternatives": ALTS})
+    assert bench.expected(a) == [f"structural rtp:grpo:c1 or rtp:grpo:c2 node 1 {PS}"]
+    assert bench.matches(a, found({"outcome": "structural", "localization": WHERE_ALTS}))
     assert bench.expected(contract.BenchCase.model_validate(case())) == [f"consistent {PS}"]
     old = contract.BenchCase.model_validate(case(schemaVersion=EARLIER))
     assert bench.expected(old) == ["consistent"]  # it pins no tolerance
@@ -363,6 +376,16 @@ def test_a_case_matches_its_expected_verdicts_in_any_order() -> None:
             found({"tolerance": {**P, "id": "q"}}),
             ['consistent {"id":"q","source":"proved_bound"}'],
         ),
+        (
+            {"outcome": "structural", "clause": "rtp:grpo:c1", "node": 1, "alternatives": ALTS},
+            found({"outcome": "structural", "localization": WHERE}),
+            [f"structural rtp:grpo:c1 node 1 {PS}"],
+        ),
+        (
+            {"outcome": "structural", "clause": "rtp:grpo:c1", "node": 1},
+            found({"outcome": "structural", "localization": WHERE_ALTS}),
+            [f"structural rtp:grpo:c1 or rtp:grpo:c2 node 1 {PS}"],
+        ),
         ({"commit": "d"}, found({}), [f"consistent {PS} target c"]),
         (
             {"mode": "black"},
@@ -378,6 +401,8 @@ def test_a_case_matches_its_expected_verdicts_in_any_order() -> None:
         "assignment",
         "a missing verdict",
         "tolerance",
+        "alternatives stripped",
+        "an alternative added",
         "target commit",
         "mode",
         "a failed run",
@@ -577,6 +602,45 @@ def test_a_hidden_fault_is_among_the_clause_and_its_alternatives() -> None:
         named = [v.localization.clause, *(v.localization.alternatives or [])]
         assert fault in named, name
         assert named[0] != fault, name  # the clause alone would blame the consumer
+
+
+def alternated(vs: list[contract.Verdict], alts: list[str] | None) -> list[contract.Verdict]:
+    """the verdicts with these alternatives in each localization"""
+    return [
+        v.model_copy(
+            update={"localization": v.localization.model_copy(update={"alternatives": alts})}
+        )
+        if v.localization
+        else v
+        for v in vs
+    ]
+
+
+def test_a_committed_case_pins_the_alternatives_of_its_verdict() -> None:
+    """each case whose verdict names alternatives pins them, and matches no verdict with them
+    stripped or another clause's; a case that pins none matches no verdict that gains one"""
+    cases, _ = bench.frozen(ROOT)
+    pinned = {n for n, c in cases.items() if c.alternatives}
+    assert pinned == {
+        *HIDDEN,
+        "cross-entropy-log-softmax-unsigned.json",
+        "dpo-scaled-apart-one-minus.json",
+        "ppo-clip-c4.json",
+        "ppo-clip-c7.json",
+    }
+    for name, c in cases.items():
+        vs = [v for v in stored(c) if v.at == c.at]
+        held = [a for v in vs if v.localization for a in v.localization.alternatives or []]
+        assert held == (c.alternatives or []), name
+        if name in pinned:
+            assert bench.matches(c, vs), name
+            assert not bench.matches(c, alternated(vs, None)), name
+            assert c.clause is not None
+            assert not bench.matches(c, alternated(vs, [c.clause.rpartition(":")[0] + ":c99"]))
+    c6 = cases["ppo-clip-c6.json"]
+    vs = [v for v in stored(c6) if v.at == c6.at]
+    assert bench.matches(c6, vs)
+    assert not bench.matches(c6, alternated(vs, ["rtp:ppo-clip:c8"]))
 
 
 def test_a_committed_case_pins_the_node_and_the_tolerance_of_each_verdict() -> None:

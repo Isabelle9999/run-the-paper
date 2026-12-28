@@ -373,6 +373,8 @@ class BenchCase(Artifact):
     reason: str | None = Field(default=None, exclude_if=lambda s: s is None)
     # the node of a white structural verdict, from 1.5.0
     node: Nat | None = Field(default=None, exclude_if=lambda s: s is None)
+    # the alternatives of a white structural verdict, from 1.7.0
+    alternatives: list[ClauseId] | None = Field(default=None, exclude_if=lambda s: s is None)
     # one per expected verdict, none of an unsupported one, from 1.5.0
     tolerances: list[Tolerance] | None = Field(default=None, exclude_if=lambda s: s is None)
     # the assignment judged at in place of the default, from 1.6.0
@@ -395,6 +397,8 @@ class BenchCase(Artifact):
             self.clause is not None and self.node is None and since >= (1, 5, 0)
         ):
             raise ValueError("a case names a node exactly when it names a clause")
+        if self.alternatives is not None and (self.node is None or not self.alternatives):
+            raise ValueError("a case names alternatives, at least one, only beside its node")
         if self.mode == "black" and self.outcome == "structural":
             raise ValueError("a black case is never structural: no verdict over a run can be")
         if self.outcome != "variant" and self.assignments:
@@ -406,6 +410,7 @@ class BenchCase(Artifact):
             raise ValueError("an assignment repeats")
         ids = [k for a in [*self.assignments, self.at or {}] for k in a]
         ids += [self.clause] if self.clause else []
+        ids += self.alternatives or []
         if not all(i.startswith(self.spec + ":") for i in ids):
             raise ValueError(f"a clause or a variant is not of {self.spec}")
         if self.mode == "black" and self.lower:
